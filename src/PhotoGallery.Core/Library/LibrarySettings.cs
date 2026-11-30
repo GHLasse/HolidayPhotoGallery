@@ -243,4 +243,27 @@ public sealed class AutoTagSettings
     /// ready for that in the background, once the tagging model is downloaded.
     /// </summary>
     public bool SearchByMeaning { get; set; } = true;
+
+    /// <summary>
+    /// The tag lists used with "Auto-tag with other tags…" (Lasse, 2026-11-30), newest first, so a list
+    /// like "indoors, outdoors" can be picked again for the next trip.
+    /// </summary>
+    public List<List<string>> OtherLists { get; set; } = [];
+
+    /// <summary>"Auto-tag with other tags…" gives each photo only the one tag that fits best (sorting into groups).</summary>
+    public bool OtherListBestOnly { get; set; }
+
+    /// <summary>How many lists <see cref="OtherLists"/> keeps.</summary>
+    public const int OtherListsKept = 8;
+
+    /// <summary>Puts <paramref name="list"/> first in <see cref="OtherLists"/>, dropping an earlier copy and the oldest beyond the limit.</summary>
+    public void RememberOtherList(IReadOnlyList<string> list)
+    {
+        if (list.Count == 0)
+            return;
+        OtherLists.RemoveAll(l => l.Count == list.Count && l.Zip(list).All(p => string.Equals(p.First, p.Second, StringComparison.OrdinalIgnoreCase)));
+        OtherLists.Insert(0, list.ToList());
+        if (OtherLists.Count > OtherListsKept)
+            OtherLists.RemoveRange(OtherListsKept, OtherLists.Count - OtherListsKept);
+    }
 }
