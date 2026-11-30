@@ -89,9 +89,9 @@ public sealed class DeblurTests
     public void Counts_the_tiles_a_picture_takes()
     {
         Assert.Equal(1, Deblurrer.TileCount(100, 50));
-        Assert.Equal(1, Deblurrer.TileCount(448, 448));
-        Assert.Equal(4, Deblurrer.TileCount(449, 896));
-        Assert.Equal(9 * 6, Deblurrer.TileCount(4000, 2600));
+        Assert.Equal(1, Deblurrer.TileCount(640, 640));
+        Assert.Equal(4, Deblurrer.TileCount(641, 1280));
+        Assert.Equal(7 * 5, Deblurrer.TileCount(4000, 2600));
     }
 
     [Fact]
@@ -242,6 +242,37 @@ public sealed class DeblurTests
         var (detailBefore, detailAfter) = (Detail(blurry, width, height), Detail(result, width, height));
         Assert.True(detailAfter > detailBefore * 1.03, $"Edges should be crisper: detail {detailBefore:F2} before, {detailAfter:F2} after.");
         Assert.True(Error(result, blurry) < 30, "The photo stays the photo.");
+    }
+
+    [DeblurModelFact]
+    public void Tiles_side_by_side_sharpen_alike()
+    {
+        // Lasse's boat shot came out sharpened in patches: each tile judged the blur only from what it saw. A strip
+        // done as two tiles (joined at x = 640) must give, around the join, what one tile over the same place gives.
+        var photo = TestImages.Decode(Path.Combine(DeblurModelFactAttribute.Folder!, "sharp.jpg"))!.Value;
+        const int width = 1000, height = 400, cropLeft = 400;
+        var blurry = ShakenDiagonally(ImageMath.Crop(photo.Pixels, photo.Width, photo.Height, new PixelRect(0, 0, width, height)), width, height, 11);
+        var part = ImageMath.Crop(blurry, width, height, new PixelRect(cropLeft, 0, width - cropLeft, height));
+
+        using var deblurrer = Deblurrer.Load(DeblurModel.ModelPath(DeblurModelFactAttribute.Folder!), processorOnly: true);
+        Assert.Equal(2, Deblurrer.TileCount(width, height));
+        Assert.Equal(1, Deblurrer.TileCount(width - cropLeft, height));
+        var whole = deblurrer.Deblur(blurry, width, height);
+        var alone = deblurrer.Deblur(part, width - cropLeft, height);
+
+        // From column 592 on: far enough into the part that its own cut doesn’t matter, and across the join.
+        double sum = 0;
+        var n = 0;
+        for (var y = 0; y < height; y++)
+            for (var x = 592; x < width; x++)
+                for (var c = 0; c < 3; c++)
+                {
+                    var d = whole[(y * width + x) * 4 + c] - alone[(y * (width - cropLeft) + x - cropLeft) * 4 + c];
+                    sum += d * d;
+                    n++;
+                }
+        var difference = Math.Sqrt(sum / n);
+        Assert.True(difference < 0.8, $"The tiles should agree: {difference:F2} levels apart.");
     }
 
     [DeblurModelFact]

@@ -13,12 +13,16 @@ namespace PhotoGallery.Core.Editing;
 public sealed class Deblurrer : IDisposable
 {
     /// <summary>
-    /// The tile the model sees. The model measures light over a fixed 384 pixel window, so a tile must be at least that
-    /// large; 512 is a multiple of 16, so every level of the network divides it evenly.
+    /// The tile the model sees. The model judges how much to sharpen from the light over a 384 pixel window around
+    /// each pixel, so a tile must be at least that large, and every pixel that is kept needs its whole window inside the
+    /// tile (see <see cref="Overlap"/>). 1024 is a multiple of 16, so every level of the network divides it evenly.
     /// </summary>
-    public const int Tile = 512;
+    public const int Tile = 1024;
 
-    private const int Overlap = 32;              // each side; tiles join without seams (blur reaches further than grain)
+    // Each side: half the model's 384 pixel window. With only 32 (until 2026-11-30) each tile judged the blur from
+    // what it saw on its own, so tiles side by side were sharpened by different amounts and the photo looked done in
+    // patches, with seams where the tiles met (Lasse's boat shot).
+    private const int Overlap = 192;
     private const int Step = Tile - 2 * Overlap; // pixels each tile adds
 
     private readonly string _modelPath;
