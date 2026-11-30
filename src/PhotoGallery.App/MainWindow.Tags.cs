@@ -124,6 +124,8 @@ public sealed partial class MainWindow
             }
         }
         box.Loaded += (_, _) => Apply();
+        // A box built in code may get its inner text box only after Loaded: try again when it is typed in.
+        box.GotFocus += (_, _) => Apply();
         Apply();
     }
 
