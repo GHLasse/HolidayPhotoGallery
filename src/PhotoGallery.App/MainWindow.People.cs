@@ -538,21 +538,17 @@ public sealed partial class MainWindow
         likely ??= [];
         var box = new AutoSuggestBox { PlaceholderText = Tr("Who is this?"), HorizontalAlignment = HorizontalAlignment.Stretch };
         NoTextPrediction(box);
-        var list = new StackPanel { Spacing = 0, Visibility = Visibility.Collapsed };
-        var card = new Border
-        {
-            Child = list,
-            Padding = new Thickness(2),
-            CornerRadius = new CornerRadius(8),
-            BorderThickness = new Thickness(1),
-            Background = ThemeBrush("SolidBackgroundFillColorQuarternaryBrush"),
-            BorderBrush = ThemeBrush("SurfaceStrokeColorFlyoutBrush"),
-        };
+        // Built from XAML so its colours are theme resources: they follow the box's light or dark mode as the
+        // popup opens. Brushes picked in code once showed a white card with white names in dark mode (Lasse, 2026-11-30).
+        var card = (Border)Microsoft.UI.Xaml.Markup.XamlReader.Load(NameCardXaml);
+        var scroller = (ScrollViewer)card.Child;
+        var list = (StackPanel)scroller.Content;
         var popup = new Popup
         {
             Child = card,
-            // Not kept inside the window: there it would be pushed up over the box when the box is low.
-            ShouldConstrainToRootBounds = false,
+            // Drawn inside the window: a popup that may reach past it gets a window of its own, which drew the
+            // card blank. The card's height is kept to the room under the box instead, so it is never pushed up over it.
+            ShouldConstrainToRootBounds = true,
         };
 
         void Place()
@@ -569,14 +565,22 @@ public sealed partial class MainWindow
             var width = Math.Max(line.ActualWidth, 120);
             if (card.Width != width)
                 card.Width = width;
+            // A list longer than the room under the box scrolls rather than covering the box.
+            var room = Math.Max(box.XamlRoot.Size.Height - at.Y - 10, 44);
+            if (card.MaxHeight != room)
+                card.MaxHeight = room;
         }
 
-        // A popup that may reach past the window would stay on screen over other apps: close it when the app is left.
+        // The names belong to the moment of typing: close them when the app is left.
         void Deactivated(object sender, WindowActivatedEventArgs e)
         {
             if (e.WindowActivationState == WindowActivationState.Deactivated)
                 Hide();
         }
+
+        // The fluent "subtle secondary" fill, for the name picked with the arrow keys.
+        var highlightBrush = new SolidColorBrush();
+        var noBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
 
         void OpenPopup()
         {
@@ -584,6 +588,9 @@ public sealed partial class MainWindow
                 return;
             popup.XamlRoot = box.XamlRoot;
             card.RequestedTheme = box.ActualTheme;
+            highlightBrush.Color = box.ActualTheme == ElementTheme.Dark
+                ? Windows.UI.Color.FromArgb(0x15, 0xFF, 0xFF, 0xFF)
+                : Windows.UI.Color.FromArgb(0x0F, 0x00, 0x00, 0x00);
             if (!popup.IsOpen)
                 Activated += Deactivated;
             popup.IsOpen = true;
@@ -608,7 +615,7 @@ public sealed partial class MainWindow
             for (var i = 0; i < list.Children.Count; i++)
             {
                 if (list.Children[i] is Button b)
-                    b.Background = i == index ? ThemeBrush("SubtleFillColorSecondaryBrush") : ThemeBrush("SubtleFillColorTransparentBrush");
+                    b.Background = i == index ? highlightBrush : noBrush;
             }
         }
 
@@ -621,23 +628,17 @@ public sealed partial class MainWindow
             list.Children.Clear();
             foreach (var name in items)
             {
-                var item = new Button
-                {
-                    Content = new TextBlock { Text = name, TextTrimming = TextTrimming.CharacterEllipsis },
-                    HorizontalAlignment = HorizontalAlignment.Stretch,
-                    HorizontalContentAlignment = HorizontalAlignment.Left,
-                    Padding = new Thickness(11, 5, 11, 6),
-                    BorderThickness = new Thickness(0),
-                    Background = ThemeBrush("SubtleFillColorTransparentBrush"),
-                    Foreground = ThemeBrush("TextFillColorPrimaryBrush"),
-                    // Clicking a name must not take the focus from the box: that would close the list first.
-                    AllowFocusOnInteraction = false,
-                    IsTabStop = false,
-                };
+                var item = (Button)Microsoft.UI.Xaml.Markup.XamlReader.Load(NameItemXaml);
+                item.Content = new TextBlock { Text = name, TextTrimming = TextTrimming.CharacterEllipsis };
+                item.Background = noBrush;
+                // Clicking a name must not take the focus from the box: that would close the list first.
+                item.AllowFocusOnInteraction = false;
+                item.IsTabStop = false;
                 item.Click += async (_, _) => await Submit(name);
                 list.Children.Add(item);
             }
             highlighted = -1;
+            scroller.ChangeView(null, 0, null, disableAnimation: true);
             list.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             if (items.Count > 0)
                 OpenPopup();
@@ -714,6 +715,17 @@ public sealed partial class MainWindow
             await Submit(highlighted >= 0 && highlighted < names.Count ? names[highlighted] : args.QueryText);
         return box;
     }
+
+    private const string NameCardXaml =
+        "<Border xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' Padding='2' CornerRadius='8' BorderThickness='1'"
+        + " Background='{ThemeResource SolidBackgroundFillColorQuarternaryBrush}' BorderBrush='{ThemeResource SurfaceStrokeColorFlyoutBrush}'>"
+        + "<ScrollViewer AllowFocusOnInteraction='False' VerticalScrollBarVisibility='Auto' HorizontalScrollBarVisibility='Disabled'>"
+        + "<StackPanel Spacing='0' Visibility='Collapsed'/></ScrollViewer></Border>";
+
+    private const string NameItemXaml =
+        "<Button xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' HorizontalAlignment='Stretch'"
+        + " HorizontalContentAlignment='Left' Padding='11,5,11,6' BorderThickness='0'"
+        + " Foreground='{ThemeResource TextFillColorPrimaryBrush}'/>";
 
     /// <summary>Opens a name box's list of likely names (see <see cref="NameBox"/>).</summary>
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<AutoSuggestBox, Action> _openNameList = new();
