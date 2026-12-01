@@ -1069,6 +1069,12 @@ public sealed partial class MainWindow : Window
             panel.Children.Add(recent);
         }
         panel.Children.Add(list.View);
+        panel.Children.Add(new TextBlock
+        {
+            Text = Tr("Type Animals/Elephant to put the tag under Animals."),
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
+        });
         var several = new RadioButton { Content = Tr("A photo can get several of these tags, e.g. animals at the zoo"), GroupName = "otherTags", IsChecked = !ViewModel.OtherTagsBestOnly };
         var bestOnly = new RadioButton { Content = Tr("Each photo gets only the one that fits best, e.g. indoors or outdoors"), GroupName = "otherTags", IsChecked = ViewModel.OtherTagsBestOnly };
         panel.Children.Add(new StackPanel { Children = { several, bestOnly } });
