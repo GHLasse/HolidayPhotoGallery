@@ -100,6 +100,26 @@ public static class TagList
         return order.Select(t => (t, counts[t])).ToList();
     }
 
+    /// <summary>
+    /// The tags auto-tagging added on every photo that has them (shown as auto tags in the info pane), found in one
+    /// pass so a selection of 25,000 photos with thousands of tags stays quick.
+    /// </summary>
+    public static IReadOnlySet<string> AutoOnly(IEnumerable<(IReadOnlyList<string> Tags, IReadOnlyList<string> AutoTags)> photos)
+    {
+        var auto = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ownTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var photoAuto = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (tags, autoTags) in photos)
+        {
+            photoAuto.Clear();
+            photoAuto.UnionWith(autoTags);
+            foreach (var tag in tags)
+                (photoAuto.Contains(tag) ? auto : ownTags).Add(tag);
+        }
+        auto.ExceptWith(ownTags);
+        return auto;
+    }
+
     /// <summary>The tags every one of the given tag lists contains, in the order of the first list.</summary>
     public static IReadOnlyList<string> Common(IReadOnlyList<IReadOnlyList<string>> tagLists)
     {

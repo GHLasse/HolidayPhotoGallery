@@ -13,6 +13,8 @@ public sealed class MetadataEditorViewModel : ObservableObject
     private IReadOnlyList<PhotoItemViewModel> _items = [];
     private IReadOnlyList<string> _originalTags = [];
     private List<TagBadge> _tags = [];
+    // The tag edit as removed and added tags, kept while the badges (_tags) stay the same list.
+    private (List<TagBadge> Badges, List<string> Removed, List<string> AddToAll)? _tagEdit;
     private bool _loading;
 
     private string _caption = "";
@@ -274,10 +276,12 @@ public sealed class MetadataEditorViewModel : ObservableObject
 
             var photos = items.Select(i => i.Photo).ToList();
             var counts = TagList.Counts(photos.Select(p => p.Tags).ToList());
+            var autoOnly = TagList.AutoOnly(photos.Select(p => (p.Tags, p.AutoTags)));
             _originalTags = counts.Select(c => c.Tag).ToList();
+            _tagEdit = null;
             // Tags on every photo first, then the rest, each in the order they appear.
             Tags = counts.Where(c => c.Count == items.Count).Concat(counts.Where(c => c.Count < items.Count))
-                         .Select(c => new TagBadge(c.Tag, c.Count, items.Count, IsAutoOnAll(photos, c.Tag))).ToList();
+                         .Select(c => new TagBadge(c.Tag, c.Count, items.Count, autoOnly.Contains(c.Tag))).ToList();
 
             var captions = photos.Select(p => p.Caption ?? "").Distinct().ToList();
             Caption = captions.Count == 1 ? captions[0] : "";
@@ -349,12 +353,15 @@ public sealed class MetadataEditorViewModel : ObservableObject
         IReadOnlyList<string>? tags = null, autoTags = null;
         if (_tagsChanged)
         {
-            tags = TagList.ApplyBadges(item.Photo.Tags,
-                                       removed: _originalTags.Except(_tags.Select(b => b.Tag), StringComparer.OrdinalIgnoreCase),
-                                       addToAll: _tags.Where(b => b.IsOnAll).Select(b => b.Tag));
+            // Worked out once per save, not once for each of thousands of photos.
+            if (_tagEdit?.Badges != _tags)
+                _tagEdit = (_tags, _originalTags.Except(_tags.Select(b => b.Tag), StringComparer.OrdinalIgnoreCase).ToList(),
+                            _tags.Where(b => b.IsOnAll).Select(b => b.Tag).ToList());
+            tags = TagList.ApplyBadges(item.Photo.Tags, removed: _tagEdit.Value.Removed, addToAll: _tagEdit.Value.AddToAll);
             // A tag the user gives the photo is theirs, even if auto-tagging had added it before.
             var had = new HashSet<string>(item.Photo.Tags, StringComparer.OrdinalIgnoreCase);
-            var kept = item.Photo.AutoTags.Where(t => had.Contains(t) && tags.Contains(t, StringComparer.OrdinalIgnoreCase)).ToList();
+            var keep = new HashSet<string>(tags, StringComparer.OrdinalIgnoreCase);
+            var kept = item.Photo.AutoTags.Where(t => had.Contains(t) && keep.Contains(t)).ToList();
             if (kept.Count != item.Photo.AutoTags.Count)
                 autoTags = kept;
         }
@@ -374,44 +381,81 @@ public sealed class MetadataEditorViewModel : ObservableObject
     // A job over many selected photos (naming a person on 50, place names...) changes them one after another;
     // each change used to load the whole pane again, with its file reads, 50 times over (Lasse 2026-11-27).
     // Now the first change shows at once and the ones close behind it are shown together a moment later.
+    // A big selection (25,000 photos) takes a while to show, so the pause grows with it: the pane may take at most
+    // a fifth of the time while a save of thousands of files changes the photos one by one (Lasse 2026-12-01).
     private const int ReloadPauseMilliseconds = 400;
-    private long _lastReload;
+    private long _lastReload, _lastReloadCost;
     private bool _reloadWaiting;
+    private int _holds;
+    private bool _changedWhileHeld;
 
     private void Item_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName != nameof(PhotoItemViewModel.Photo) || _reloadWaiting)
             return;
+        if (_holds > 0)
+        {
+            _changedWhileHeld = true;
+            return;
+        }
+        var pause = Math.Max(ReloadPauseMilliseconds, _lastReloadCost * 4);
         var since = Environment.TickCount64 - _lastReload;
-        if (since >= ReloadPauseMilliseconds)
+        if (since >= pause)
         {
             ShowChangedPhotos();
             return;
         }
         _reloadWaiting = true;
-        _ = ShowChangedPhotosSoonAsync(ReloadPauseMilliseconds - (int)since);
+        _ = ShowChangedPhotosSoonAsync((int)Math.Min(pause - since, int.MaxValue));
+    }
+
+    /// <summary>
+    /// Changes to the shown photos while the returned object lives are shown once at its end, e.g. when a save
+    /// puts its edit on thousands of photos at once.
+    /// </summary>
+    public IDisposable HoldReloads()
+    {
+        _holds++;
+        return new Release(this);
+    }
+
+    private sealed class Release(MetadataEditorViewModel editor) : IDisposable
+    {
+        private bool _done;
+
+        public void Dispose()
+        {
+            if (_done)
+                return;
+            _done = true;
+            if (--editor._holds == 0 && editor._changedWhileHeld)
+            {
+                editor._changedWhileHeld = false;
+                editor.ShowChangedPhotos();
+            }
+        }
     }
 
     private async Task ShowChangedPhotosSoonAsync(int delay)
     {
         await Task.Delay(delay);
         _reloadWaiting = false;
-        ShowChangedPhotos();
+        if (_holds > 0)
+            _changedWhileHeld = true;
+        else
+            ShowChangedPhotos();
     }
 
     private void ShowChangedPhotos()
     {
-        _lastReload = Environment.TickCount64;
+        var start = Environment.TickCount64;
         if (!IsDirty)
             Load(_items);
         else
             Describe(_items.Select(i => i.Photo).ToList());
+        _lastReload = Environment.TickCount64;
+        _lastReloadCost = _lastReload - start;
     }
-
-    /// <summary>Whether auto-tagging added the tag on every one of the photos that have it.</summary>
-    private static bool IsAutoOnAll(IReadOnlyList<Core.Library.IndexedPhoto> photos, string tag) =>
-        photos.Where(p => p.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase))
-              .All(p => p.AutoTags.Contains(tag, StringComparer.OrdinalIgnoreCase));
 
     private void MarkChanged(ref bool flag)
     {

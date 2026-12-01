@@ -53,6 +53,17 @@ public sealed class AutoTagsTests
     }
 
     [Fact]
+    public void Removing_a_typed_list_touches_only_photos_that_have_its_auto_tags()
+    {
+        // "Zebra" is the user's own tag, "Strand" an auto tag from the settings list: both stay.
+        var removed = AutoTags.RemoveFromList(["Zebra", "Animal/Giraffe", "Strand", "ai/Wald"], ["Animal/Giraffe", "Strand"], ["Zebra", "Animal/Giraffe"]);
+        Assert.NotNull(removed);
+        Assert.Equal(["Zebra", "Strand", "ai/Wald"], removed.Value.Tags);
+        Assert.Equal(["Strand"], removed.Value.AutoTags);
+        Assert.Null(AutoTags.RemoveFromList(["Zebra", "Strand"], ["Strand"], ["Zebra", "Giraffe"]));
+    }
+
+    [Fact]
     public void Best_only_picks_the_single_best_label_unless_all_are_ruled_out()
     {
         Assert.Equal(["outdoors"], AutoTags.PickBest(["indoors", "outdoors"], [0.3, 0.7]));
@@ -144,10 +155,16 @@ public sealed class AutoTagsTests
         var result = new float[3 * ImageTagger.ImageSize * ImageTagger.ImageSize];
 
         ImageTagger.WritePixelValues(image, width, height, temp, result);
-        var before = GC.GetAllocatedBytesForCurrentThread();
+        // The resize weights sit in a small shared cache that tests running at the same time with other
+        // sizes can empty, so one call may work them out again. Take the leanest of ten calls: a photo that
+        // allocates on every call still fails.
+        var perPhoto = long.MaxValue;
         for (var i = 0; i < 10; i++)
+        {
+            var before = GC.GetAllocatedBytesForCurrentThread();
             ImageTagger.WritePixelValues(image, width, height, temp, result);
-        var perPhoto = (GC.GetAllocatedBytesForCurrentThread() - before) / 10;
+            perPhoto = Math.Min(perPhoto, GC.GetAllocatedBytesForCurrentThread() - before);
+        }
 
         // Near nothing: neither the 1.7 MB of buffers nor the resize weights are worked out again.
         Assert.True(perPhoto < 4 * 1024, $"{perPhoto / 1024.0:0.#} KB allocated per photo");
