@@ -1671,7 +1671,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                                           Look? look, int lookStrength, IReadOnlyList<RetouchStroke> strokes,
                                           IReadOnlyList<BeautyFace> faces, BeautyParts beautyParts, bool asJpeg,
                                           bool asCopy = false, int noiseStrength = 0,
-                                          int deblurStrength = 0, int sharpenStrength = 0, int quickNoiseStrength = 0)
+                                          int deblurStrength = 0, int sharpenStrength = 0, int quickNoiseStrength = 0,
+                                          ScaleUpTarget scaleUp = ScaleUpTarget.None, UpscaleQuality scaleUpQuality = UpscaleQuality.Best,
+                                          int faceStrength = 0, bool scaleUpEvenIfSlow = false)
     {
         if (_photoEditor is null || _indexer is null)
             return false;
@@ -1756,6 +1758,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 ImageAdjust.Flip(result.Pixels, result.Width, result.Height, flipHorizontal, flipVertical);
                 return result;
             });
+            // Scaled up last, so every edit is worked out at the photo's own size (see MainViewModel.ScaleUp.cs).
+            if (scaleUp != ScaleUpTarget.None)
+            {
+                var edited = image;
+                var scaling = new Progress<double>(p => StatusText = Tr("Scaling up… {0:P0}", p));
+                var restoring = new Progress<double>(p => StatusText = Tr("Restoring faces… {0:P0}", p));
+                StatusText = Tr("Scaling up… {0:P0}", 0);
+                image = await Task.Run(() => ScaleUpPhoto(edited, scaleUp, scaleUpQuality, faceStrength, scaleUpEvenIfSlow, scaling, restoring));
+                StatusText = Tr("Saving the edit of {0}…", item.FileName);
+            }
 
             // A flip moves the people named in the photo too.
             var newPath = await _photoEditor.SaveEditAsync(path, extension, image.Width, image.Height,
@@ -1785,7 +1797,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return true;
         }
         catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException or NotSupportedException or System.Runtime.InteropServices.COMException
-                                       or Microsoft.ML.OnnxRuntime.OnnxRuntimeException)
+                                       or Microsoft.ML.OnnxRuntime.OnnxRuntimeException or OutOfMemoryException)
         {
             ErrorMessage = Tr("Could not save the edit of {0}: {1}", item.FileName, ex.Message) +
                 (extension is ".heic" or ".heif" ? " " + Tr("Saving HEIC needs the HEVC Video Extensions from the Microsoft Store; you can save as JPEG instead.") : "");

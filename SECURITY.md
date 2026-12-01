@@ -30,9 +30,9 @@ downloaded models). Nothing in that folder is sent anywhere.
 | A photo's GPS position | Open-Meteo (elevation service) | With the place names (by hand or in the background), only for photos without a height of their own, to add the ground's height. |
 | Requests for the pages and pictures of a website | Only the site whose address you enter in Library › *Import from a website* (and its own subdomains for pictures), one request at a time, as the app “HolidayPhotoGallery”; links and redirects to other sites are not followed, and its robots.txt is honoured. When the site asks for a sign-in or a human check, you can open its page in the app (the same built-in browser as the map, whose data stays in the app’s data folder); the site’s cookies from that page then go with the app’s requests to that site only. A photo page that builds its photo with a script is opened in that browser out of sight, like a browser tab would, so the page’s own scripts and the files it loads run as they would in your browser | Only while you import from that site. Nothing about your photos or library is sent. |
 | The app's version | GitHub | When the app looks for updates (can be turned off in Settings). |
-| Downloads of the recognition models | Hugging Face, GitHub, Qualcomm AI Hub | Once, when you agree to the download. Each file is checked against its SHA-256. |
+| Downloads of the AI models (recognition, editing, scaling up and face restoration) | Hugging Face, GitHub, Qualcomm AI Hub | Once, when you agree to the download. Each file is checked against its SHA-256. |
 
-Auto-tagging, face recognition, duplicate finding, quality hints, upscaling, the magic eraser, noise reduction and blur removal run on your PC; no photo is sent
+Auto-tagging, face recognition, duplicate finding, quality hints, upscaling (also Scale up in the Edit pane), face restoration, the magic eraser, noise reduction and blur removal run on your PC; no photo is sent
 anywhere for them.
 
 ## How the app protects itself

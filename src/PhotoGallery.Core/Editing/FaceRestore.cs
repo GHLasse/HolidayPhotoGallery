@@ -1,0 +1,285 @@
+using Microsoft.ML.OnnxRuntime;
+using Microsoft.ML.OnnxRuntime.Tensors;
+
+namespace PhotoGallery.Core.Editing;
+
+/// <summary>
+/// Draws the faces of a scaled-up photo again with GFPGAN (see <see cref="FaceRestoreModel"/>), the last step of
+/// "Scale up" (Lasse, 2026-12-01): each face is lined up by its eyes, nose and mouth on the 512 × 512 square the model
+/// was trained on, restored, and blended back with soft edges. <paramref name="strength"/> in <see cref="Apply"/> says
+/// how much of the restored face is used, so faces don't look airbrushed.
+/// </summary>
+public static class FaceRestore
+{
+    /// <summary>The square the model works on.</summary>
+    public const int Size = 512;
+
+    /// <summary>Runs the model on one lined-up face: RGB planes from −1 to 1, 512 × 512, in and out.</summary>
+    public delegate float[] RestoreFace(float[] face);
+
+    // Where the eyes, the nose and the mouth corners sit in the model's square (FFHQ, as GFPGAN was trained),
+    // left to right as seen, the same order as the face detector gives them.
+    private static readonly (double X, double Y)[] Template =
+    [
+        (192.98138, 239.94708), (318.90277, 240.19360), (256.63416, 314.01935), (201.26117, 371.41043), (313.08905, 371.15118),
+    ];
+
+    // Faces whose eyes are closer than this (in the scaled-up photo) are too small to show anything the model could
+    // draw well, and faces more than this much larger than the square would come back softer than they are.
+    private const double MinEyeDistance = 16;
+    private const double MaxShrink = 0.6; // square pixels per photo pixel
+
+    /// <summary>
+    /// A similarity transform (turn, scale, shift) taking the photo's points onto the template:
+    /// u = A·x − B·y + Tx, v = B·x + A·y + Ty.
+    /// </summary>
+    public readonly record struct Alignment(double A, double B, double Tx, double Ty)
+    {
+        /// <summary>Square pixels per photo pixel.</summary>
+        public double Scale => Math.Sqrt(A * A + B * B);
+
+        public (double U, double V) ToSquare(double x, double y) => (A * x - B * y + Tx, B * x + A * y + Ty);
+
+        public (double X, double Y) ToPhoto(double u, double v)
+        {
+            var k = A * A + B * B;
+            var (du, dv) = (u - Tx, v - Ty);
+            return ((A * du + B * dv) / k, (-B * du + A * dv) / k);
+        }
+    }
+
+    /// <summary>The best turn, scale and shift (least squares) that lays the five points on the template.</summary>
+    public static Alignment Align(IReadOnlyList<(double X, double Y)> points)
+    {
+        if (points.Count != Template.Length)
+            throw new ArgumentException("A face needs its five points.", nameof(points));
+        double mx = 0, my = 0, mu = 0, mv = 0;
+        for (var i = 0; i < points.Count; i++)
+        {
+            mx += points[i].X;
+            my += points[i].Y;
+            mu += Template[i].X;
+            mv += Template[i].Y;
+        }
+        (mx, my, mu, mv) = (mx / 5, my / 5, mu / 5, mv / 5);
+        double a = 0, b = 0, norm = 0;
+        for (var i = 0; i < points.Count; i++)
+        {
+            var (x, y) = (points[i].X - mx, points[i].Y - my);
+            var (u, v) = (Template[i].X - mu, Template[i].Y - mv);
+            a += x * u + y * v;
+            b += x * v - y * u;
+            norm += x * x + y * y;
+        }
+        if (norm < 1e-9)
+            throw new ArgumentException("The face's points all lie on one spot.", nameof(points));
+        var (ca, cb) = (a / norm, b / norm);
+        return new Alignment(ca, cb, mu - (ca * mx - cb * my), mv - (cb * mx + ca * my));
+    }
+
+    /// <summary>Whether a face (its five points in the photo's pixels) is worth restoring.</summary>
+    public static bool IsWorthRestoring(IReadOnlyList<(double X, double Y)> points)
+    {
+        if (points.Count != Template.Length)
+            return false;
+        var eyes = Math.Sqrt(Math.Pow(points[1].X - points[0].X, 2) + Math.Pow(points[1].Y - points[0].Y, 2));
+        return eyes >= MinEyeDistance && Align(points).Scale >= MaxShrink;
+    }
+
+    /// <summary>
+    /// Restores the faces (each its five points in pixels) in the photo (8-bit BGRA), in place.
+    /// <paramref name="strength"/> 0 to 100 is how much of the restored faces is used. Returns how many were restored.
+    /// </summary>
+    public static int Apply(byte[] bgra, int width, int height, IEnumerable<IReadOnlyList<(double X, double Y)>> faces,
+                            int strength, RestoreFace restore, IProgress<double>? progress = null,
+                            CancellationToken cancellationToken = default)
+    {
+        if (strength <= 0)
+            return 0;
+        var worth = faces.Where(IsWorthRestoring).ToList();
+        var mix = Math.Clamp(strength, 0, 100) / 100f;
+        for (var n = 0; n < worth.Count; n++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var align = Align(worth[n]);
+            var restored = restore(Cut(bgra, width, height, align));
+            Paste(bgra, width, height, align, restored, mix);
+            progress?.Report((n + 1.0) / worth.Count);
+        }
+        return worth.Count;
+    }
+
+    /// <summary>The face lined up on the square: RGB planes from −1 to 1.</summary>
+    public static float[] Cut(byte[] bgra, int width, int height, Alignment align)
+    {
+        const int plane = Size * Size;
+        var face = new float[3 * plane];
+        Parallel.For(0, Size, v =>
+        {
+            for (var u = 0; u < Size; u++)
+            {
+                var (x, y) = align.ToPhoto(u, v);
+                var (b, g, r) = Sample(bgra, width, height, x, y);
+                var o = v * Size + u;
+                face[o] = r / 127.5f - 1;
+                face[plane + o] = g / 127.5f - 1;
+                face[2 * plane + o] = b / 127.5f - 1;
+            }
+        });
+        return face;
+    }
+
+    /// <summary>Blends the restored square back into the photo, fading out towards the square's edges.</summary>
+    public static void Paste(byte[] bgra, int width, int height, Alignment align, float[] restored, float mix)
+    {
+        const int plane = Size * Size;
+        // The square's corners in the photo, for the part of the photo to go over.
+        var corners = new[] { align.ToPhoto(0, 0), align.ToPhoto(Size, 0), align.ToPhoto(0, Size), align.ToPhoto(Size, Size) };
+        var left = Math.Clamp((int)Math.Floor(corners.Min(c => c.X)), 0, width - 1);
+        var right = Math.Clamp((int)Math.Ceiling(corners.Max(c => c.X)), 0, width - 1);
+        var top = Math.Clamp((int)Math.Floor(corners.Min(c => c.Y)), 0, height - 1);
+        var bottom = Math.Clamp((int)Math.Ceiling(corners.Max(c => c.Y)), 0, height - 1);
+        Parallel.For(top, bottom + 1, y =>
+        {
+            for (var x = left; x <= right; x++)
+            {
+                var (u, v) = align.ToSquare(x, y);
+                var weight = Fade(u, v) * mix;
+                if (weight <= 0)
+                    continue;
+                var r = SamplePlane(restored, 0, u, v);
+                var g = SamplePlane(restored, plane, u, v);
+                var b = SamplePlane(restored, 2 * plane, u, v);
+                var i = (y * width + x) * 4;
+                bgra[i] = Blend(bgra[i], b, weight);
+                bgra[i + 1] = Blend(bgra[i + 1], g, weight);
+                bgra[i + 2] = Blend(bgra[i + 2], r, weight);
+            }
+        });
+    }
+
+    // 1 inside, easing to 0 over the outer part of the square (the model's background and hair edges).
+    private static float Fade(double u, double v)
+    {
+        const double Edge = 24, Ramp = 72;
+        var d = Math.Min(Math.Min(u, v), Math.Min(Size - 1 - u, Size - 1 - v));
+        var t = Math.Clamp((d - Edge) / Ramp, 0, 1);
+        return (float)(t * t * (3 - 2 * t));
+    }
+
+    private static byte Blend(byte photo, float face, float weight)
+    {
+        var value = (face + 1) * 127.5f;
+        return (byte)Math.Clamp(MathF.Round(photo + (value - photo) * weight), 0, 255);
+    }
+
+    private static (float B, float G, float R) Sample(byte[] bgra, int width, int height, double x, double y)
+    {
+        x = Math.Clamp(x, 0, width - 1);
+        y = Math.Clamp(y, 0, height - 1);
+        var (x0, y0) = ((int)x, (int)y);
+        var (x1, y1) = (Math.Min(x0 + 1, width - 1), Math.Min(y0 + 1, height - 1));
+        var (fx, fy) = ((float)(x - x0), (float)(y - y0));
+        float At(int c) =>
+            (bgra[(y0 * width + x0) * 4 + c] * (1 - fx) + bgra[(y0 * width + x1) * 4 + c] * fx) * (1 - fy)
+            + (bgra[(y1 * width + x0) * 4 + c] * (1 - fx) + bgra[(y1 * width + x1) * 4 + c] * fx) * fy;
+        return (At(0), At(1), At(2));
+    }
+
+    private static float SamplePlane(float[] planes, int offset, double u, double v)
+    {
+        u = Math.Clamp(u, 0, Size - 1);
+        v = Math.Clamp(v, 0, Size - 1);
+        var (u0, v0) = ((int)u, (int)v);
+        var (u1, v1) = (Math.Min(u0 + 1, Size - 1), Math.Min(v0 + 1, Size - 1));
+        var (fu, fv) = ((float)(u - u0), (float)(v - v0));
+        return (planes[offset + v0 * Size + u0] * (1 - fu) + planes[offset + v0 * Size + u1] * fu) * (1 - fv)
+               + (planes[offset + v1 * Size + u0] * (1 - fu) + planes[offset + v1 * Size + u1] * fu) * fv;
+    }
+}
+
+/// <summary>
+/// The GFPGAN model, loaded (see <see cref="FaceRestoreModel"/>). Like the upscaler it runs on the graphics card
+/// through DirectML, and on the processor when there is no such card, it fails, or the user asked for that.
+/// </summary>
+public sealed class FaceRestorer : IDisposable
+{
+    private readonly string _modelPath;
+    private InferenceSession _session;
+    private readonly string _input;
+
+    private FaceRestorer(string modelPath, InferenceSession session, bool onGraphicsCard)
+    {
+        _modelPath = modelPath;
+        _session = session;
+        _input = session.InputMetadata.Keys.First();
+        OnGraphicsCard = onGraphicsCard;
+    }
+
+    /// <summary>True while it runs on the graphics card, false on the processor.</summary>
+    public bool OnGraphicsCard { get; private set; }
+
+    /// <summary>Loads the model; on the graphics card unless <paramref name="processorOnly"/> or that fails.</summary>
+    public static FaceRestorer Load(string modelPath, bool processorOnly = false)
+    {
+        if (!processorOnly)
+        {
+            try
+            {
+                return new FaceRestorer(modelPath, NewSession(modelPath, onGraphicsCard: true), true);
+            }
+            catch (Exception ex) when (ex is OnnxRuntimeException or EntryPointNotFoundException or DllNotFoundException)
+            {
+                // No DirectML here (or no card that can run it): the processor does the work.
+            }
+        }
+        return new FaceRestorer(modelPath, NewSession(modelPath, onGraphicsCard: false), false);
+    }
+
+    private static InferenceSession NewSession(string modelPath, bool onGraphicsCard)
+    {
+        using var options = new SessionOptions { LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR };
+        if (onGraphicsCard)
+        {
+            options.EnableMemoryPattern = false;
+            options.ExecutionMode = ExecutionMode.ORT_SEQUENTIAL;
+            options.AppendExecutionProvider_DML(0);
+        }
+        else
+        {
+            ModelThreads.Apply(options, ModelThreads.ForUser);
+        }
+        return new InferenceSession(modelPath, options);
+    }
+
+    /// <summary>One lined-up face restored (see <see cref="FaceRestore.RestoreFace"/>).</summary>
+    public float[] Restore(float[] face)
+    {
+        var input = new DenseTensor<float>(face, [1, 3, FaceRestore.Size, FaceRestore.Size]);
+        float[] output;
+        try
+        {
+            output = Run(input);
+        }
+        catch (OnnxRuntimeException) when (OnGraphicsCard)
+        {
+            // A graphics card can fail mid-way (an old driver, out of memory); the processor then takes over.
+            var old = _session;
+            _session = NewSession(_modelPath, onGraphicsCard: false);
+            OnGraphicsCard = false;
+            old.Dispose();
+            output = Run(input);
+        }
+        for (var i = 0; i < output.Length; i++)
+            output[i] = float.IsFinite(output[i]) ? Math.Clamp(output[i], -1f, 1f) : 0f;
+        return output;
+    }
+
+    private float[] Run(DenseTensor<float> input)
+    {
+        using var results = _session.Run([NamedOnnxValue.CreateFromTensor(_input, input)]);
+        return results[0].AsTensor<float>().ToArray();
+    }
+
+    public void Dispose() => _session.Dispose();
+}

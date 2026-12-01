@@ -31,7 +31,7 @@ public sealed partial class MainWindow
 
     /// <summary>Sliders, Enhance colours or a flip waiting to be saved.</summary>
     private bool HasPixelChanges => !_adjustments.IsNeutral || _flipHorizontal || _flipVertical || Math.Abs(_straighten) >= 0.01 || _lookKey is not null
-                                    || _strokes.Count > 0 || _noiseStrength > 0 || _sharpenStrength > 0;
+                                    || _strokes.Count > 0 || _noiseStrength > 0 || _sharpenStrength > 0 || _scaleUp != ScaleUpTarget.None;
 
     private Look? ChosenLook => Looks.Find(_lookKey);
 
@@ -136,6 +136,7 @@ public sealed partial class MainWindow
         ShowSharpenLabel();
         ShowNoiseProgress();
         ShowDeblurProgress();
+        ShowScaleUp();
         foreach (var button in LookButtons())
             button.IsChecked = (string?)button.Tag == _lookKey;
         LookStrengthSlider.Value = _lookStrength;
@@ -530,6 +531,7 @@ public sealed partial class MainWindow
         _noiseAi = false;
         _sharpenStrength = 0;
         _sharpenAi = false;
+        _scaleUp = ScaleUpTarget.None;
         _previewBase = null;
         _quickNoiseFor = _quickNoised = null;
         ResetRetouch();

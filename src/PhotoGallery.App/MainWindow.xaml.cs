@@ -2416,14 +2416,25 @@ public sealed partial class MainWindow : Window
         }
         if (!await ConfirmEditLossAsync(item, asJpeg, asCopy))
             return false;
-        ViewerProgress.IsActive = true;
-        var saved = await ViewModel.SaveEditAsync(item, crop, curve, _adjustments, _flipHorizontal, _flipVertical, StraightenBeforeFlip,
-                                                  ChosenLook, _lookStrength, _strokes.ToList(),
-                                                  ChosenLook is { Beauty: true } ? _beautyFaces ?? [] : [], ViewModel.BeautyParts,
-                                                  asJpeg: asJpeg, asCopy: asCopy, noiseStrength: AiNoiseStrength,
-                                                  deblurStrength: DeblurStrength, sharpenStrength: QuickSharpenStrength,
-                                                  quickNoiseStrength: QuickNoiseStrength);
-        ViewerProgress.IsActive = false;
+        // Scale up asks first when it would take long here, and can then use the faster model instead.
+        var scaleUpQuality = MainViewModel.ScaleUpQuality;
+        var scaleUpEvenIfSlow = false;
+        bool saved;
+        while (true)
+        {
+            try
+            {
+                saved = await SaveViewerEditOnceAsync(item, crop, curve, asJpeg, asCopy, scaleUpQuality, scaleUpEvenIfSlow);
+                break;
+            }
+            catch (SlowUpscaleException slow)
+            {
+                ViewerProgress.IsActive = false;
+                if (await AskSlowScaleUpAsync(slow, scaleUpQuality) is not { } quality)
+                    return false;
+                (scaleUpQuality, scaleUpEvenIfSlow) = (quality, quality == scaleUpQuality);
+            }
+        }
         if (saved)
         {
             // A copy leaves this photo as it was: the edit ends and the photo shows unchanged.
@@ -2432,6 +2443,27 @@ public sealed partial class MainWindow : Window
             await ShowViewerImageAsync();
         }
         return saved;
+    }
+
+    private async Task<bool> SaveViewerEditOnceAsync(PhotoItemViewModel item, Rect? crop, byte[]? curve, bool asJpeg, bool asCopy,
+                                                     UpscaleQuality scaleUpQuality, bool scaleUpEvenIfSlow)
+    {
+        ViewerProgress.IsActive = true;
+        try
+        {
+            return await ViewModel.SaveEditAsync(item, crop, curve, _adjustments, _flipHorizontal, _flipVertical, StraightenBeforeFlip,
+                                                  ChosenLook, _lookStrength, _strokes.ToList(),
+                                                  ChosenLook is { Beauty: true } ? _beautyFaces ?? [] : [], ViewModel.BeautyParts,
+                                                  asJpeg: asJpeg, asCopy: asCopy, noiseStrength: AiNoiseStrength,
+                                                  deblurStrength: DeblurStrength, sharpenStrength: QuickSharpenStrength,
+                                                  quickNoiseStrength: QuickNoiseStrength,
+                                                  scaleUp: _scaleUp, scaleUpQuality: scaleUpQuality,
+                                                  faceStrength: _scaleUp == ScaleUpTarget.None ? 0 : _faceStrength, scaleUpEvenIfSlow: scaleUpEvenIfSlow);
+        }
+        finally
+        {
+            ViewerProgress.IsActive = false;
+        }
     }
 
     /// <summary>

@@ -170,9 +170,10 @@ It builds on the work of others (Settings › Info lists the same):
 | [Microsoft.ML.Tokenizers](https://github.com/dotnet/machinelearning) | Text input for tagging | MIT |
 | [SigLIP 2](https://huggingface.co/google/siglip2-base-patch16-224) by Google ([ONNX version](https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX)) | Automatic tagging | Apache 2.0 |
 | [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) and [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) (OpenCV Zoo) | Finding and recognising faces | MIT, Apache 2.0 |
-| [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) by Xintao Wang et al. (versions from [Qualcomm AI Hub](https://huggingface.co/qualcomm)) | AI upscaling in the repair wizard | BSD 3-Clause |
+| [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) by Xintao Wang et al. (versions from [Qualcomm AI Hub](https://huggingface.co/qualcomm)) | AI upscaling in the repair wizard and Scale up in the Edit pane | BSD 3-Clause |
 | Big-[LaMa](https://github.com/advimman/lama) by Roman Suvorov et al., Samsung AI Center ([ONNX version by Carve](https://huggingface.co/Carve/LaMa-ONNX)) | The magic eraser in the Edit pane | Apache 2.0 |
 | [SCUNet](https://github.com/cszn/SCUNet) by Kai Zhang et al., ETH Zürich ([ONNX version by Heliosoph](https://huggingface.co/Heliosoph/scunet-onnx)) | Reduce noise with AI in the Edit pane | Apache 2.0 |
+| [GFPGAN](https://github.com/TencentARC/GFPGAN) 1.4 by Xintao Wang et al., Tencent ARC ([ONNX version from FaceFusion](https://github.com/facefusion/facefusion-assets)) | Drawing faces again after Scale up in the Edit pane | Apache 2.0 |
 | [NAFNet](https://github.com/megvii-research/NAFNet) by Liangyu Chen et al., Megvii ([ONNX version from OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/main/models/deblurring_nafnet)) | Sharpen with AI (remove blur) in the Edit pane | MIT |
 | [Leaflet](https://leafletjs.com), [MapLibre GL JS](https://maplibre.org) | The map | BSD 2-Clause, BSD 3-Clause |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) | Map data, © OpenStreetMap contributors | ODbL |

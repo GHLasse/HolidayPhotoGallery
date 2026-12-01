@@ -1,4 +1,5 @@
 using PhotoGallery.App.Controls;
+using PhotoGallery.Core.Editing;
 
 namespace PhotoGallery.App;
 
@@ -27,7 +28,8 @@ public sealed partial class MainWindow
         QuickFixSection.HasChanges = _autoLight || a.Vibrance != 0 || _noiseStrength > 0 || _sharpenStrength > 0;
         FineTuneSection.HasChanges = a.Brightness != 0 || a.Contrast != 0 || a.Highlights != 0 || a.Shadows != 0
                                      || a.Saturation != 0 || a.Warmth != 0;
-        CropSection.HasChanges = _cropping || _flipHorizontal || _flipVertical || Math.Abs(_straighten) >= 0.01;
+        CropSection.HasChanges = _cropping || _flipHorizontal || _flipVertical || Math.Abs(_straighten) >= 0.01
+                                 || _scaleUp != ScaleUpTarget.None;
         LookSection.HasChanges = _lookKey is not null;
         RetouchSection.HasChanges = _strokes.Count > 0;
     }
