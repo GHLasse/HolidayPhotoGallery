@@ -211,20 +211,21 @@ public sealed partial class MainViewModel
         }
     }
 
-    // Tags one new photo, unless it has auto tags already (for example from another PC). True when tags were written.
+    // Tags one new photo, unless it has auto tags from the list already (for example from another PC). True when tags were written.
     private async Task<bool> TagOneInBackgroundAsync(string path)
     {
         // What the file holds now, so tags the user added a moment ago are kept.
-        if (await _indexer!.RefreshFileAsync(path) is not { } photo || photo.AutoTags.Count > 0)
+        if (await _indexer!.RefreshFileAsync(path) is not { } photo)
             return false;
         var labels = AutoTagLabels;
-        if (labels.Count == 0)
+        // Auto tags from "Auto-tag with other tags…" alone don't count: the photo still gets the list's tags.
+        if (labels.Count == 0 || photo.AutoTags.Any(t => labels.Contains(t, StringComparer.OrdinalIgnoreCase)))
             return false;
         var scores = ImageTagger.Scores(await PictureVectorAsync(path, photo.IsVideo), await LabelVectorsAsync());
         var picked = AutoTags.Pick(labels, scores, AutoTagThreshold);
         if (picked.Count == 0)
             return false;
-        var (tags, autoTags) = AutoTags.Replace(photo.Tags, photo.AutoTags, picked);
+        var (tags, autoTags) = AutoTags.ReplaceFromList(photo.Tags, photo.AutoTags, labels, picked);
         await _metadata!.WriteAsync(path, new MetadataChanges { Tags = tags, AutoTags = autoTags });
         if (await _indexer.RefreshFileAsync(path) is { } updated &&
             Photos.FirstOrDefault(p => string.Equals(p.Path, path, StringComparison.OrdinalIgnoreCase)) is { } item)

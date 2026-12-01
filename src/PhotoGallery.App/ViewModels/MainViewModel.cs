@@ -1438,22 +1438,51 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// Recognises what is in each photo with the local model and writes the tags from the user's list
-    /// that fit well enough, as normal tags noted in the file as auto tags. Earlier auto tags are replaced;
-    /// the user's own tags stay.
+    /// that fit well enough, as normal tags noted in the file as auto tags. Earlier auto tags from the list are
+    /// replaced; the user's own tags and auto tags from "Auto-tag with other tags…" stay.
     /// </summary>
     public async Task AutoTagAsync(IReadOnlyList<PhotoItemViewModel> items)
+    {
+        var labels = AutoTagLabels;
+        if (labels.Count == 0 && items.Count > 0)
+        {
+            Warn(Tr("The auto-tag list is empty. Add tags to it in Settings."));
+            return;
+        }
+        await AutoTagWithAsync(items, labels, null, bestOnly: false);
+    }
+
+    /// <summary>The tag lists used with "Auto-tag with other tags…", newest first.</summary>
+    public IReadOnlyList<IReadOnlyList<string>> OtherTagLists => _settings.AutoTagging.OtherLists;
+
+    /// <summary>Whether "Auto-tag with other tags…" last gave each photo only its best-fitting tag.</summary>
+    public bool OtherTagsBestOnly => _settings.AutoTagging.OtherListBestOnly;
+
+    /// <summary>
+    /// "Auto-tag with other tags…" (Lasse, 2026-11-30): tags the photos with a list typed for this one job instead
+    /// of the settings list, e.g. "indoors, outdoors" to sort a trip (<paramref name="bestOnly"/>: one tag per
+    /// photo) or zoo animals (several per photo). The tags are auto tags like any other; running the same words
+    /// again replaces their earlier guesses, and other auto tags stay.
+    /// </summary>
+    public async Task AutoTagWithOtherTagsAsync(IReadOnlyList<PhotoItemViewModel> items, IReadOnlyList<string> labels, bool bestOnly)
+    {
+        if (labels.Count == 0)
+            return;
+        _settings.AutoTagging.RememberOtherList(labels);
+        _settings.AutoTagging.OtherListBestOnly = bestOnly;
+        _settings.Save(SettingsPath);
+        await AutoTagWithAsync(items, labels, labels, bestOnly);
+    }
+
+    // Tags the photos with labels (the settings list when otherLabels is null, else those typed for this job).
+    private async Task AutoTagWithAsync(IReadOnlyList<PhotoItemViewModel> items, IReadOnlyList<string> labels,
+                                        IReadOnlyList<string>? otherLabels, bool bestOnly)
     {
         if (_metadata is null || _indexer is null)
             return;
         if (items.Count == 0)
         {
             Warn(Tr("Select the photos to tag."));
-            return;
-        }
-        var labels = AutoTagLabels;
-        if (labels.Count == 0)
-        {
-            Warn(Tr("The auto-tag list is empty. Add tags to it in Settings."));
             return;
         }
 
@@ -1467,7 +1496,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             if (_tagger is null)
                 StatusText = Tr("Loading the tagging model…");
-            var vectors = await LabelVectorsAsync();
+            float[][] vectors;
+            if (otherLabels is null)
+                vectors = await LabelVectorsAsync();
+            else
+            {
+                var tagger = await LoadTaggerAsync();
+                var language = AutoTagLanguage;
+                var prompts = otherLabels.Select(l => AutoTags.Prompt(l, language)).ToList();
+                vectors = await Task.Run(() => tagger.EmbedTexts(prompts));
+            }
 
             for (var i = 0; i < items.Count; i++)
             {
@@ -1479,10 +1517,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 {
                     // The vector kept from an earlier look at the photo, so a new tag list needs no photo opened.
                     var scores = ImageTagger.Scores(await PictureVectorAsync(item.Path, item.IsVideo), vectors);
-                    var picked = AutoTags.Pick(labels, scores, threshold);
-                    var (tags, autoTags) = AutoTags.Replace(item.Photo.Tags, item.Photo.AutoTags, picked);
+                    var picked = bestOnly ? AutoTags.PickBest(labels, scores) : AutoTags.Pick(labels, scores, threshold);
+                    // Each list replaces only its own earlier guesses, so the two kinds of auto tags live side by side.
+                    var (tags, autoTags) = AutoTags.ReplaceFromList(item.Photo.Tags, item.Photo.AutoTags, labels, picked);
                     tagged++;
-                    added += autoTags.Count;
+                    added += picked.Count;
                     if (tags.SequenceEqual(item.Photo.Tags) && autoTags.SequenceEqual(item.Photo.AutoTags, StringComparer.OrdinalIgnoreCase))
                         continue;
                     await _metadata.WriteAsync(item.Path, new MetadataChanges { Tags = tags, AutoTags = autoTags });

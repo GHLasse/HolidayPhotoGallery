@@ -37,6 +37,35 @@ public static class AutoTags
         return (TagList.Normalize(own.Concat(auto)), auto);
     }
 
+    /// <summary>
+    /// The file's tags and hidden list with the auto tags from one list swapped for <paramref name="picked"/>:
+    /// earlier auto tags named in <paramref name="list"/> go, all other auto tags stay. Used for tagging with
+    /// the settings list, so tags from "Auto-tag with other tags" survive it, and for that command itself, so
+    /// running it again with the same words replaces its earlier guesses. A picked label the user already
+    /// gave the photo stays their own tag.
+    /// </summary>
+    public static (IReadOnlyList<string> Tags, IReadOnlyList<string> AutoTags) ReplaceFromList(
+        IEnumerable<string> fileTags, IEnumerable<string> fileAutoTags, IEnumerable<string> list, IEnumerable<string> picked)
+    {
+        var earlier = fileAutoTags.ToList();
+        var listed = new HashSet<string>(list.Select(Label), StringComparer.OrdinalIgnoreCase);
+        var tags = fileTags.ToList();
+        var own = TagList.Normalize(tags.Where(t => !IsAuto(t, earlier)));
+        // Old "ai/" style tags always belong to the settings list's tagging, as they did before.
+        var keptAuto = tags.Where(t => IsAuto(t, earlier) && !IsAuto(t) && !listed.Contains(t)).ToList();
+        var auto = TagList.Normalize(keptAuto.Concat(picked.Where(l => !own.Contains(l, StringComparer.OrdinalIgnoreCase))));
+        return (TagList.Normalize(own.Concat(auto)), auto);
+    }
+
+    /// <summary>The one label that fits the photo best, or none when the model rules them all out.</summary>
+    public static IReadOnlyList<string> PickBest(IReadOnlyList<string> labels, IReadOnlyList<double> scores) =>
+        labels.Select((label, i) => (label, score: scores[i]))
+              .Where(x => x.score > 0)
+              .OrderByDescending(x => x.score)
+              .Take(1)
+              .Select(x => x.label)
+              .ToList();
+
     /// <summary>The labels whose score reaches the threshold, best first.</summary>
     public static IReadOnlyList<string> Pick(IReadOnlyList<string> labels, IReadOnlyList<double> scores, double threshold) =>
         labels.Select((label, i) => (label, score: scores[i]))

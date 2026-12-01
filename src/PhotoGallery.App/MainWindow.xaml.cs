@@ -1023,6 +1023,83 @@ public sealed partial class MainWindow : Window
             ViewModel.Editor.Load(SelectedPhotos);
     }
 
+    // "Auto-tag with other tags…" (Lasse, 2026-11-30): a tag list typed for this one job, then the filters show the result.
+    private async void OtherAutoTag_Click(object sender, RoutedEventArgs e)
+    {
+        if (WaitsForBusyWork())
+            return;
+        var photos = SelectedPhotos;
+        if (photos.Count == 0)
+        {
+            ViewModel.Warn(Tr("Select the photos to tag."));
+            return;
+        }
+        if (await AskOtherTagsAsync(photos.Count) is not { } choice || !await EnsureTagModelAsync())
+            return;
+        // Unsaved edits in the panel would otherwise be written over the new tags afterwards.
+        if (ViewModel.Editor.IsDirty && !await ViewModel.SaveEditsAsync())
+            return;
+        await ViewModel.WaitForSavesAsync();
+        await ViewModel.AutoTagWithOtherTagsAsync(photos, choice.Tags, choice.BestOnly);
+        if (!ViewModel.Editor.IsDirty)
+            ViewModel.Editor.Load(SelectedPhotos);
+    }
+
+    // The tags to look for and whether each photo gets only the best one; null when cancelled.
+    private async Task<(IReadOnlyList<string> Tags, bool BestOnly)?> AskOtherTagsAsync(int count)
+    {
+        var earlier = ViewModel.OtherTagLists;
+        var list = new TagListEditor(Tr("Tags to look for"), earlier.Count > 0 ? earlier[0] : []);
+        var panel = new StackPanel { Spacing = 12, MinWidth = 420 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = Tr("Look for these tags in {0} instead of your list in Settings. They are added as auto tags.", MainViewModel.PhotoCount(count)),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        if (earlier.Count > 1)
+        {
+            var recent = new ComboBox { Header = Tr("Lists used before"), MinWidth = 320, PlaceholderText = Tr("Pick a list") };
+            foreach (var tags in earlier)
+                recent.Items.Add(string.Join(", ", tags));
+            recent.SelectionChanged += (_, _) =>
+            {
+                if (recent.SelectedIndex >= 0)
+                    list.Tags = earlier[recent.SelectedIndex];
+            };
+            panel.Children.Add(recent);
+        }
+        panel.Children.Add(list.View);
+        var several = new RadioButton { Content = Tr("A photo can get several of these tags, e.g. animals at the zoo"), GroupName = "otherTags", IsChecked = !ViewModel.OtherTagsBestOnly };
+        var bestOnly = new RadioButton { Content = Tr("Each photo gets only the one that fits best, e.g. indoors or outdoors"), GroupName = "otherTags", IsChecked = ViewModel.OtherTagsBestOnly };
+        panel.Children.Add(new StackPanel { Children = { several, bestOnly } });
+        var missing = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = ThemeBrush("SystemFillColorCriticalBrush"), Visibility = Visibility.Collapsed };
+        panel.Children.Add(missing);
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot,
+            Title = Tr("Auto-tag with other tags"),
+            Content = new ScrollViewer { Content = panel },
+            PrimaryButtonText = Tr("Tag"),
+            CloseButtonText = Tr("Cancel"),
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        dialog.PrimaryButtonClick += (_, args) =>
+        {
+            list.AddTyped();
+            var needed = bestOnly.IsChecked == true ? 2 : 1;
+            if (list.Tags.Count >= needed)
+                return;
+            // Nothing to look for, or to sort between, yet: the dialog stays open.
+            args.Cancel = true;
+            missing.Text = needed == 2 ? Tr("Add at least two tags to sort the photos between.") : Tr("Add a tag to look for.");
+            missing.Visibility = Visibility.Visible;
+        };
+        if (await dialog.ShowThemedAsync() != ContentDialogResult.Primary)
+            return null;
+        return (list.Tags, bestOnly.IsChecked == true);
+    }
+
     /// <summary>
     /// The tagging model, downloaded after asking if it isn't yet. Auto-tagging, searching in your own words
     /// and Find similar photos all need it. False when the user said no or the download failed.

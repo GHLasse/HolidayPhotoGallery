@@ -109,6 +109,8 @@ public sealed partial class MainWindow
                     Run = () => Do(AddPlaceNames_Click) },
             new() { Label = Tr("Auto-tag"), Also = Tr("keywords AI recognise"), Glyph = AppIcons.TagSparkle, Group = CommandGroup.Describe, Enabled = Any, Gated = true,
                     Tip = Tr("Recognise what is in the selected photos on this PC and add tags from your tag list"), Run = () => Do(AutoTag_Click) },
+            new() { Label = Tr("Auto-tag with other tags…"), Also = Tr("sort group keywords AI recognise own words"), Glyph = AppIcons.TagSparkle, Group = CommandGroup.Describe, Enabled = Any, Gated = true,
+                    Tip = Tr("Type tags just for the selected photos, e.g. indoors and outdoors, and let the app add the ones that fit"), Run = () => Do(OtherAutoTag_Click) },
             new() { Label = Tr("Remove auto tags"), Glyph = AppIcons.RemoveAutoTags, Group = CommandGroup.Describe, Enabled = Any, Gated = true,
                     Tip = Tr("Remove the tags auto-tagging added to the selected photos; your own tags stay"), Run = () => Do(RemoveAutoTags_Click) },
             new() { Label = Tr("Find people"), Glyph = AppIcons.FindPeople, Group = CommandGroup.Describe, Enabled = p => p.Any(i => !i.IsVideo), Gated = true,

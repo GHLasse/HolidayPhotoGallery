@@ -25,6 +25,41 @@ public sealed class AutoTagsTests
     }
 
     [Fact]
+    public void Tagging_with_one_list_keeps_the_auto_tags_from_another()
+    {
+        // "Löwe" came from "Auto-tag with other tags"; the settings list ("Strand", "Meer") replaces only its own.
+        var (tags, auto) = AutoTags.ReplaceFromList(
+            ["Familie", "Strand", "Löwe", "ai/Wald"], ["Strand", "Löwe"], ["Strand", "Meer"], ["Meer"]);
+        Assert.Equal(["Familie", "Löwe", "Meer"], tags);
+        Assert.Equal(["Löwe", "Meer"], auto);
+    }
+
+    [Fact]
+    public void Running_other_tags_again_replaces_their_earlier_guesses()
+    {
+        // Indoors was guessed before; now outdoors fits. The settings list's "Strand" and the user's own "Familie" stay.
+        var (tags, auto) = AutoTags.ReplaceFromList(
+            ["Familie", "Strand", "drinnen"], ["Strand", "drinnen"], ["Drinnen", "draußen"], ["draußen"]);
+        Assert.Equal(["Familie", "Strand", "draußen"], tags);
+        Assert.Equal(["Strand", "draußen"], auto);
+    }
+
+    [Fact]
+    public void A_picked_tag_the_user_already_gave_stays_their_own()
+    {
+        var (tags, auto) = AutoTags.ReplaceFromList(["Zebra"], [], ["Zebra", "Giraffe"], ["Zebra", "Giraffe"]);
+        Assert.Equal(["Zebra", "Giraffe"], tags);
+        Assert.Equal(["Giraffe"], auto);
+    }
+
+    [Fact]
+    public void Best_only_picks_the_single_best_label_unless_all_are_ruled_out()
+    {
+        Assert.Equal(["outdoors"], AutoTags.PickBest(["indoors", "outdoors"], [0.3, 0.7]));
+        Assert.Empty(AutoTags.PickBest(["indoors", "outdoors"], [0, 0]));
+    }
+
+    [Fact]
     public void Picks_labels_at_or_above_the_threshold_best_first()
     {
         var picked = AutoTags.Pick(["beach", "city", "sea", "snow"], [0.6, 0.1, 0.9, 0.5], 0.5);
