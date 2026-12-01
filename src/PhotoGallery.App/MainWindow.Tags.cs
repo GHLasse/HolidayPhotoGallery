@@ -526,6 +526,52 @@ public sealed partial class MainWindow
         };
     }
 
+    // ---- Tag packs for the auto-tag list (Lasse, 2026-12-01) ----
+
+    /// <summary>
+    /// "Add tag packs": a menu of ready-made tag lists by interest (animals, landscape, ...). A tick shows a pack
+    /// that is in the list; picking a pack adds its tags, picking a ticked one takes them out again.
+    /// </summary>
+    private static DropDownButton TagPacksButton(TagListEditor list, Func<string> language)
+    {
+        var menu = new MenuFlyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
+        menu.Opening += (_, _) =>
+        {
+            menu.Items.Clear();
+            var code = language();
+            foreach (var pack in TagPacks.All)
+            {
+                var item = new ToggleMenuFlyoutItem
+                {
+                    Text = Tr("{0} ({1:N0} tags)", TagPackName(pack.Key), pack.Tags(code).Count),
+                    IsChecked = TagPacks.IsIn(list.Tags, pack, code),
+                };
+                ToolTipService.SetToolTip(item, string.Join(", ", pack.Tags(code).Take(12).Select(TagTree.Leaf)) + " …");
+                item.Click += (_, _) => list.Tags = item.IsChecked
+                    ? TagPacks.Add(list.Tags, pack, code)
+                    : TagPacks.Remove(list.Tags, pack, code);
+                menu.Items.Add(item);
+            }
+        };
+        var button = new DropDownButton { Content = Tr("Add tag packs"), Flyout = menu };
+        ToolTipService.SetToolTip(button, Tr("Ready-made tags for what you like to photograph. You can still change the list afterwards."));
+        return button;
+    }
+
+    private static string TagPackName(string key) => key switch
+    {
+        "animals" => Tr("Animals"),
+        "landscape" => Tr("Landscape and nature"),
+        "people" => Tr("People"),
+        "family" => Tr("Family"),
+        "buildings" => Tr("Buildings"),
+        "events" => Tr("Events and celebrations"),
+        "food" => Tr("Food and drink"),
+        "transport" => Tr("Travel and transport"),
+        "sports" => Tr("Sports and outdoors"),
+        _ => key,
+    };
+
     // ---- A list of tags to edit (the auto-tag list in Settings) ----
 
     /// <summary>Tags as badges with × to remove, and a box to add more (Enter, comma or semicolon).</summary>

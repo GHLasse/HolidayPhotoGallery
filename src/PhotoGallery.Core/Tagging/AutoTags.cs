@@ -84,13 +84,40 @@ public static class AutoTags
               .Select(x => x.label)
               .ToList();
 
-    /// <summary>The labels whose score reaches the threshold, best first.</summary>
-    public static IReadOnlyList<string> Pick(IReadOnlyList<string> labels, IReadOnlyList<double> scores, double threshold) =>
-        labels.Select((label, i) => (label, score: scores[i]))
-              .Where(x => x.score >= threshold)
-              .OrderByDescending(x => x.score)
-              .Select(x => x.label)
-              .ToList();
+    /// <summary>
+    /// The labels that reach the threshold, best first, picked from the top of the tag trees down (Lasse,
+    /// 2026-12-01). Plain labels count as before: their share of the whole list. A tree like "Animals/…" is
+    /// first judged as one: the shares of all its labels added up. Only when that reaches the threshold (it is
+    /// an animal photo) are the labels inside compared with each other, again by share, so "Beach", "Sea" and
+    /// "Coast" in one tree no longer split the vote and all miss, and a pizza photo isn't given its best
+    /// animal. Deeper trees ("Animals/Birds/…") go the same way, and a label that is itself a branch
+    /// ("Animals/Birds") is written when its branch passes.
+    /// </summary>
+    public static IReadOnlyList<string> Pick(IReadOnlyList<string> labels, IReadOnlyList<double> scores, double threshold)
+    {
+        var items = labels.Select((label, i) => new Scored(label, TagTree.IsPath(label) ? TagTree.Parts(label) : [label], scores[i])).ToList();
+        var picked = new List<Scored>();
+        PickLevel(items, 0, 1, threshold, picked);
+        return picked.OrderByDescending(x => x.Score).Select(x => x.Label).ToList();
+    }
+
+    private sealed record Scored(string Label, string[] Parts, double Score);
+
+    private static void PickLevel(List<Scored> items, int depth, double total, double threshold, List<Scored> picked)
+    {
+        if (total <= 0)
+            return;
+        foreach (var branch in items.GroupBy(x => x.Parts[depth], StringComparer.OrdinalIgnoreCase))
+        {
+            var sum = branch.Sum(x => x.Score);
+            if (sum / total < threshold)
+                continue;
+            picked.AddRange(branch.Where(x => x.Parts.Length == depth + 1));
+            var below = branch.Where(x => x.Parts.Length > depth + 1).ToList();
+            if (below.Count > 0)
+                PickLevel(below, depth + 1, below.Sum(x => x.Score), threshold, picked);
+        }
+    }
 
     /// <summary>
     /// One label per line; blank lines and repeats are dropped. A label can sit in a tag tree, like
