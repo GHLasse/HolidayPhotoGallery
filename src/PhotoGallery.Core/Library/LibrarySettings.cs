@@ -228,6 +228,22 @@ public sealed class AutoTagSettings
     public const double DefaultThreshold = 0.15;
 
     /// <summary>
+    /// The Settings slider runs from 0 to 100 with the standard threshold in the middle (Lasse, 2026-12-01: tweak
+    /// up or down from a sensible default without minding the maths). The scale is curved: each quarter of the
+    /// slider doubles or halves the threshold, from about 4 % to 60 %, so small thresholds aren't squeezed into a
+    /// sliver at one end.
+    /// </summary>
+    public static double ThresholdFromSlider(double position) =>
+        DefaultThreshold * Math.Pow(2, (Math.Clamp(position, 0, 100) - SliderMiddle) / SliderStepsPerDoubling);
+
+    /// <inheritdoc cref="ThresholdFromSlider"/>
+    public static double SliderFromThreshold(double threshold) =>
+        threshold <= 0 ? 0 : Math.Clamp(SliderMiddle + SliderStepsPerDoubling * Math.Log2(threshold / DefaultThreshold), 0, 100);
+
+    public const double SliderMiddle = 50;
+    private const double SliderStepsPerDoubling = 25;
+
+    /// <summary>
     /// Which photos are tagged in the background, without being asked (Lasse, 2026-10-31): "new" (photos that
     /// arrive in a folder the library already knew, e.g. an import), "all" (existing photos without auto tags
     /// too) or "off".

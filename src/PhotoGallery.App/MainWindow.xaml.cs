@@ -1776,10 +1776,26 @@ public sealed partial class MainWindow : Window
             shownLanguage = picked;
         };
 
-        var threshold = new Slider { Foreground = ThemeBrush("AccentFillColorDefaultBrush"), Minimum = 5, Maximum = 80, StepFrequency = 1, Value = Math.Round(ViewModel.AutoTagThreshold * 100) };
-        void ShowThreshold() => threshold.Header = Tr("How clearly a tag must stand out: {0:0} % (higher: fewer, surer tags)", threshold.Value);
+        // Standard in the middle, curved scale (see AutoTagSettings.ThresholdFromSlider); words instead of percent.
+        var savedPosition = Math.Round(AutoTagSettings.SliderFromThreshold(ViewModel.AutoTagThreshold));
+        var threshold = new Slider
+        {
+            Foreground = ThemeBrush("AccentFillColorDefaultBrush"), Minimum = 0, Maximum = 100, StepFrequency = 1,
+            TickFrequency = AutoTagSettings.SliderMiddle, TickPlacement = Microsoft.UI.Xaml.Controls.Primitives.TickPlacement.Outside,
+            IsThumbToolTipEnabled = false, Value = savedPosition,
+        };
+        void ShowThreshold() => threshold.Header = Tr("How many tags: {0}", threshold.Value switch
+        {
+            < 20 => Tr("many, some may be wrong"),
+            < 42 => Tr("more"),
+            <= 58 => Tr("standard"),
+            <= 80 => Tr("fewer"),
+            _ => Tr("only very sure ones"),
+        });
         ShowThreshold();
         threshold.ValueChanged += (_, _) => ShowThreshold();
+        var standardThreshold = new HyperlinkButton { Content = Tr("Back to standard"), Padding = new Thickness(0) };
+        standardThreshold.Click += (_, _) => threshold.Value = AutoTagSettings.SliderMiddle;
 
         var reset = new HyperlinkButton { Content = Tr("Use the starter list"), Padding = new Thickness(0) };
         reset.Click += (_, _) => list.Tags = AutoTags.StarterList(language.SelectedIndex == 1 ? "de" : "en");
@@ -1818,6 +1834,7 @@ public sealed partial class MainWindow : Window
                 list.View,
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Children = { packs, reset } },
                 threshold,
+                standardThreshold,
                 new Border { Height = 1, Background = ThemeBrush("DividerStrokeColorDefaultBrush") },
                 automaticTagging,
                 searchByMeaning,
@@ -2224,7 +2241,9 @@ public sealed partial class MainWindow : Window
         var labels = list.Tags;
         // Kept as "the starter list" while unchanged, so it follows the language.
         var isStarter = labels.SequenceEqual(AutoTags.StarterList(code));
-        ViewModel.SaveAutoTagSettings(isStarter ? null : labels, code, threshold.Value / 100);
+        // An untouched slider keeps the saved threshold exactly, so nothing counts as changed.
+        var chosenThreshold = threshold.Value == savedPosition ? ViewModel.AutoTagThreshold : AutoTagSettings.ThresholdFromSlider(threshold.Value);
+        ViewModel.SaveAutoTagSettings(isStarter ? null : labels, code, chosenThreshold);
         // Background tagging and searching in your own words need the tagging model: ask for it now (Settings
         // has closed), and leave both off if it isn't wanted, so the settings never say on while nothing happens.
         var automaticKey = MainViewModel.AutomaticTaggingChoices[Math.Max(0, automaticTagging.SelectedIndex)].Key;

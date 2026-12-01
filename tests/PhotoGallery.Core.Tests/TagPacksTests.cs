@@ -1,3 +1,4 @@
+using PhotoGallery.Core.Library;
 using PhotoGallery.Core.Metadata;
 using PhotoGallery.Core.Tagging;
 
@@ -75,5 +76,48 @@ public sealed class TagPacksTests
         Assert.Equal(english, TagPacks.Translate(german, "de", "en"));
         // A tag of the user's own can't be translated, so the list is kept as it is.
         Assert.Null(TagPacks.Translate([.. english, "Lilly"], "en", "de"));
+    }
+
+    [Fact]
+    public void A_pizza_photo_gets_no_animal()
+    {
+        // The animals share little of the whole list, so the best of them isn't written.
+        string[] labels = ["Food/Pizza", "Animals/Dog", "Animals/Cat", "Animals/Lion"];
+        Assert.Equal(["Food/Pizza"], AutoTags.Pick(labels, [0.88, 0.05, 0.04, 0.03], 0.15));
+    }
+
+    [Fact]
+    public void Similar_tags_in_one_tree_no_longer_split_the_vote()
+    {
+        // Each landscape word has under 15 % of the whole list, but together they clearly fit; inside the tree
+        // beach and sea stand out, the starry sky doesn't.
+        string[] labels = ["Landscape/Beach", "Landscape/Sea", "Landscape/Coast", "Landscape/Starry sky", "dog", "car"];
+        double[] scores = [0.12, 0.11, 0.05, 0.01, 0.40, 0.31];
+        Assert.Equal(["dog", "car", "Landscape/Beach", "Landscape/Sea", "Landscape/Coast"], AutoTags.Pick(labels, scores, 0.15));
+        // Plain labels count as before.
+        Assert.Equal(["dog", "car"], AutoTags.Pick(["dog", "car", "beach"], [0.5, 0.4, 0.1], 0.15));
+    }
+
+    [Fact]
+    public void Deeper_branches_are_judged_in_turn()
+    {
+        string[] labels = ["Animals/Dog", "Animals/Birds", "Animals/Birds/Eagle", "Animals/Birds/Owl", "Food/Cake"];
+        // A bird photo: the birds win inside Animals, the eagle inside Birds, and the branch label "Birds" is written too.
+        var picked = AutoTags.Pick(labels, [0.02, 0.10, 0.70, 0.08, 0.10], 0.15);
+        Assert.Equal(["Animals/Birds/Eagle", "Animals/Birds"], picked);
+        // Nothing fits: nothing is written.
+        Assert.Empty(AutoTags.Pick(labels, [0, 0, 0, 0, 0], 0.15));
+    }
+
+    [Fact]
+    public void Slider_has_the_standard_in_the_middle()
+    {
+        Assert.Equal(AutoTagSettings.DefaultThreshold, AutoTagSettings.ThresholdFromSlider(50), 6);
+        Assert.Equal(0.30, AutoTagSettings.ThresholdFromSlider(75), 6);
+        Assert.Equal(0.075, AutoTagSettings.ThresholdFromSlider(25), 6);
+        Assert.True(AutoTagSettings.ThresholdFromSlider(0) < 0.05);
+        Assert.True(AutoTagSettings.ThresholdFromSlider(100) > 0.5);
+        Assert.Equal(50, AutoTagSettings.SliderFromThreshold(0.15), 6);
+        Assert.Equal(75, AutoTagSettings.SliderFromThreshold(0.30), 6);
     }
 }
