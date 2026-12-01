@@ -12,13 +12,12 @@ namespace PhotoGallery.App.ViewModels;
 /// </summary>
 public sealed partial class MainViewModel
 {
-    private sealed record SaveJob(IReadOnlyList<(PhotoItemViewModel Item, MetadataChanges Changes)> Edits,
-                                  IReadOnlyList<(PhotoItemViewModel Item, MetadataChanges Changes)>? Undo);
+    // One save the user made: reported ("Saved 64 photos" with Undo) once all its files are written.
+    private sealed record SaveJob(IReadOnlyList<(PhotoItemViewModel Item, MetadataChanges Changes)>? Undo);
 
-    private readonly Queue<SaveJob> _saveQueue = new();
-    // How many queued writes each file still has: it is read back from the file only after the last of them,
-    // so a later edit already shown isn't replaced by what an earlier write left in the file.
-    private readonly Dictionary<string, int> _pendingWrites = new(StringComparer.OrdinalIgnoreCase);
+    // Only files the edit changes are queued, and a file still waiting takes a later edit into the same write
+    // (Lasse 2026-12-01: removing a tag from 2,500 photos wrote all 2,500, even the 2,436 without it).
+    private readonly WriteQueue<PhotoItemViewModel, SaveJob> _saveQueue = new();
     private TaskCompletionSource? _savesDone;
 
     /// <summary>Edits still waiting to be written into their files.</summary>
@@ -27,19 +26,25 @@ public sealed partial class MainViewModel
     /// <summary>Finishes once every queued edit is written (at once when there are none).</summary>
     public Task WaitForSavesAsync() => _savesDone?.Task ?? Task.CompletedTask;
 
-    /// <summary>Shows the edits on the photos now and writes them into the files in the background.</summary>
-    private void QueueSave(IReadOnlyList<(PhotoItemViewModel Item, MetadataChanges Changes)> edits,
-                           IReadOnlyList<(PhotoItemViewModel Item, MetadataChanges Changes)>? undo)
+    /// <summary>
+    /// Shows the edits on the photos now and writes them into the files in the background. Edits that change
+    /// nothing on their photo are dropped.
+    /// </summary>
+    private void QueueSave(
+        IReadOnlyList<(PhotoItemViewModel Item, MetadataChanges Changes)> edits,
+        IReadOnlyList<(PhotoItemViewModel Item, MetadataChanges Changes)>? undo)
     {
-        edits = edits.Where(e => !e.Changes.IsEmpty).ToList();
-        if (edits.Count == 0)
+        var real = edits.Select(e => (e.Item, Changes: PhotoEdits.WhatChanges(e.Item.Photo, e.Changes)))
+                        .Where(e => !e.Changes.IsEmpty).ToList();
+        if (real.Count == 0)
             return;
-        foreach (var (item, changes) in edits)
+        // Thousands of photos change here at once; the info pane shows them once, not as each one changes.
+        using (Editor.HoldReloads())
         {
-            _pendingWrites[item.Path] = _pendingWrites.GetValueOrDefault(item.Path) + 1;
-            item.Photo = Applied(item.Photo, changes);
+            foreach (var (item, changes) in real)
+                item.Photo = Applied(item.Photo, changes);
         }
-        _saveQueue.Enqueue(new SaveJob(edits, undo));
+        _saveQueue.Add(new SaveJob(undo), real.Select(e => (e.Item, e.Item.Path, e.Changes)));
         if (_savesDone is null)
         {
             _savesDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -61,59 +66,45 @@ public sealed partial class MainViewModel
     {
         try
         {
-            while (_saveQueue.TryDequeue(out var job))
+            var lastShown = 0L;
+            while (_saveQueue.TryTake(out var item, out var path, out var changes))
             {
-                var failures = new List<string>();
-                for (var i = 0; i < job.Edits.Count; i++)
+                // The count, a few times a second rather than for every file.
+                if (Environment.TickCount64 - lastShown > 250)
                 {
-                    var (item, changes) = job.Edits[i];
-                    var waiting = job.Edits.Count - i + _saveQueue.Sum(j => j.Edits.Count);
-                    ShowBackground("saving", Tr("Saving details: {0:N0} to go", waiting));
+                    lastShown = Environment.TickCount64;
+                    ShowBackground("saving", Tr("Saving details: {0:N0} to go", _saveQueue.Count + 1));
+                }
+                string? failure = null;
+                try
+                {
+                    if (_metadata is not null)
+                        await _metadata.WriteAsync(path, changes with { SyncOtherDates = changes.DateTaken is not null && _settings.KeepDatesInSync });
+                }
+                catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
+                {
+                    failure = FailureLine(item.FileName, ex);
+                }
+                // What the file holds now (the edit, or after a failure what it had before), unless another edit of
+                // it is still waiting: then the photo keeps showing that one.
+                if (!_saveQueue.IsWaiting(path))
+                {
                     try
                     {
-                        if (_metadata is not null)
-                            await _metadata.WriteAsync(item.Path, changes with { SyncOtherDates = changes.DateTaken is not null && _settings.KeepDatesInSync });
+                        if (_indexer is not null && await _indexer.RefreshFileAsync(path) is { } updated && !_saveQueue.IsWaiting(path))
+                            item.Photo = updated;
                     }
                     catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
                     {
-                        failures.Add(FailureLine(item.FileName, ex));
-                    }
-                    var left = _pendingWrites.GetValueOrDefault(item.Path) - 1;
-                    if (left > 0)
-                        _pendingWrites[item.Path] = left;
-                    else
-                    {
-                        _pendingWrites.Remove(item.Path);
-                        // What the file holds now: the edit, or after a failure what it had before.
-                        try
-                        {
-                            if (_indexer is not null && await _indexer.RefreshFileAsync(item.Path) is { } updated)
-                                item.Photo = updated;
-                        }
-                        catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
-                        {
-                            App.Trace($"Reading {item.Path} back after saving: {ex.Message}");
-                        }
+                        App.Trace($"Reading {path} back after saving: {ex.Message}");
                     }
                 }
 
-                if (failures.Count > 0)
-                    ErrorMessage = failures.Count == 1 && job.Edits.Count == 1 ? failures[0]
-                        : Tr("Some photos could not be saved.") + " " + string.Join(" ", failures.Take(3));
-                var count = job.Edits.Count;
-                if (job.Undo is { } undo)
-                {
-                    var saved = failures.Count == 0 ? Tr("Saved {0}.", PhotoCount(count)) : Tr("Saved {0} of {1} photos", count - failures.Count, count);
-                    Inform(saved, () =>
-                    {
-                        QueueSave(undo, null);
-                        if (!Editor.IsDirty && Editor.Items.Any(i => undo.Any(u => u.Item == i)))
-                            Editor.Load(Editor.Items.ToList());
-                        return WaitForSavesAsync();
-                    });
-                }
+                foreach (var (job, count, failures) in _saveQueue.Done(failure))
+                    ReportSave(job, count, failures);
                 if (_saveQueue.Count == 0)
                 {
+                    ShowBackground("saving", null);
                     await RefreshTagsAsync(); // the tag list and counts, once the queue is empty
                     StartBackgroundJobsSoon(); // e.g. the fingerprints follow the files' new times
                 }
@@ -125,12 +116,31 @@ public sealed partial class MainViewModel
             var done = _savesDone;
             _savesDone = null;
             done?.TrySetResult();
-            // Queued while the last job was finishing.
+            // Queued while the last write was finishing.
             if (_saveQueue.Count > 0)
             {
                 _savesDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 _ = RunSaveQueueAsync();
             }
         }
+    }
+
+    // "Saved 64 photos" with Undo, or what failed.
+    private void ReportSave(SaveJob job, int count, IReadOnlyList<string> failures)
+    {
+        if (failures.Count > 0)
+            ErrorMessage = failures.Count == 1 && count == 1 ? failures[0]
+                : Tr("Some photos could not be saved.") + " " + string.Join(" ", failures.Take(3));
+        if (job.Undo is not { } undo)
+            return;
+        var saved = failures.Count == 0 ? Tr("Saved {0}.", PhotoCount(count)) : Tr("Saved {0} of {1} photos", count - failures.Count, count);
+        Inform(saved, () =>
+        {
+            QueueSave(undo, null);
+            var undone = undo.Select(u => u.Item).ToHashSet();
+            if (!Editor.IsDirty && Editor.Items.Any(undone.Contains))
+                Editor.Load(Editor.Items.ToList());
+            return WaitForSavesAsync();
+        });
     }
 }
