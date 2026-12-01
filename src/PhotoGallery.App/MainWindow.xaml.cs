@@ -1765,13 +1765,14 @@ public sealed partial class MainWindow : Window
 
         var list = new TagListEditor(Tr("Tags the photos may get"), ViewModel.AutoTagLabels);
 
-        // Switching the language swaps in the starter list for it, unless the user has made their own list.
+        // Switching the language swaps the list for the same tags in that language when it is made of the
+        // starter list and tag packs only; a list with tags of the user's own is kept as it is.
         var shownLanguage = ViewModel.AutoTagLanguage;
         language.SelectionChanged += (_, _) =>
         {
             var picked = language.SelectedIndex == 1 ? "de" : "en";
-            if (list.Tags.SequenceEqual(AutoTags.StarterList(shownLanguage)))
-                list.Tags = AutoTags.StarterList(picked);
+            if (TagPacks.Translate(list.Tags, shownLanguage, picked) is { } translated)
+                list.Tags = translated;
             shownLanguage = picked;
         };
 
@@ -1782,6 +1783,7 @@ public sealed partial class MainWindow : Window
 
         var reset = new HyperlinkButton { Content = Tr("Use the starter list"), Padding = new Thickness(0) };
         reset.Click += (_, _) => list.Tags = AutoTags.StarterList(language.SelectedIndex == 1 ? "de" : "en");
+        var packs = TagPacksButton(list, () => language.SelectedIndex == 1 ? "de" : "en");
 
         // In the background (L-7): which photos get tags by themselves, and searching in your own words.
         var automaticTagging = new ComboBox { Header = Tr("Tag photos by themselves, in the background"), MinWidth = 320 };
@@ -1814,7 +1816,7 @@ public sealed partial class MainWindow : Window
                 },
                 language,
                 list.View,
-                reset,
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Children = { packs, reset } },
                 threshold,
                 new Border { Height = 1, Background = ThemeBrush("DividerStrokeColorDefaultBrush") },
                 automaticTagging,
