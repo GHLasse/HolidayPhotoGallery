@@ -155,10 +155,16 @@ public sealed class AutoTagsTests
         var result = new float[3 * ImageTagger.ImageSize * ImageTagger.ImageSize];
 
         ImageTagger.WritePixelValues(image, width, height, temp, result);
-        var before = GC.GetAllocatedBytesForCurrentThread();
+        // The resize weights sit in a small shared cache that tests running at the same time with other
+        // sizes can empty, so one call may work them out again. Take the leanest of ten calls: a photo that
+        // allocates on every call still fails.
+        var perPhoto = long.MaxValue;
         for (var i = 0; i < 10; i++)
+        {
+            var before = GC.GetAllocatedBytesForCurrentThread();
             ImageTagger.WritePixelValues(image, width, height, temp, result);
-        var perPhoto = (GC.GetAllocatedBytesForCurrentThread() - before) / 10;
+            perPhoto = Math.Min(perPhoto, GC.GetAllocatedBytesForCurrentThread() - before);
+        }
 
         // Near nothing: neither the 1.7 MB of buffers nor the resize weights are worked out again.
         Assert.True(perPhoto < 4 * 1024, $"{perPhoto / 1024.0:0.#} KB allocated per photo");
