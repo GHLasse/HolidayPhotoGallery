@@ -1034,7 +1034,18 @@ public sealed partial class MainWindow : Window
             ViewModel.Warn(Tr("Select the photos to tag."));
             return;
         }
-        if (await AskOtherTagsAsync(photos.Count) is not { } choice || !await EnsureTagModelAsync())
+        if (await AskOtherTagsAsync(photos.Count) is not { } choice)
+            return;
+        if (choice.Remove)
+        {
+            if (ViewModel.Editor.IsDirty && !await ViewModel.SaveEditsAsync())
+                return;
+            await ViewModel.RemoveOtherTagsAsync(photos, choice.Tags);
+            if (!ViewModel.Editor.IsDirty)
+                ViewModel.Editor.Load(SelectedPhotos);
+            return;
+        }
+        if (!await EnsureTagModelAsync())
             return;
         // Unsaved edits in the panel would otherwise be written over the new tags afterwards.
         if (ViewModel.Editor.IsDirty && !await ViewModel.SaveEditsAsync())
@@ -1045,8 +1056,12 @@ public sealed partial class MainWindow : Window
             ViewModel.Editor.Load(SelectedPhotos);
     }
 
-    // The tags to look for and whether each photo gets only the best one; null when cancelled.
-    private async Task<(IReadOnlyList<string> Tags, bool BestOnly)?> AskOtherTagsAsync(int count)
+    // More photos than this get a warning first: a folder shows its subfolders' photos too, so Ctrl+A can
+    // select far more than meant (Lasse, 2026-12-01: about 25,000 photos instead of one trip).
+    private const int ManyPhotosToTag = 500;
+
+    // The tags to look for, whether each photo gets only the best one, and whether to remove them instead; null when cancelled.
+    private async Task<(IReadOnlyList<string> Tags, bool BestOnly, bool Remove)?> AskOtherTagsAsync(int count)
     {
         var earlier = ViewModel.OtherTagLists;
         var list = new TagListEditor(Tr("Tags to look for"), earlier.Count > 0 ? earlier[0] : []);
@@ -1056,6 +1071,16 @@ public sealed partial class MainWindow : Window
             Text = Tr("Look for these tags in {0} instead of your list in Settings. They are added as auto tags.", MainViewModel.PhotoCount(count)),
             TextWrapping = TextWrapping.Wrap,
         });
+        if (count > ManyPhotosToTag)
+        {
+            panel.Children.Add(new InfoBar
+            {
+                IsOpen = true,
+                IsClosable = false,
+                Severity = InfoBarSeverity.Warning,
+                Message = Tr("That is a lot of photos. A folder includes the photos of its subfolders, so check that you meant to select all {0:N0}.", count),
+            });
+        }
         if (earlier.Count > 1)
         {
             var recent = new ComboBox { Header = Tr("Lists used before"), MinWidth = 320, PlaceholderText = Tr("Pick a list") };
@@ -1086,9 +1111,19 @@ public sealed partial class MainWindow : Window
             XamlRoot = Root.XamlRoot,
             Title = Tr("Auto-tag with other tags"),
             Content = new ScrollViewer { Content = panel },
-            PrimaryButtonText = Tr("Tag"),
+            PrimaryButtonText = Tr("Tag {0}", MainViewModel.PhotoCount(count)),
+            SecondaryButtonText = Tr("Remove these tags"),
             CloseButtonText = Tr("Cancel"),
             DefaultButton = ContentDialogButton.Primary,
+        };
+        dialog.SecondaryButtonClick += (_, args) =>
+        {
+            list.AddTyped();
+            if (list.Tags.Count > 0)
+                return;
+            args.Cancel = true;
+            missing.Text = Tr("Add the tags to remove.");
+            missing.Visibility = Visibility.Visible;
         };
         dialog.PrimaryButtonClick += (_, args) =>
         {
@@ -1101,9 +1136,13 @@ public sealed partial class MainWindow : Window
             missing.Text = needed == 2 ? Tr("Add at least two tags to sort the photos between.") : Tr("Add a tag to look for.");
             missing.Visibility = Visibility.Visible;
         };
-        if (await dialog.ShowThemedAsync() != ContentDialogResult.Primary)
-            return null;
-        return (list.Tags, bestOnly.IsChecked == true);
+        return await dialog.ShowThemedAsync() switch
+        {
+            ContentDialogResult.Primary => (list.Tags, bestOnly.IsChecked == true, false),
+            // Removes the auto tags of this list from the selected photos that have them.
+            ContentDialogResult.Secondary => (list.Tags, false, true),
+            _ => null,
+        };
     }
 
     /// <summary>
