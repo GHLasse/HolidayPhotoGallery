@@ -153,14 +153,26 @@ public sealed partial class MainWindow
         var selected = PhotoGrid.SelectedItems.OfType<PhotoItemViewModel>().ToList();
         string? anchor = null;
         double y = 0;
-        if (_gridScroller is { } scroller)
+        if (_gridScroller is { } scroller && selected.Count > 0)
         {
-            foreach (var item in Enumerable.Reverse(selected))
+            // Only the tiles the grid has made can be on screen: asking each of thousands of selected photos
+            // for its tile took seconds when none of them was in view.
+            var onScreen = new Dictionary<PhotoItemViewModel, double>();
+            foreach (var container in PhotoGrid.ItemsPanelRoot?.Children ?? Enumerable.Empty<UIElement>())
             {
-                if (TopInGrid(item) is { } top && top > -ViewModel.TileSize && top < scroller.ViewportHeight)
+                if (PhotoGrid.ItemFromContainer(container) is PhotoItemViewModel item && TopInGrid(item) is { } top &&
+                    top > -ViewModel.TileSize && top < scroller.ViewportHeight)
+                    onScreen[item] = top;
+            }
+            if (onScreen.Count > 0)
+            {
+                foreach (var item in Enumerable.Reverse(selected))
                 {
-                    (anchor, y) = (item.Path, top);
-                    break;
+                    if (onScreen.TryGetValue(item, out var top))
+                    {
+                        (anchor, y) = (item.Path, top);
+                        break;
+                    }
                 }
             }
         }
@@ -205,23 +217,44 @@ public sealed partial class MainWindow
             if (place.Anchor is null)
                 DispatcherQueue.TryEnqueue(() => PhotoGrid.ScrollIntoView(next));
         }
-        _carryingSelection = true;
-        try
-        {
-            PhotoGrid.SelectedItems.Clear();
-            foreach (var item in kept)
-                PhotoGrid.SelectedItems.Add(item);
-        }
-        finally
-        {
-            _carryingSelection = false;
-        }
+        SelectPhotos(kept);
         if (place.Anchor is { } anchor && byPath.GetValueOrDefault(anchor) is { } anchorItem)
         {
             (_anchorItem, _anchorY) = (anchorItem, place.Y);
             _anchorRetries = 0;
             _restoreAnchor = true;
         }
+    }
+
+    /// <summary>
+    /// Selects these photos in the grid, in place of the selection there was. Neighbouring photos are selected
+    /// as one run, and the info pane, the selection bar and the map follow once at the end: one by one, the grid
+    /// reported every photo and the info pane reloaded the growing selection each time, which froze the app when
+    /// a filter kept thousands of selected photos.
+    /// </summary>
+    private void SelectPhotos(IReadOnlyCollection<PhotoItemViewModel> photos)
+    {
+        var wanted = photos.ToHashSet();
+        var positions = new List<int>(wanted.Count);
+        var at = 0;
+        foreach (var shown in PhotoGrid.Items)
+        {
+            if (shown is PhotoItemViewModel item && wanted.Contains(item))
+                positions.Add(at);
+            at++;
+        }
+        _carryingSelection = true;
+        try
+        {
+            PhotoGrid.SelectedItems.Clear();
+            foreach (var (start, length) in IndexRuns.Of(positions))
+                PhotoGrid.SelectRange(new ItemIndexRange(start, (uint)length));
+        }
+        finally
+        {
+            _carryingSelection = false;
+        }
+        _ = FollowSelectionAsync();
     }
 
     private double? TopInGrid(PhotoItemViewModel item) =>

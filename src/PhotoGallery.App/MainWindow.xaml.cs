@@ -963,10 +963,18 @@ public sealed partial class MainWindow : Window
 
     private async void PhotoGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        // While many photos are selected from code (SelectPhotos), the grid reports every one of them; the info
+        // pane follows once at the end instead of loading a growing selection thousands of times.
+        if (_carryingSelection)
+            return;
         // Before the info pane slides in or out and the grid reflows: the clicked photo stays where it is.
-        // (Not while the selection is carried over to new search results: that sets its own place.)
-        if (!_carryingSelection)
-            RememberAnchor(e.AddedItems.OfType<PhotoItemViewModel>().LastOrDefault());
+        RememberAnchor(e.AddedItems.OfType<PhotoItemViewModel>().LastOrDefault());
+        await FollowSelectionAsync();
+    }
+
+    /// <summary>The info pane, the selection bar, the people and the map follow the grid's selection.</summary>
+    private async Task FollowSelectionAsync()
+    {
         OnSelectionChromeChanged();
         if (_handlingSelection)
             return;
