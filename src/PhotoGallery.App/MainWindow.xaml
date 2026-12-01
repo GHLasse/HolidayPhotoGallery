@@ -205,25 +205,33 @@
                                                 <Setter Property="CornerRadius" Value="0,0,4,4" />
                                             </Style>
                                         </Flyout.FlyoutPresenterStyle>
-                                        <ListView x:Name="MorePeopleList" MaxHeight="480" Padding="0,4" SelectionMode="None" ItemsSource="{x:Bind ViewModel.PeopleByName, Mode=OneWay}"
-                                                  ContainerContentChanging="MorePeopleList_ContainerContentChanging">
-                                            <ListView.ItemTemplate>
-                                                <DataTemplate x:DataType="vm:TagFilterViewModel">
-                                                    <Grid ColumnSpacing="8">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="Auto" />
-                                                            <ColumnDefinition Width="*" />
-                                                            <ColumnDefinition Width="Auto" />
-                                                        </Grid.ColumnDefinitions>
-                                                        <!-- The person's face, filled from code like the faces in the filter bar. -->
-                                                        <Ellipse Width="24" Height="24" VerticalAlignment="Center" Fill="{ThemeResource CardBackgroundFillColorSecondaryBrush}" />
-                                                        <CheckBox Grid.Column="1" Content="{x:Bind Tag}" IsChecked="{x:Bind IsSelected, Mode=TwoWay}" MinWidth="0" />
-                                                        <TextBlock Grid.Column="2" VerticalAlignment="Center" Text="{x:Bind CountText}"
-                                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                                    </Grid>
-                                                </DataTemplate>
-                                            </ListView.ItemTemplate>
-                                        </ListView>
+                                        <!-- The search box shows only for more than 20 people (MainWindow.FilterSearch.cs). -->
+                                        <StackPanel x:Name="PeoplePanel">
+                                            <TextBox x:Name="PeopleSearch" Margin="8,8,8,4" Visibility="Collapsed"
+                                                     PlaceholderText="{local:Loc Text='Search people'}"
+                                                     AutomationProperties.Name="{local:Loc Text='Search people'}" />
+                                            <TextBlock x:Name="NoPersonMatch" Margin="12,8" Visibility="Collapsed" Text="{local:Loc Text='No one with that name'}"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            <ListView x:Name="MorePeopleList" MaxHeight="480" Padding="0,4" SelectionMode="None"
+                                                      ContainerContentChanging="MorePeopleList_ContainerContentChanging">
+                                                <ListView.ItemTemplate>
+                                                    <DataTemplate x:DataType="vm:TagFilterViewModel">
+                                                        <Grid ColumnSpacing="8">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <!-- The person's face, filled from code like the faces in the filter bar. -->
+                                                            <Ellipse Width="24" Height="24" VerticalAlignment="Center" Fill="{ThemeResource CardBackgroundFillColorSecondaryBrush}" />
+                                                            <CheckBox Grid.Column="1" Content="{x:Bind Tag}" IsChecked="{x:Bind IsSelected, Mode=TwoWay}" MinWidth="0" />
+                                                            <TextBlock Grid.Column="2" VerticalAlignment="Center" Text="{x:Bind CountText}"
+                                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                        </Grid>
+                                                    </DataTemplate>
+                                                </ListView.ItemTemplate>
+                                            </ListView>
+                                        </StackPanel>
                                     </Flyout>
                                 </FlyoutBase.AttachedFlyout>
                             </Button>
@@ -235,23 +243,31 @@
                             <TextBlock Text="{local:Loc Text='Tags'}" />
                         </StackPanel>
                         <DropDownButton.Flyout>
-                            <Flyout Placement="BottomEdgeAlignedLeft">
-                                <ListView Width="300" MaxHeight="480" SelectionMode="None" ItemsSource="{x:Bind ViewModel.Tags}">
-                                    <ListView.ItemTemplate>
-                                        <DataTemplate x:DataType="vm:TagFilterViewModel">
-                                            <Grid ColumnSpacing="8">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <CheckBox Content="{x:Bind Label}" Margin="{x:Bind Indent}" IsChecked="{x:Bind IsSelected, Mode=TwoWay}" MinWidth="0"
-                                                          ToolTipService.ToolTip="{x:Bind Tag}" />
-                                                <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{x:Bind CountText}"
-                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ListView.ItemTemplate>
-                                </ListView>
+                            <Flyout x:Name="TagsFlyout" Placement="BottomEdgeAlignedLeft">
+                                <!-- The search box shows only for more than 20 tags (MainWindow.FilterSearch.cs). -->
+                                <StackPanel Width="300">
+                                    <TextBox x:Name="TagsSearch" Margin="0,0,0,8" Visibility="Collapsed"
+                                             PlaceholderText="{local:Loc Text='Search tags'}"
+                                             AutomationProperties.Name="{local:Loc Text='Search tags'}" />
+                                    <TextBlock x:Name="NoTagMatch" Margin="4,4" Visibility="Collapsed" Text="{local:Loc Text='No matching tags'}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <ListView x:Name="TagsList" MaxHeight="480" SelectionMode="None">
+                                        <ListView.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:TagFilterViewModel">
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <CheckBox Content="{x:Bind Label, Mode=OneWay}" Margin="{x:Bind Indent, Mode=OneWay}" FontWeight="{x:Bind LabelWeight, Mode=OneWay}"
+                                                              IsChecked="{x:Bind IsSelected, Mode=TwoWay}" MinWidth="0" ToolTipService.ToolTip="{x:Bind Tag}" />
+                                                    <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{x:Bind CountText}"
+                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ListView.ItemTemplate>
+                                    </ListView>
+                                </StackPanel>
                             </Flyout>
                         </DropDownButton.Flyout>
                     </DropDownButton>

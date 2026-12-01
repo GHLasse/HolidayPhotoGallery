@@ -53,6 +53,7 @@ public sealed partial class MainWindow : Window
         SetUpClickToDeselect();
         SetUpRatingRow();
         SetUpPeopleTyping();
+        SetUpFilterSearch();
         SetUpMoreDetails();
         SetUpAutoSave();
         PrepareSuggestions(TagBox);
@@ -152,6 +153,7 @@ public sealed partial class MainWindow : Window
                 _ = ShowFavouriteAppsAsync();
             else if (e.PropertyName is nameof(MainViewModel.PeopleByName))
             {
+                ApplyPeopleSearch();
                 _ = ShowTopPeopleAsync();
                 if (_workspace == Workspace.People)
                     _ = ShowPeoplePageAsync();

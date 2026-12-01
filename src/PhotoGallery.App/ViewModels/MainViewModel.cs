@@ -786,9 +786,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var ticked = new HashSet<string>(Tags.Where(t => t.IsSelected).Select(t => t.Tag), StringComparer.OrdinalIgnoreCase);
         _isUpdatingTags = true;
         Tags.Clear();
-        foreach (var (tag, count) in tags)
+        for (var i = 0; i < tags.Count; i++)
         {
-            var item = new TagFilterViewModel(tag, count, OnTagSelectionChanged);
+            var (tag, count) = tags[i];
+            // The list is in tree order, so a level's tags follow right after it.
+            var item = new TagFilterViewModel(tag, count, OnTagSelectionChanged)
+            {
+                IsLevel = i + 1 < tags.Count && tags[i + 1].Tag.StartsWith(tag + PhotoGallery.Core.Metadata.TagTree.Separator, StringComparison.OrdinalIgnoreCase),
+            };
             if (ticked.Contains(tag))
                 item.IsSelected = true;
             Tags.Add(item);

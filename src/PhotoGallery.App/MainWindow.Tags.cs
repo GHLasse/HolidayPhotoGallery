@@ -226,7 +226,7 @@ public sealed partial class MainWindow
     private void MorePeople_Click(object sender, RoutedEventArgs e)
     {
         var width = PeopleGroup.ActualWidth;
-        MorePeopleList.Width = Math.Max(240, width);
+        PeoplePanel.Width = Math.Max(240, width);
         PeopleGroup.CornerRadius = new CornerRadius(ControlCorner, ControlCorner, 0, 0);
         PeopleFlyout.Closed -= RestorePeopleCorners;
         PeopleFlyout.Closed += RestorePeopleCorners;
@@ -250,7 +250,8 @@ public sealed partial class MainWindow
             var now = Environment.TickCount64;
             var typed = now - _peopleTypedAt < 1000 ? _peopleTyped + e.Character : e.Character.ToString();
             _peopleTypedAt = now;
-            var people = ViewModel.PeopleByName;
+            // The names the list shows, which the search box may have narrowed.
+            var people = MorePeopleList.ItemsSource as IReadOnlyList<TagFilterViewModel> ?? ViewModel.PeopleByName;
             if (people.Count == 0)
                 return;
             // One letter pressed again moves on from the name already reached.
