@@ -60,7 +60,7 @@ public sealed partial class MainViewModel
         var changed = 0;
         foreach (var check in checks.Where(c => c.NeedsSync))
         {
-            if (_metadata is null || _pendingWrites.ContainsKey(check.Path))
+            if (_metadata is null || _saveQueue.Holds(check.Path))
                 continue;
             var before = File.GetLastWriteTimeUtc(check.Path);
             try
