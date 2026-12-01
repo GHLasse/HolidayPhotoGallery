@@ -69,9 +69,7 @@ public sealed partial class MainWindow
             return;
         _revealPaths = null;
         _revealFolder = null;
-        PhotoGrid.SelectedItems.Clear();
-        foreach (var item in items)
-            PhotoGrid.SelectedItems.Add(item);
+        SelectPhotos(items);
         PhotoGrid.ScrollIntoView(items[0], ScrollIntoViewAlignment.Leading);
         PhotoGrid.Focus(FocusState.Programmatic);
     }
