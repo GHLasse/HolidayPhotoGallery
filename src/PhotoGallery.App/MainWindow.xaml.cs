@@ -2015,6 +2015,15 @@ public sealed partial class MainWindow : Window
             Margin = new Thickness(0, 12, 0, 0),
         };
 
+        // Which model Scale up draws faces again with (Lasse, 2026-12-01: try both on real photos).
+        var faceModel = new ComboBox
+        {
+            Header = Tr("Scale up draws faces again with"),
+            Items = { Tr("GFPGAN (crisper)"), Tr("RestoreFormer++ (more natural)") },
+            SelectedIndex = ViewModel.FaceRestoreKind == FaceRestoreKind.RestoreFormer ? 1 : 0,
+            Margin = new Thickness(0, 12, 0, 0),
+        };
+
         // What the Beauty look does (E-10); the same choice is in the right-click menu of its button.
         var beautyChecks = BeautyPartLabels()
             .Select(p => (p.Part, Box: new CheckBox { Content = p.Label, IsChecked = ViewModel.BeautyParts.HasFlag(p.Part) }))
@@ -2046,6 +2055,12 @@ public sealed partial class MainWindow : Window
                 new TextBlock
                 {
                     Text = Tr("Repairing a damaged photo can bring back detail with AI. It runs on the graphics card when there is one; turn this on if it fails there or the result looks wrong."),
+                    TextWrapping = TextWrapping.Wrap,
+                },
+                faceModel,
+                new TextBlock
+                {
+                    Text = Tr("The model is downloaded the next time Scale up needs it. Each face is checked against the person’s other photos, so it keeps looking like them."),
                     TextWrapping = TextWrapping.Wrap,
                 },
                 beautyPanel,
@@ -2325,6 +2340,9 @@ public sealed partial class MainWindow : Window
             ViewModel.SaveBackUpBeforeOpenWith(backUp.IsOn);
         if (processorOnly.IsOn != ViewModel.UpscaleOnProcessorOnly)
             ViewModel.SaveUpscaleOnProcessorOnly(processorOnly.IsOn);
+        var chosenFaceModel = faceModel.SelectedIndex == 1 ? FaceRestoreKind.RestoreFormer : FaceRestoreKind.Gfpgan;
+        if (chosenFaceModel != ViewModel.FaceRestoreKind)
+            ViewModel.SaveFaceRestoreKind(chosenFaceModel);
         var beautyParts = beautyChecks.Where(c => c.Box.IsChecked == true).Aggregate(BeautyParts.None, (all, c) => all | c.Part);
         if (beautyParts != ViewModel.BeautyParts)
             ViewModel.SaveBeautyParts(beautyParts);
@@ -2416,6 +2434,9 @@ public sealed partial class MainWindow : Window
         }
         if (!await ConfirmEditLossAsync(item, asJpeg, asCopy))
             return false;
+        // The models Scale up needs (the face model may have been changed in Settings since the size was chosen).
+        if (_scaleUp != ScaleUpTarget.None && !await EnsureScaleUpModelsAsync())
+            return false;
         // Scale up asks first when it would take long here, and can then use the faster model instead.
         var scaleUpQuality = MainViewModel.ScaleUpQuality;
         var scaleUpEvenIfSlow = false;
@@ -2457,8 +2478,7 @@ public sealed partial class MainWindow : Window
                                                   asJpeg: asJpeg, asCopy: asCopy, noiseStrength: AiNoiseStrength,
                                                   deblurStrength: DeblurStrength, sharpenStrength: QuickSharpenStrength,
                                                   quickNoiseStrength: QuickNoiseStrength,
-                                                  scaleUp: _scaleUp, scaleUpQuality: scaleUpQuality,
-                                                  faceStrength: _scaleUp == ScaleUpTarget.None ? 0 : _faceStrength, scaleUpEvenIfSlow: scaleUpEvenIfSlow);
+                                                  scaleUp: _scaleUp, scaleUpQuality: scaleUpQuality, scaleUpEvenIfSlow: scaleUpEvenIfSlow);
         }
         finally
         {

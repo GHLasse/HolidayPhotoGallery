@@ -6,15 +6,25 @@ using static PhotoGallery.Core.Localization.Strings;
 namespace PhotoGallery.App.ViewModels;
 
 // "Scale up" in the Edit pane (Lasse, 2026-12-01): the edited photo is made HD, 4K or 8K (by its long edge) with the
-// Real-ESRGAN upscaler the repair wizard uses, and its faces are then drawn again with GFPGAN, as the last step of Save.
+// Real-ESRGAN upscaler the repair wizard uses, and its faces are then drawn again with GFPGAN or RestoreFormer++
+// (Settings › Editing), as the last step of Save. How much of each restored face is used is up to IdentityCheck.
 public sealed partial class MainViewModel
 {
     // Scale up takes a while on any PC, so the user is only asked when it will take really long.
     private static readonly TimeSpan SlowScaleUp = TimeSpan.FromMinutes(2);
 
-    private static string FaceRestoreModelFolder => FaceRestoreModel.DefaultFolder(DataFolder);
+    /// <summary>The model Scale up draws faces again with.</summary>
+    public FaceRestoreKind FaceRestoreKind => _settings.FaceRestoreModel;
 
-    public static bool IsFaceRestoreModelInstalled => FaceRestoreModel.IsInstalled(FaceRestoreModelFolder);
+    public void SaveFaceRestoreKind(FaceRestoreKind kind)
+    {
+        _settings.FaceRestoreModel = kind;
+        _settings.Save(SettingsPath);
+    }
+
+    private static string FaceRestoreModelFolder(FaceRestoreKind kind) => FaceRestoreModel.DefaultFolder(DataFolder, kind);
+
+    public static bool IsFaceRestoreModelInstalled(FaceRestoreKind kind) => FaceRestoreModel.IsInstalled(FaceRestoreModelFolder(kind), kind);
 
     /// <summary>
     /// The upscaling model Scale up uses: the best one when it is there (or nothing is downloaded yet), the fast one
@@ -25,12 +35,12 @@ public sealed partial class MainViewModel
 
     /// <summary>
     /// What Scale up still has to download (bytes): the upscaling model, and for the faces the face finder and
-    /// GFPGAN. 0 when everything is there.
+    /// the face restoration model chosen in Settings. 0 when everything is there.
     /// </summary>
-    public static long ScaleUpDownloadSize(UpscaleQuality quality) =>
+    public long ScaleUpDownloadSize(UpscaleQuality quality) =>
         (IsUpscaleModelInstalled(quality) ? 0 : UpscaleModel.DownloadSize(quality))
         + (IsFaceModelInstalled ? 0 : FaceModel.DownloadSize)
-        + (IsFaceRestoreModelInstalled ? 0 : FaceRestoreModel.DownloadSize);
+        + (IsFaceRestoreModelInstalled(FaceRestoreKind) ? 0 : FaceRestoreModel.DownloadSize(FaceRestoreKind));
 
     /// <summary>
     /// Downloads the models Scale up still needs, one after the other; progress is a fraction of all of them.
@@ -55,8 +65,9 @@ public sealed partial class MainViewModel
             }
             if (!IsFaceModelInstalled)
                 await FaceModel.DownloadAsync(FaceModelFolder, Part(FaceModel.DownloadSize), cancellationToken: cancel);
-            if (!IsFaceRestoreModelInstalled)
-                await FaceRestoreModel.DownloadAsync(FaceRestoreModelFolder, Part(FaceRestoreModel.DownloadSize), cancellationToken: cancel);
+            var kind = FaceRestoreKind;
+            if (!IsFaceRestoreModelInstalled(kind))
+                await FaceRestoreModel.DownloadAsync(FaceRestoreModelFolder(kind), kind, Part(FaceRestoreModel.DownloadSize(kind)), cancellationToken: cancel);
             return true;
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested)
@@ -72,12 +83,13 @@ public sealed partial class MainViewModel
     }
 
     /// <summary>
-    /// The edited photo scaled up to <paramref name="target"/> with its faces restored (<paramref name="faceStrength"/>
-    /// 0 to 100; 0 leaves them as the upscaler drew them), or the photo as it is when it is already that large.
+    /// The edited photo scaled up to <paramref name="target"/> with its faces restored, each as much as still looks
+    /// like the person (<see cref="IdentityCheck"/>), or the photo as it is when it is already that large.
+    /// <paramref name="path"/> is the photo's file, whose own faces in People don't count as the person's other photos.
     /// Throws <see cref="SlowUpscaleException"/> before starting when it would take long, unless
     /// <paramref name="evenIfSlow"/>. Runs on the calling thread (call it from a background one).
     /// </summary>
-    private DecodedImage ScaleUpPhoto(DecodedImage image, ScaleUpTarget target, UpscaleQuality quality, int faceStrength, bool evenIfSlow,
+    private DecodedImage ScaleUpPhoto(string path, DecodedImage image, ScaleUpTarget target, UpscaleQuality quality, bool evenIfSlow,
                                       IProgress<double>? progress, IProgress<double>? faceProgress, CancellationToken cancellationToken = default)
     {
         if (ScaleUp.TargetSize(image.Width, image.Height, target) is not { } size)
@@ -94,7 +106,8 @@ public sealed partial class MainViewModel
                                    progress, cancellationToken);
         }
 
-        if (faceStrength > 0 && IsFaceRestoreModelInstalled)
+        var kind = FaceRestoreKind;
+        if (IsFaceRestoreModelInstalled(kind) && IsFaceModelInstalled)
         {
             // The faces are found on the edited photo (made smaller, as the People scan does), where the eyes and
             // mouth are where the upscaler kept them.
@@ -102,9 +115,23 @@ public sealed partial class MainViewModel
             if (faces.Count > 0)
             {
                 var inPixels = faces.Select(f => (IReadOnlyList<(double X, double Y)>)f.Select(p => (p.X * size.Width, p.Y * size.Height)).ToList());
-                using var restorer = FaceRestorer.Load(FaceRestoreModel.ModelPath(FaceRestoreModelFolder), UpscaleOnProcessorOnly);
+                // The people named on other photos, to check each restored face still looks like its person.
+                var named = _index.GetAllFaces()
+                                  .Where(f => f.Person is not null && !string.Equals(f.Path, path, StringComparison.OrdinalIgnoreCase))
+                                  .Select(f => (f.Person!, f.Embedding)).ToList();
+                using var restorer = FaceRestorer.Load(FaceRestoreModel.ModelPath(FaceRestoreModelFolder(kind), kind), UpscaleOnProcessorOnly);
                 faceProgress?.Report(0);
-                FaceRestore.Apply(pixels, size.Width, size.Height, inPixels, faceStrength, restorer.Restore, faceProgress, cancellationToken);
+                FaceRestore.Apply(pixels, size.Width, size.Height, inPixels, (points, preview) =>
+                {
+                    lock (_beautyGate)
+                    {
+                        _beautyAnalyzer ??= FaceAnalyzer.Load(FaceModelFolder);
+                        var analyzer = _beautyAnalyzer;
+                        float[] Describe(FaceRestore.FacePatch patch) => analyzer.Describe(patch.Pixels, patch.Width, patch.Height, patch.Points);
+                        var before = Describe(preview(0));
+                        return IdentityCheck.Choose(before, mix => Describe(preview(mix)), IdentityCheck.ReferencesFor(before, named));
+                    }
+                }, restorer.Restore, faceProgress, cancellationToken);
             }
         }
         return new DecodedImage(pixels, size.Width, size.Height);

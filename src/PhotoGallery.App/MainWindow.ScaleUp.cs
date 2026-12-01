@@ -10,12 +10,11 @@ namespace PhotoGallery.App;
 // "Scale up" in the Edit pane (Lasse, 2026-12-01): HD, 4K or 8K by the photo's long edge. The AI upscaler draws the
 // photo larger and GFPGAN then draws its faces again; both run when the edit is saved, as its last step, because the
 // preview can't show a photo larger than the screen anyway. Clicking the chosen size again turns it off. Sizes the
-// photo already has are greyed out. "Restore faces" says how much of GFPGAN's faces is used (0 leaves them as the
-// upscaler drew them).
+// photo already has are greyed out. How much of each restored face is used is decided by checking it still looks like
+// the person (no slider, as there is no preview to judge by; Lasse, 2026-12-01).
 public sealed partial class MainWindow
 {
     private ScaleUpTarget _scaleUp;              // None: the photo keeps its size
-    private int _faceStrength = 70;              // 0 to 100, kept from photo to photo
     private CancellationTokenSource? _scaleUpDownload;
 
     private ToggleButton[] ScaleUpButtons => [ScaleUpHdButton, ScaleUp4kButton, ScaleUp8kButton];
@@ -40,15 +39,7 @@ public sealed partial class MainWindow
         ShowScaleUp();
     }
 
-    private void FaceStrength_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
-    {
-        if (_syncingEditPane || FaceStrengthValue is null)
-            return;
-        _faceStrength = (int)FaceStrengthSlider.Value;
-        ShowSliderValue(FaceStrengthValue, _faceStrength, $"{_faceStrength}");
-    }
-
-    /// <summary>The size buttons, the faces slider and the line saying what Save will make.</summary>
+    /// <summary>The size buttons and the line saying what Save will make.</summary>
     private void ShowScaleUp()
     {
         if (ScaleUpInfo is null)
@@ -61,13 +52,6 @@ public sealed partial class MainWindow
             // A size the photo already has (or will have, cropped) is no step up.
             button.IsEnabled = _scaleUpDownload is null && (size is not { } s || ScaleUp.TargetSize(s.Width, s.Height, target) is not null || _scaleUp == target);
         }
-        var syncing = _syncingEditPane;
-        _syncingEditPane = true;
-        FaceStrengthSlider.Value = _faceStrength;
-        _syncingEditPane = syncing;
-        ShowSliderValue(FaceStrengthValue, _faceStrength, $"{_faceStrength}");
-        FaceStrengthSlider.Visibility = _scaleUp == ScaleUpTarget.None ? Visibility.Collapsed : Visibility.Visible;
-
         if (_scaleUpDownload is not null)
             return; // the download shows its progress here
         if (_scaleUp == ScaleUpTarget.None)
@@ -97,14 +81,14 @@ public sealed partial class MainWindow
     private async Task<bool> EnsureScaleUpModelsAsync()
     {
         var quality = MainViewModel.ScaleUpQuality;
-        var size = MainViewModel.ScaleUpDownloadSize(quality);
+        var size = ViewModel.ScaleUpDownloadSize(quality);
         if (size == 0)
             return true;
         var dialog = new ContentDialog
         {
             XamlRoot = Root.XamlRoot,
             Title = Tr("Download AI scaling?"),
-            Content = Tr("Scale up draws the photo larger with AI (Real-ESRGAN) and then draws faces again (GFPGAN). It works on this PC, so no photo is sent anywhere.") + " " +
+            Content = Tr("Scale up draws the photo larger with AI (Real-ESRGAN) and then draws faces again, checking they still look like the person. It works on this PC, so no photo is sent anywhere.") + " " +
                       Tr("It needs AI models of about {0:N0} MB together, which are downloaded once from GitHub and Amazon and kept in the app's data folder.", size / 1_000_000),
             PrimaryButtonText = Tr("Download"),
             CloseButtonText = Tr("Cancel"),

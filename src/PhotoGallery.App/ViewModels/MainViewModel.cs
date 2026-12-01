@@ -1673,7 +1673,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                                           bool asCopy = false, int noiseStrength = 0,
                                           int deblurStrength = 0, int sharpenStrength = 0, int quickNoiseStrength = 0,
                                           ScaleUpTarget scaleUp = ScaleUpTarget.None, UpscaleQuality scaleUpQuality = UpscaleQuality.Best,
-                                          int faceStrength = 0, bool scaleUpEvenIfSlow = false)
+                                          bool scaleUpEvenIfSlow = false)
     {
         if (_photoEditor is null || _indexer is null)
             return false;
@@ -1765,7 +1765,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 var scaling = new Progress<double>(p => StatusText = Tr("Scaling up… {0:P0}", p));
                 var restoring = new Progress<double>(p => StatusText = Tr("Restoring faces… {0:P0}", p));
                 StatusText = Tr("Scaling up… {0:P0}", 0);
-                image = await Task.Run(() => ScaleUpPhoto(edited, scaleUp, scaleUpQuality, faceStrength, scaleUpEvenIfSlow, scaling, restoring));
+                image = await Task.Run(() => ScaleUpPhoto(path, edited, scaleUp, scaleUpQuality, scaleUpEvenIfSlow, scaling, restoring));
                 StatusText = Tr("Saving the edit of {0}…", item.FileName);
             }
 
