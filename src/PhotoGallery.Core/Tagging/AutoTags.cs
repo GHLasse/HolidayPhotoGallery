@@ -74,16 +74,31 @@ public static class AutoTags
               .Select(x => x.label)
               .ToList();
 
-    /// <summary>One label per line; blank lines and repeats are dropped, and "/" is not allowed inside a label.</summary>
+    /// <summary>
+    /// One label per line; blank lines and repeats are dropped. A label can sit in a tag tree, like
+    /// "Animals/Elephant" (also typed "Animals|Elephant"): the photo gets that tree tag, and the model looks
+    /// for the last part (see <see cref="Prompt"/>). The old "ai/" and "Auto/" prefixes are dropped.
+    /// </summary>
     public static IReadOnlyList<string> ParseList(string text) =>
-        TagList.Normalize(text.Split(['\r', '\n']).Select(l => l.Trim().Replace("/", " ").Replace(",", " ").Replace(";", " ")));
+        TagList.Normalize(text.Split(['\r', '\n']).Select(CleanLabel));
+
+    private static string CleanLabel(string line)
+    {
+        var label = line.Trim().Replace(",", " ").Replace(";", " ").Replace('|', TagTree.Separator);
+        label = string.Join(TagTree.Separator, TagTree.Parts(label));
+        return IsAuto(label) ? Label(label) : label;
+    }
 
     /// <summary>
     /// The sentence the model reads for a label. A short sentence works better than the bare word, and
     /// German labels work best in a German sentence (tested with SigLIP 2 on sample photos).
     /// </summary>
-    public static string Prompt(string label, string language) =>
-        language == "de" ? $"ein foto von {label}." : $"this is a photo of {label}.";
+    public static string Prompt(string label, string language)
+    {
+        // "Animals/Elephant": the model looks for an elephant.
+        label = TagTree.Leaf(label);
+        return language == "de" ? $"ein foto von {label}." : $"this is a photo of {label}.";
+    }
 
     /// <summary>A starter tag list for holiday photos, in German or English.</summary>
     public static IReadOnlyList<string> StarterList(string language) => language == "de" ? German : English;

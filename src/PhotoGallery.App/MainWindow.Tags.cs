@@ -532,6 +532,9 @@ public sealed partial class MainWindow
     {
         public StackPanel View { get; } = new() { Spacing = 8 };
         private readonly WrapPanel _badges = new();
+        private readonly ScrollViewer _scroller = new() { MaxHeight = 240, Padding = new Thickness(0, 0, 12, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Visible };
+        private readonly TextBlock _header = new();
+        private readonly string _headerText;
         private readonly TextBox _box = new() { PlaceholderText = Tr("Add a tag") };
         private IReadOnlyList<string> _tags = [];
 
@@ -556,8 +559,10 @@ public sealed partial class MainWindow
                 box.Text = box.Text[(cut + 1)..].TrimStart();
             };
 
-            View.Children.Add(new TextBlock { Text = header });
-            View.Children.Add(new ScrollViewer { Content = _badges, MaxHeight = 200, Padding = new Thickness(0, 0, 12, 0) });
+            _headerText = header;
+            _scroller.Content = _badges;
+            View.Children.Add(_header);
+            View.Children.Add(_scroller);
             View.Children.Add(box);
             Tags = tags;
         }
@@ -568,10 +573,12 @@ public sealed partial class MainWindow
             set
             {
                 _tags = value;
+                // The count, so tags scrolled out of sight aren't taken for lost.
+                _header.Text = _tags.Count == 0 ? _headerText : $"{_headerText} ({_tags.Count:N0})";
                 _badges.Children.Clear();
                 foreach (var tag in _tags)
                 {
-                    _badges.Children.Add(Badge(tag, false, outlined: false, tag, null,
+                    _badges.Children.Add(Badge(TagTree.Display(tag), false, outlined: false, tag, null,
                                                Tr("Remove {0}", tag), () => Tags = _tags.Where(t => t != tag).ToList()));
                 }
             }
@@ -584,7 +591,16 @@ public sealed partial class MainWindow
             _box.Text = "";
         }
 
-        private void Add(string text) =>
+        private void Add(string text)
+        {
+            var before = _tags.Count;
             Tags = AutoTags.ParseList(string.Join('\n', _tags.Concat(text.Split(TagSeparators))));
+            // New tags go at the end: bring them into view once laid out.
+            if (_tags.Count > before)
+            {
+                _scroller.UpdateLayout();
+                _scroller.ChangeView(null, _scroller.ScrollableHeight, null, disableAnimation: true);
+            }
+        }
     }
 }

@@ -60,6 +60,24 @@ public sealed class AutoTagsTests
     }
 
     [Fact]
+    public void Tree_tags_are_kept_and_the_model_looks_for_the_last_part()
+    {
+        var list = AutoTags.ParseList("Animal/Elephant\n Tiere | Giraffe \nanimal//zebra/\nai/Strand\n/Löwe");
+        Assert.Equal(["Animal/Elephant", "Tiere/Giraffe", "animal/zebra", "Strand", "Löwe"], list);
+        Assert.Equal("this is a photo of Elephant.", AutoTags.Prompt("Animal/Elephant", "en"));
+        Assert.Equal("ein foto von Giraffe.", AutoTags.Prompt("Tiere/Giraffe", "de"));
+    }
+
+    [Fact]
+    public void Tree_tags_from_a_typed_list_are_replaced_like_any_other()
+    {
+        var (tags, auto) = AutoTags.ReplaceFromList(
+            ["Familie", "Animal/Elephant"], ["Animal/Elephant"], ["Animal/Elephant", "Animal/Giraffe"], ["Animal/Giraffe"]);
+        Assert.Equal(["Familie", "Animal/Giraffe"], tags);
+        Assert.Equal(["Animal/Giraffe"], auto);
+    }
+
+    [Fact]
     public void Picks_labels_at_or_above_the_threshold_best_first()
     {
         var picked = AutoTags.Pick(["beach", "city", "sea", "snow"], [0.6, 0.1, 0.9, 0.5], 0.5);
@@ -70,7 +88,7 @@ public sealed class AutoTagsTests
     public void Reads_one_label_per_line()
     {
         var list = AutoTags.ParseList("Strand\r\n\n  Meer \nstrand\nRom/Italien\nEssen, Trinken\n");
-        Assert.Equal(["Strand", "Meer", "Rom Italien", "Essen  Trinken"], list);
+        Assert.Equal(["Strand", "Meer", "Rom/Italien", "Essen  Trinken"], list);
     }
 
     [Fact]
