@@ -1482,6 +1482,60 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         await AutoTagWithAsync(items, labels, labels, bestOnly);
     }
 
+    /// <summary>
+    /// Removes the auto tags of a typed list from the photos (Lasse, 2026-12-01). Only the photos that have one
+    /// of them are written; the user's own tags and other auto tags stay.
+    /// </summary>
+    public async Task RemoveOtherTagsAsync(IReadOnlyList<PhotoItemViewModel> items, IReadOnlyList<string> labels)
+    {
+        if (_metadata is null || _indexer is null || labels.Count == 0)
+            return;
+        var todo = items.Select(i => (Item: i, New: AutoTags.RemoveFromList(i.Photo.Tags, i.Photo.AutoTags, labels)))
+                        .Where(x => x.New is not null).ToList();
+        if (todo.Count == 0)
+        {
+            Warn(Tr("None of the selected photos has these auto tags."));
+            return;
+        }
+
+        var failures = new List<string>();
+        var done = 0;
+        await WaitForSavesAsync(); // the info pane's edits are in the files first
+        IsBusy = true;
+        try
+        {
+            for (var i = 0; i < todo.Count; i++)
+            {
+                if (_stopRequested)
+                    break; // Stop in the progress details: what is done stays done
+                var (item, _) = todo[i];
+                StatusText = Tr("Removing auto tags from {0} of {1}…", i + 1, todo.Count);
+                try
+                {
+                    // Worked out again from what the photo has now.
+                    if (AutoTags.RemoveFromList(item.Photo.Tags, item.Photo.AutoTags, labels) is not { } now)
+                        continue;
+                    await _metadata.WriteAsync(item.Path, new MetadataChanges { Tags = now.Tags, AutoTags = now.AutoTags });
+                    done++;
+                    if (await _indexer.RefreshFileAsync(item.Path) is { } updated)
+                        item.Photo = updated;
+                }
+                catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
+                {
+                    failures.Add(FailureLine(item.FileName, ex));
+                }
+            }
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+
+        ErrorMessage = failures.Count == 0 ? null : Tr("Some auto tags could not be removed.") + " " + string.Join(" ", failures);
+        Inform(Tr("Removed auto tags from {0}", PhotoCount(done)));
+        await RefreshTagsAsync();
+    }
+
     // Tags the photos with labels (the settings list when otherLabels is null, else those typed for this job).
     private async Task AutoTagWithAsync(IReadOnlyList<PhotoItemViewModel> items, IReadOnlyList<string> labels,
                                         IReadOnlyList<string>? otherLabels, bool bestOnly)
