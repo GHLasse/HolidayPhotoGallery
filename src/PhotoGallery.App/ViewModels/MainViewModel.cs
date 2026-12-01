@@ -863,7 +863,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             if (!Editor.TryBuildChanges(item, out var changes))
                 return Task.FromResult(false);
-            edits.Add((item, changes));
+            // Only what changes: a removed tag is written only to the photos that have it.
+            changes = PhotoEdits.WhatChanges(item.Photo, changes);
+            if (!changes.IsEmpty)
+                edits.Add((item, changes));
         }
 
         // What each photo had before, to put back with Undo.
