@@ -53,6 +53,17 @@ public sealed class AutoTagsTests
     }
 
     [Fact]
+    public void Removing_a_typed_list_touches_only_photos_that_have_its_auto_tags()
+    {
+        // "Zebra" is the user's own tag, "Strand" an auto tag from the settings list: both stay.
+        var removed = AutoTags.RemoveFromList(["Zebra", "Animal/Giraffe", "Strand", "ai/Wald"], ["Animal/Giraffe", "Strand"], ["Zebra", "Animal/Giraffe"]);
+        Assert.NotNull(removed);
+        Assert.Equal(["Zebra", "Strand", "ai/Wald"], removed.Value.Tags);
+        Assert.Equal(["Strand"], removed.Value.AutoTags);
+        Assert.Null(AutoTags.RemoveFromList(["Zebra", "Strand"], ["Strand"], ["Zebra", "Giraffe"]));
+    }
+
+    [Fact]
     public void Best_only_picks_the_single_best_label_unless_all_are_ruled_out()
     {
         Assert.Equal(["outdoors"], AutoTags.PickBest(["indoors", "outdoors"], [0.3, 0.7]));

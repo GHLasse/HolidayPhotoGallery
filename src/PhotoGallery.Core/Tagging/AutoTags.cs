@@ -57,6 +57,24 @@ public static class AutoTags
         return (TagList.Normalize(own.Concat(auto)), auto);
     }
 
+    /// <summary>
+    /// The file's tags and hidden list without the auto tags named in <paramref name="list"/> (removing one
+    /// typed list's guesses); null when the photo has none of them, so it needn't be written. The user's own
+    /// tags and other auto tags stay.
+    /// </summary>
+    public static (IReadOnlyList<string> Tags, IReadOnlyList<string> AutoTags)? RemoveFromList(
+        IEnumerable<string> fileTags, IEnumerable<string> fileAutoTags, IEnumerable<string> list)
+    {
+        var listed = new HashSet<string>(list.Select(Label), StringComparer.OrdinalIgnoreCase);
+        var earlier = fileAutoTags.ToList();
+        var tags = fileTags.ToList();
+        var drop = tags.Where(t => IsAuto(t, earlier) && listed.Contains(Label(t))).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (drop.Count == 0)
+            return null;
+        return (TagList.Normalize(tags.Where(t => !drop.Contains(t))),
+                TagList.Normalize(earlier.Where(t => !drop.Contains(t))));
+    }
+
     /// <summary>The one label that fits the photo best, or none when the model rules them all out.</summary>
     public static IReadOnlyList<string> PickBest(IReadOnlyList<string> labels, IReadOnlyList<double> scores) =>
         labels.Select((label, i) => (label, score: scores[i]))
