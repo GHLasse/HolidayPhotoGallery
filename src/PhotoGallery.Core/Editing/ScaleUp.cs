@@ -211,6 +211,96 @@ public static class ScaleUp
     }
 
     // Reports on the calling thread (Progress<T> would post to a captured context and arrive late or out of order).
+    // NeedsCleanup's limits, from 4xNomosWebPhoto and Real-ESRGAN side by side on clean, compressed and blurry
+    // copies of test photos and Lasse's example (2026-12-02). A sharp photo keeps about 0.65 to 0.85 of the next
+    // coarser level's detail at pixel level; one enlarged from a smaller copy about 0.5. A blocky photo's 8 × 8 JPEG
+    // grid edges are about 1.35 times as strong as other edges at quality 30, 1.1 to 1.15 at 75 to 50 (which
+    // Nomos copes with); a sharp web or camera photo can reach 1.3 to 1.45 too, with detail above 0.73, so
+    // blockiness only counts on softer ones.
+    private const double SoftDetail = 0.58;
+    private const double Blocky = 1.3;
+    private const double BlockySoftDetail = 0.7;
+
+    /// <summary>
+    /// True when the picture is already blurry (enlarged from a smaller copy) or heavily compressed: the photo
+    /// model then sharpens its flaws, and Real-ESRGAN, trained on rougher pictures, smooths them away instead.
+    /// </summary>
+    public static bool NeedsCleanup(byte[] bgra, int width, int height)
+    {
+        var (detail, blockiness) = Roughness(bgra, width, height);
+        return detail < SoftDetail || (blockiness > Blocky && detail < BlockySoftDetail);
+    }
+
+    /// <summary>
+    /// Detail: how much the brightness differs from its 2 × 2 averages, compared with how much those differ from
+    /// their own 2 × 2 averages. Blockiness: how much stronger the edges on the strongest 8-pixel grid are than the
+    /// others (JPEG's blocks; the grid can be anywhere after a crop).
+    /// </summary>
+    public static (double Detail, double Blockiness) Roughness(byte[] bgra, int width, int height)
+    {
+        var (w, h) = (width & ~3, height & ~3);
+        if (w < 16 || h < 16)
+            return (1, 1);
+        var luma = new float[w * h];
+        for (var y = 0; y < h; y++)
+        {
+            for (var x = 0; x < w; x++)
+            {
+                var i = (y * width + x) * 4;
+                luma[y * w + x] = 0.114f * bgra[i] + 0.587f * bgra[i + 1] + 0.299f * bgra[i + 2];
+            }
+        }
+
+        var (half, halfWidth) = (Halve(luma, w, h), w / 2);
+        var quarter = Halve(half, halfWidth, h / 2);
+        double fine = 0, coarse = 0;
+        for (var y = 0; y < h; y++)
+            for (var x = 0; x < w; x++)
+                fine += Math.Abs(luma[y * w + x] - half[y / 2 * halfWidth + x / 2]);
+        for (var y = 0; y < h / 2; y++)
+            for (var x = 0; x < halfWidth; x++)
+                coarse += Math.Abs(half[y * halfWidth + x] - quarter[y / 2 * (w / 4) + x / 4]);
+        var detail = fine / w / h / (coarse / halfWidth / (h / 2) + 1e-3);
+
+        var columns = new double[8];
+        var rows = new double[8];
+        for (var y = 0; y < h; y++)
+        {
+            for (var x = 0; x < w; x++)
+            {
+                var v = luma[y * w + x];
+                if (x + 1 < w)
+                    columns[x & 7] += Math.Abs(luma[y * w + x + 1] - v);
+                if (y + 1 < h)
+                    rows[y & 7] += Math.Abs(luma[(y + 1) * w + x] - v);
+            }
+        }
+        return (detail, (GridStrength(columns) + GridStrength(rows)) / 2);
+    }
+
+    private static float[] Halve(float[] pixels, int width, int height)
+    {
+        var (w, h) = (width / 2, height / 2);
+        var half = new float[w * h];
+        for (var y = 0; y < h; y++)
+        {
+            for (var x = 0; x < w; x++)
+            {
+                var i = 2 * y * width + 2 * x;
+                half[y * w + x] = (pixels[i] + pixels[i + 1] + pixels[i + width] + pixels[i + width + 1]) / 4;
+            }
+        }
+        return half;
+    }
+
+    // The strongest of the 8 grid positions compared with the median of the other 7.
+    private static double GridStrength(double[] edges)
+    {
+        var strongest = Array.IndexOf(edges, edges.Max());
+        var others = edges.Where((_, i) => i != strongest).Order().ToArray();
+        return edges[strongest] / (others[others.Length / 2] + 1e-3);
+    }
+
     private sealed class SyncProgress(Action<double> report) : IProgress<double>
     {
         public void Report(double value) => report(value);

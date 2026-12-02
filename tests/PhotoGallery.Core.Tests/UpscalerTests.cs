@@ -17,6 +17,16 @@ public sealed class UpscaleModelFactAttribute : FactAttribute
     }
 }
 
+/// <summary>A test that needs the photo upscaling model (4xNomosWebPhoto) in the same folder; skipped otherwise.</summary>
+public sealed class PhotoUpscaleModelFactAttribute : FactAttribute
+{
+    public PhotoUpscaleModelFactAttribute()
+    {
+        if (UpscaleModelFactAttribute.Folder is not { } folder || !UpscaleModel.IsInstalled(folder, UpscaleQuality.Photo))
+            Skip = "The photo upscaling model is not downloaded (put it in the PHOTOGALLERY_UPSCALE_MODEL folder).";
+    }
+}
+
 public sealed class UpscalerTests
 {
     [Fact]
@@ -61,7 +71,30 @@ public sealed class UpscalerTests
     }
 
     [UpscaleModelFact]
-    public void Scales_a_picture_up_four_times_and_keeps_its_colours()
+    public void Scales_a_picture_up_four_times_and_keeps_its_colours() => ScalesUpAndKeepsColours(UpscaleQuality.Fast);
+
+    [PhotoUpscaleModelFact]
+    public void The_photo_model_scales_a_picture_up_four_times_and_keeps_its_colours() => ScalesUpAndKeepsColours(UpscaleQuality.Photo);
+
+    [Fact]
+    public void The_photo_model_is_one_file()
+    {
+        var folder = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            Assert.False(UpscaleModel.IsInstalled(folder, UpscaleQuality.Photo));
+            File.WriteAllBytes(UpscaleModel.ModelPath(folder, UpscaleQuality.Photo), [1]);
+            Assert.True(UpscaleModel.IsInstalled(folder, UpscaleQuality.Photo)); // no ".data" file next to it
+            File.WriteAllBytes(UpscaleModel.ModelPath(folder, UpscaleQuality.Best), [1]);
+            Assert.False(UpscaleModel.IsInstalled(folder, UpscaleQuality.Best));
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+    }
+
+    private static void ScalesUpAndKeepsColours(UpscaleQuality quality)
     {
         const int W = 150, H = 130; // more than one tile each way, and not a whole number of them
         var bgra = new byte[W * H * 4];
@@ -73,7 +106,7 @@ public sealed class UpscalerTests
                 (bgra[i], bgra[i + 1], bgra[i + 2], bgra[i + 3]) = (128, (byte)(y * 255 / H), (byte)(x * 255 / W), 255);
             }
         }
-        using var upscaler = Upscaler.Load(UpscaleModel.ModelPath(UpscaleModelFactAttribute.Folder!, UpscaleQuality.Fast));
+        using var upscaler = Upscaler.Load(UpscaleModel.ModelPath(UpscaleModelFactAttribute.Folder!, quality));
         Assert.False(upscaler.OnGraphicsCard); // the test runs on the plain ONNX Runtime, without DirectML
         Assert.True(upscaler.TimeTile() > TimeSpan.Zero);
 

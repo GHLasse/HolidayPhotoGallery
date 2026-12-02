@@ -6,7 +6,7 @@ using static PhotoGallery.Core.Localization.Strings;
 namespace PhotoGallery.App.ViewModels;
 
 // "Scale up" in the Edit pane (Lasse, 2026-12-01): the edited photo is made HD, 4K or 8K (by its long edge) with the
-// Real-ESRGAN upscaler the repair wizard uses, and its faces are then drawn again with GFPGAN or RestoreFormer++
+// photo upscaler 4xNomosWebPhoto, or the Real-ESRGAN one the repair wizard uses for a blurry or compressed photo, and its faces are then drawn again with GFPGAN or RestoreFormer++
 // (Settings › Editing), as the last step of Save. How much of each restored face is used is up to IdentityCheck.
 public sealed partial class MainViewModel
 {
@@ -27,18 +27,28 @@ public sealed partial class MainViewModel
     public static bool IsFaceRestoreModelInstalled(FaceRestoreKind kind) => FaceRestoreModel.IsInstalled(FaceRestoreModelFolder(kind), kind);
 
     /// <summary>
-    /// The upscaling model Scale up uses: the best one when it is there (or nothing is downloaded yet), the fast one
-    /// when only that one is downloaded.
+    /// The upscaling model Scale up uses: the photo model (4xNomosWebPhoto, Lasse, 2026-12-02), which keeps skin and
+    /// hair looking real. A blurry or heavily compressed photo is done with <see cref="CleanupQuality"/> instead.
     /// </summary>
-    public static UpscaleQuality ScaleUpQuality =>
-        !IsUpscaleModelInstalled(UpscaleQuality.Best) && IsUpscaleModelInstalled(UpscaleQuality.Fast) ? UpscaleQuality.Fast : UpscaleQuality.Best;
+    public static UpscaleQuality ScaleUpQuality => UpscaleQuality.Photo;
 
     /// <summary>
-    /// What Scale up still has to download (bytes): the upscaling model, and for the faces the face finder and
+    /// The Real-ESRGAN model Scale up uses for a blurry or heavily compressed photo (<see cref="ScaleUp.NeedsCleanup"/>):
+    /// the best one when it is there (or nothing is downloaded yet), the fast one when only that one is downloaded.
+    /// </summary>
+    private static UpscaleQuality CleanupQuality =>
+        !IsUpscaleModelInstalled(UpscaleQuality.Best) && IsUpscaleModelInstalled(UpscaleQuality.Fast) ? UpscaleQuality.Fast : UpscaleQuality.Best;
+
+    // The upscaling models Scale up needs with this model: the photo model also needs the one for rough photos.
+    private static UpscaleQuality[] UpscaleModelsFor(UpscaleQuality quality) =>
+        quality == UpscaleQuality.Photo ? [UpscaleQuality.Photo, CleanupQuality] : [quality];
+
+    /// <summary>
+    /// What Scale up still has to download (bytes): the upscaling models, and for the faces the face finder and
     /// the face restoration model chosen in Settings. 0 when everything is there.
     /// </summary>
     public long ScaleUpDownloadSize(UpscaleQuality quality) =>
-        (IsUpscaleModelInstalled(quality) ? 0 : UpscaleModel.DownloadSize(quality))
+        UpscaleModelsFor(quality).Where(q => !IsUpscaleModelInstalled(q)).Sum(UpscaleModel.DownloadSize)
         + (IsFaceModelInstalled ? 0 : FaceModel.DownloadSize)
         + (IsFaceRestoreModelInstalled(FaceRestoreKind) ? 0 : FaceRestoreModel.DownloadSize(FaceRestoreKind));
 
@@ -58,11 +68,8 @@ public sealed partial class MainViewModel
         }
         try
         {
-            if (!IsUpscaleModelInstalled(quality))
-            {
-                var size = UpscaleModel.DownloadSize(quality);
-                await UpscaleModel.DownloadAsync(UpscaleModel.DefaultFolder(DataFolder, quality), quality, Part(size), cancellationToken: cancel);
-            }
+            foreach (var model in UpscaleModelsFor(quality).Where(q => !IsUpscaleModelInstalled(q)))
+                await UpscaleModel.DownloadAsync(UpscaleModel.DefaultFolder(DataFolder, model), model, Part(UpscaleModel.DownloadSize(model)), cancellationToken: cancel);
             if (!IsFaceModelInstalled)
                 await FaceModel.DownloadAsync(FaceModelFolder, Part(FaceModel.DownloadSize), cancellationToken: cancel);
             var kind = FaceRestoreKind;
@@ -94,6 +101,9 @@ public sealed partial class MainViewModel
     {
         if (ScaleUp.TargetSize(image.Width, image.Height, target) is not { } size)
             return image;
+        // The photo model sharpens the flaws of a blurry or heavily compressed photo; Real-ESRGAN smooths them away.
+        if (quality == UpscaleQuality.Photo && IsUpscaleModelInstalled(CleanupQuality) && ScaleUp.NeedsCleanup(image.Pixels, image.Width, image.Height))
+            quality = CleanupQuality;
         byte[] pixels;
         using (var upscaler = Upscaler.Load(UpscaleModel.ModelPath(UpscaleModel.DefaultFolder(DataFolder, quality), quality), UpscaleOnProcessorOnly))
         {
