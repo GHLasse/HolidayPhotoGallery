@@ -84,6 +84,29 @@ public sealed class FaceRestoreTests
         Assert.Equal(100, photo[(101 * W + 101) * 4]); // the square's corner fades out
     }
 
+    [Fact]
+    public void Hair_eyes_and_turned_faces_stay_mostly_as_upscaled()
+    {
+        const int W = 800, H = 600;
+        var face = TemplatePoints.Select(p => (p.X * 0.5 + 100, p.Y * 0.5 + 100)).ToList();
+        byte At(byte[] photo, double u, double v) => photo[((int)(100 + v * 0.5) * W + (int)(100 + u * 0.5)) * 4];
+        var photo = Enumerable.Repeat((byte)100, W * H * 4).ToArray();
+        FaceRestore.Apply(photo, W, H, [face], 100, f => Enumerable.Repeat(1f, f.Length).ToArray());
+        Assert.InRange(At(photo, 256, 330), 250, 255);           // cheek: the model's face
+        Assert.InRange(At(photo, 256, 40), 100, 105);            // forehead hair at the top of the square: as it was
+        Assert.InRange(At(photo, 193, 240), 120, 160);           // the eye: mostly as it was
+
+        // The same face turned so that the nose sits near one eye: left alone.
+        var turned = face.ToList();
+        turned[2] = (turned[1].Item1 - 10, turned[2].Item2);
+        Assert.True(FaceRestore.Turn(turned) > 0.3);
+        Assert.Equal(0f, FaceRestore.TurnAllowance(turned));
+        Assert.Equal(1f, FaceRestore.TurnAllowance(face));
+        var still = Enumerable.Repeat((byte)100, W * H * 4).ToArray();
+        Assert.Equal(0, FaceRestore.Apply(still, W, H, [turned], 100, f => Enumerable.Repeat(1f, f.Length).ToArray()));
+        Assert.All(still, b => Assert.Equal(100, b));
+    }
+
     [FaceRestoreModelFact]
     public void Restores_real_faces_after_scaling_up()
     {
