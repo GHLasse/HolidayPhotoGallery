@@ -122,6 +122,21 @@ public sealed class FaceAnalyzer : IDisposable
     }
 
     /// <summary>
+    /// Describes the face whose eyes, nose tip and mouth corners are at <paramref name="points"/> (pixels, in the
+    /// order <see cref="DetectedFace.Points"/> gives them), e.g. to check that an edited face still looks like the
+    /// person (see <see cref="DetectedFace.Embedding"/>).
+    /// </summary>
+    public float[] Describe(byte[] bgra, int width, int height, IReadOnlyList<(double X, double Y)> points)
+    {
+        if (points.Count != 5)
+            throw new ArgumentException("A face needs its five points.", nameof(points));
+        var landmarks = new float[10];
+        for (var n = 0; n < 5; n++)
+            (landmarks[2 * n], landmarks[2 * n + 1]) = ((float)points[n].X, (float)points[n].Y);
+        return Embed(bgra, width, height, landmarks);
+    }
+
+    /// <summary>
     /// Finds the eyes, nose and mouth of faces that are already known, for example from the People scan, by looking
     /// only around each box once. Much quicker than <see cref="Analyze"/>, which searches the whole photo several
     /// times and describes each face; the faces come back without a description (an empty embedding).

@@ -31,6 +31,7 @@ public sealed partial class MainWindow
         ("YuNet, SFace (OpenCV Zoo)", Tr("Finding and recognising faces"), "MIT, Apache 2.0", "https://github.com/opencv/opencv_zoo"),
         ("Real-ESRGAN by Xintao Wang et al.", Tr("AI upscaling when repairing photos and for Scale up, in the versions from Qualcomm AI Hub"), "BSD 3-Clause", "https://github.com/xinntao/Real-ESRGAN"),
         ("GFPGAN by Xintao Wang et al. (Tencent ARC)", Tr("Drawing faces again after Scale up, in the ONNX version from FaceFusion"), "Apache 2.0", "https://github.com/TencentARC/GFPGAN"),
+        ("RestoreFormer++ by Zhouxia Wang et al.", Tr("Drawing faces again after Scale up, in the ONNX version from FaceFusion"), "Apache 2.0", "https://github.com/wzhouxiff/RestoreFormerPlusPlus"),
         ("Big-LaMa by Roman Suvorov et al. (Samsung AI Center)", Tr("The magic eraser, in the ONNX version by Carve"), "Apache 2.0", "https://github.com/advimman/lama"),
         ("SCUNet by Kai Zhang et al. (ETH Zürich)", Tr("Reduce noise in the Edit pane, in the ONNX version by Heliosoph"), "Apache 2.0", "https://github.com/cszn/SCUNet"),
         ("NAFNet by Liangyu Chen et al. (Megvii)", Tr("Remove blur in the Edit pane, in the ONNX version from OpenCV Zoo"), "MIT", "https://github.com/megvii-research/NAFNet"),

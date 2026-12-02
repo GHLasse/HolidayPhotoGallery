@@ -87,6 +87,16 @@ public static class FaceRestore
     }
 
     /// <summary>
+    /// How much of a restored face to use (0 to 1). <paramref name="preview"/> gives the part of the photo around the
+    /// face with the restored face blended in at a given amount, and the face's points in that part, so the choice can
+    /// look at the result (see <see cref="IdentityCheck"/>).
+    /// </summary>
+    public delegate float ChooseMix(IReadOnlyList<(double X, double Y)> points, Func<float, FacePatch> preview);
+
+    /// <summary>A part of the photo (8-bit BGRA) around a face, and the face's five points in it.</summary>
+    public sealed record FacePatch(byte[] Pixels, int Width, int Height, IReadOnlyList<(double X, double Y)> Points);
+
+    /// <summary>
     /// Restores the faces (each its five points in pixels) in the photo (8-bit BGRA), in place.
     /// <paramref name="strength"/> 0 to 100 is how much of the restored faces is used. Returns how many were restored.
     /// </summary>
@@ -96,17 +106,58 @@ public static class FaceRestore
     {
         if (strength <= 0)
             return 0;
-        var worth = faces.Where(IsWorthRestoring).ToList();
         var mix = Math.Clamp(strength, 0, 100) / 100f;
+        return Apply(bgra, width, height, faces, (_, _) => mix, restore, progress, cancellationToken);
+    }
+
+    /// <summary>
+    /// Restores the faces (each its five points in pixels) in the photo (8-bit BGRA), in place, each by the amount
+    /// <paramref name="choose"/> picks for it. Returns how many were restored (an amount of 0 counts as not restored).
+    /// </summary>
+    public static int Apply(byte[] bgra, int width, int height, IEnumerable<IReadOnlyList<(double X, double Y)>> faces,
+                            ChooseMix choose, RestoreFace restore, IProgress<double>? progress = null,
+                            CancellationToken cancellationToken = default)
+    {
+        var worth = faces.Where(IsWorthRestoring).ToList();
+        var count = 0;
         for (var n = 0; n < worth.Count; n++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var align = Align(worth[n]);
+            var points = worth[n];
+            var align = Align(points);
             var restored = restore(Cut(bgra, width, height, align));
-            Paste(bgra, width, height, align, restored, mix);
+            var mix = Math.Clamp(choose(points, amount => Patch(bgra, width, height, points, align, restored, amount)), 0f, 1f);
+            if (mix > 0)
+            {
+                Paste(bgra, width, height, align, restored, mix);
+                count++;
+            }
             progress?.Report((n + 1.0) / worth.Count);
         }
-        return worth.Count;
+        return count;
+    }
+
+    // The part of the photo the face's square covers, with the restored face blended in by `mix`.
+    private static FacePatch Patch(byte[] bgra, int width, int height, IReadOnlyList<(double X, double Y)> points,
+                                   Alignment align, float[] restored, float mix)
+    {
+        var (left, top, right, bottom) = Footprint(align, width, height);
+        var (w, h) = (right - left + 1, bottom - top + 1);
+        var patch = new byte[w * h * 4];
+        for (var y = 0; y < h; y++)
+            Buffer.BlockCopy(bgra, ((top + y) * width + left) * 4, patch, y * w * 4, w * 4);
+        PasteInto(patch, w, h, left, top, align, restored, mix);
+        return new FacePatch(patch, w, h, points.Select(p => (p.X - left, p.Y - top)).ToList());
+    }
+
+    // The photo's pixels the square covers (inclusive).
+    private static (int Left, int Top, int Right, int Bottom) Footprint(Alignment align, int width, int height)
+    {
+        var corners = new[] { align.ToPhoto(0, 0), align.ToPhoto(Size, 0), align.ToPhoto(0, Size), align.ToPhoto(Size, Size) };
+        return (Math.Clamp((int)Math.Floor(corners.Min(c => c.X)), 0, width - 1),
+                Math.Clamp((int)Math.Floor(corners.Min(c => c.Y)), 0, height - 1),
+                Math.Clamp((int)Math.Ceiling(corners.Max(c => c.X)), 0, width - 1),
+                Math.Clamp((int)Math.Ceiling(corners.Max(c => c.Y)), 0, height - 1));
     }
 
     /// <summary>The face lined up on the square: RGB planes from −1 to 1.</summary>
@@ -130,15 +181,15 @@ public static class FaceRestore
     }
 
     /// <summary>Blends the restored square back into the photo, fading out towards the square's edges.</summary>
-    public static void Paste(byte[] bgra, int width, int height, Alignment align, float[] restored, float mix)
+    public static void Paste(byte[] bgra, int width, int height, Alignment align, float[] restored, float mix) =>
+        PasteInto(bgra, width, height, 0, 0, align, restored, mix);
+
+    // The same into a part of the photo whose top left pixel is the photo's (offsetX, offsetY).
+    private static void PasteInto(byte[] bgra, int width, int height, int offsetX, int offsetY, Alignment align, float[] restored, float mix)
     {
         const int plane = Size * Size;
-        // The square's corners in the photo, for the part of the photo to go over.
-        var corners = new[] { align.ToPhoto(0, 0), align.ToPhoto(Size, 0), align.ToPhoto(0, Size), align.ToPhoto(Size, Size) };
-        var left = Math.Clamp((int)Math.Floor(corners.Min(c => c.X)), 0, width - 1);
-        var right = Math.Clamp((int)Math.Ceiling(corners.Max(c => c.X)), 0, width - 1);
-        var top = Math.Clamp((int)Math.Floor(corners.Min(c => c.Y)), 0, height - 1);
-        var bottom = Math.Clamp((int)Math.Ceiling(corners.Max(c => c.Y)), 0, height - 1);
+        var (left, top, right, bottom) = Footprint(align, offsetX + width, offsetY + height);
+        (left, top) = (Math.Max(left, offsetX), Math.Max(top, offsetY));
         Parallel.For(top, bottom + 1, y =>
         {
             for (var x = left; x <= right; x++)
@@ -150,7 +201,7 @@ public static class FaceRestore
                 var r = SamplePlane(restored, 0, u, v);
                 var g = SamplePlane(restored, plane, u, v);
                 var b = SamplePlane(restored, 2 * plane, u, v);
-                var i = (y * width + x) * 4;
+                var i = ((y - offsetY) * width + (x - offsetX)) * 4;
                 bgra[i] = Blend(bgra[i], b, weight);
                 bgra[i + 1] = Blend(bgra[i + 1], g, weight);
                 bgra[i + 2] = Blend(bgra[i + 2], r, weight);
@@ -199,7 +250,7 @@ public static class FaceRestore
 }
 
 /// <summary>
-/// The GFPGAN model, loaded (see <see cref="FaceRestoreModel"/>). Like the upscaler it runs on the graphics card
+/// A face restoration model, loaded (see <see cref="FaceRestoreModel"/>). Like the upscaler it runs on the graphics card
 /// through DirectML, and on the processor when there is no such card, it fails, or the user asked for that.
 /// </summary>
 public sealed class FaceRestorer : IDisposable
@@ -207,12 +258,15 @@ public sealed class FaceRestorer : IDisposable
     private readonly string _modelPath;
     private InferenceSession _session;
     private readonly string _input;
+    private readonly string _output;
 
     private FaceRestorer(string modelPath, InferenceSession session, bool onGraphicsCard)
     {
         _modelPath = modelPath;
         _session = session;
         _input = session.InputMetadata.Keys.First();
+        // RestoreFormer++ also gives out its inner layers; only the face (the first output) is needed.
+        _output = session.OutputMetadata.Keys.First();
         OnGraphicsCard = onGraphicsCard;
     }
 
@@ -277,7 +331,7 @@ public sealed class FaceRestorer : IDisposable
 
     private float[] Run(DenseTensor<float> input)
     {
-        using var results = _session.Run([NamedOnnxValue.CreateFromTensor(_input, input)]);
+        using var results = _session.Run([NamedOnnxValue.CreateFromTensor(_input, input)], [_output]);
         return results[0].AsTensor<float>().ToArray();
     }
 

@@ -130,3 +130,116 @@ public sealed class FaceRestoreTests
         }
     }
 }
+
+public sealed class FaceRestoreIdentityTests
+{
+    // The sample portrait made small, then 3× (or more) larger again, as an old photo to be scaled up would be.
+    private static (byte[] Soft, int Width, int Height) Soft(int by)
+    {
+        var image = TestImages.Decode(Path.Combine(FaceModelFactAttribute.Folder!, "two_people.jpg"))!.Value;
+        var (w, h) = (image.Width / by, image.Height / by);
+        var small = ImageMath.Resize(image.Pixels, image.Width, image.Height, w, h);
+        return (ImageMath.Resize(small, w, h, image.Width, image.Height), image.Width, image.Height);
+    }
+
+    [Theory]
+    [InlineData(FaceRestoreKind.Gfpgan)]
+    [InlineData(FaceRestoreKind.RestoreFormer)]
+    public void Restores_faces_as_much_as_they_still_look_like_the_person(FaceRestoreKind kind)
+    {
+        var folder = FaceRestoreModelFactAttribute.Folder;
+        if (folder is null || FaceModelFactAttribute.Folder is null || !FaceRestoreModel.IsInstalled(folder, kind))
+            return; // the models are not downloaded here
+        using var analyzer = FaceAnalyzer.Load(FaceModelFactAttribute.Folder);
+        // Obama and Biden on photos of their own, as People would know them.
+        var named = new List<(string, float[])>();
+        foreach (var (file, name) in new[] { ("obama.jpg", "Obama"), ("obama2.jpg", "Obama"), ("biden.jpg", "Biden") })
+        {
+            var photo = TestImages.Decode(Path.Combine(FaceModelFactAttribute.Folder, file))!.Value;
+            named.AddRange(analyzer.Analyze(photo.Pixels, photo.Width, photo.Height).Select(f => (name, f.Embedding)));
+        }
+        using var restorer = FaceRestorer.Load(FaceRestoreModel.ModelPath(folder, kind), processorOnly: true);
+        foreach (var by in new[] { 3, 8 })
+        {
+            var (soft, width, height) = Soft(by);
+            var faces = analyzer.Analyze(soft, width, height)
+                                .Select(f => (IReadOnlyList<(double X, double Y)>)f.Points.Select(p => (p.X * width, p.Y * height)).ToList()).ToList();
+            var mixes = new List<(float Mix, int References, double Before, double After)>();
+            FaceRestore.Apply(soft, width, height, faces, (points, preview) =>
+            {
+                float[] Describe(FaceRestore.FacePatch p) => analyzer.Describe(p.Pixels, p.Width, p.Height, p.Points);
+                var before = Describe(preview(0));
+                var references = IdentityCheck.ReferencesFor(before, named);
+                var mix = IdentityCheck.Choose(before, m => Describe(preview(m)), references);
+                mixes.Add((mix, references.Count, IdentityCheck.Likeness(before, references),
+                           mix > 0 ? IdentityCheck.Likeness(Describe(preview(mix)), references) : 0));
+                return mix;
+            }, restorer.Restore);
+            Assert.Equal(2, mixes.Count);
+            foreach (var (mix, references, before, after) in mixes)
+            {
+                Assert.True(references > 0, "each face is matched to its person");
+                // Only a slightly blurred face is restored for sure; a very blurry one may be left (mostly) alone.
+                if (by == 3)
+                    Assert.InRange(mix, 0.6f, 0.9f);
+                if (mix > 0)
+                    Assert.True(after >= before - IdentityCheck.AllowedLoss, $"{kind} /{by}: {before:F2} -> {after:F2} at {mix}");
+            }
+        }
+    }
+}
+
+public sealed class IdentityCheckTests
+{
+    private static float[] Unit(params float[] v)
+    {
+        var length = MathF.Sqrt(v.Sum(x => x * x));
+        return v.Select(x => x / length).ToArray();
+    }
+
+    // A face that turns away from `from` towards `to` the more of the restored face is used.
+    private static Func<float, float[]> Drifting(float[] from, float[] to, float rate) =>
+        mix => Unit(from.Zip(to, (a, b) => a + (b - a) * mix * rate).ToArray());
+
+    [Fact]
+    public void Uses_the_most_when_the_face_keeps_looking_like_the_person()
+    {
+        var person = Unit(1, 0, 0);
+        var references = new[] { Unit(1, 0.1f, 0), Unit(1, 0, 0.1f) };
+        Assert.Equal(0.9f, IdentityCheck.Choose(person, _ => person, references));
+        Assert.Equal(0.9f, IdentityCheck.Choose(person, _ => person, []));
+    }
+
+    [Fact]
+    public void Uses_less_when_the_face_drifts_and_nothing_when_it_becomes_someone_else()
+    {
+        var person = Unit(1, 0, 0);
+        var stranger = Unit(0, 1, 0);
+        var references = new[] { Unit(1, 0.1f, 0), Unit(1, 0, 0.1f) };
+        var some = IdentityCheck.Choose(person, Drifting(person, stranger, 0.35f), references);
+        Assert.InRange(some, 0.3f, 0.75f);
+        Assert.Equal(0f, IdentityCheck.Choose(person, Drifting(person, stranger, 3f), references));
+        Assert.Equal(0f, IdentityCheck.Choose(person, Drifting(person, stranger, 3f), []));
+    }
+
+    [Fact]
+    public void A_face_that_looks_more_like_the_person_is_used_fully()
+    {
+        var blurry = Unit(1, 0.6f, 0);  // the upscaled face, only somewhat like the person
+        var person = Unit(1, 0, 0);
+        var references = new[] { person, Unit(1, 0.05f, 0) };
+        // Without other photos it would count as drifting; with them, it is closer to the person.
+        Assert.Equal(0.9f, IdentityCheck.Choose(blurry, Drifting(blurry, person, 1f), references));
+    }
+
+    [Fact]
+    public void Finds_the_named_person_a_face_belongs_to()
+    {
+        var named = new List<(string, float[])>
+        {
+            ("Anna", Unit(1, 0, 0)), ("Anna", Unit(1, 0.1f, 0)), ("Ben", Unit(0, 1, 0)), ("Ben", Unit(0.1f, 1, 0)),
+        };
+        Assert.Equal(2, IdentityCheck.ReferencesFor(Unit(1, 0.05f, 0), named).Count);
+        Assert.Empty(IdentityCheck.ReferencesFor(Unit(0, 0, 1), named));
+    }
+}

@@ -1607,16 +1607,6 @@
                                               ToolTipService.ToolTip="{local:Loc Text='Scale up to 8K: 7680 pixels on the long side'}" />
                             </Grid>
                         </Grid>
-                        <Slider x:Name="FaceStrengthSlider" Minimum="0" Maximum="100" StepFrequency="5" Visibility="Collapsed"
-                                ValueChanged="FaceStrength_ValueChanged" AutomationProperties.Name="{local:Loc Text='Restore faces'}"
-                                ToolTipService.ToolTip="{local:Loc Text='How much the AI draws faces again. Lower it if faces look too smooth; 0 leaves them as scaled up.'}">
-                            <Slider.Header>
-                                <Grid>
-                                    <TextBlock Text="{local:Loc Text='Restore faces'}" />
-                                    <TextBlock x:Name="FaceStrengthValue" HorizontalAlignment="Right" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                </Grid>
-                            </Slider.Header>
-                        </Slider>
                         <Grid ColumnSpacing="6">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />

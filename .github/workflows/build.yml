@@ -142,12 +142,12 @@ jobs:
           [ -f "$dir/big-lama.onnx" ] || curl -sSfL --retry 3 -o "$dir/big-lama.onnx" https://huggingface.co/Carve/LaMa-ONNX/resolve/c3c0c9e468934d62e79c329e35d82dd09ff8c444/lama_fp32.onnx
           echo "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6  $dir/big-lama.onnx" | sha256sum -c
           echo "PHOTOGALLERY_ERASE_MODEL=$dir" >> "$GITHUB_ENV"
-      # The face restoration model of Scale up (GFPGAN 1.4, about 340 MB), so the tests restore real faces with it.
+      # The face restoration models of Scale up (GFPGAN 1.4 and RestoreFormer++, about 630 MB), so the tests restore real faces with them.
       - name: Cache face restoration model
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/face-restore-model
-          key: face-restore-model-gfpgan-1.4-accc4757
+          key: face-restore-model-gfpgan-1.4-accc4757-restoreformer-164818b7
       - name: Download face restoration model
         run: |
           dir="$RUNNER_TEMP/face-restore-model"
@@ -155,6 +155,8 @@ jobs:
           # The same file and hash as FaceRestoreModel.cs.
           [ -f "$dir/gfpgan_1.4.onnx" ] || curl -sSfL --retry 3 -o "$dir/gfpgan_1.4.onnx" https://github.com/facefusion/facefusion-assets/releases/download/models-3.0.0/gfpgan_1.4.onnx
           echo "accc4757b26bdb89b32b4d3500d4f79c9dff97c1dd7c7104bf9dcb95e3311385  $dir/gfpgan_1.4.onnx" | sha256sum -c
+          [ -f "$dir/restoreformer_plus_plus.onnx" ] || curl -sSfL --retry 3 -o "$dir/restoreformer_plus_plus.onnx" https://github.com/facefusion/facefusion-assets/releases/download/models-3.0.0/restoreformer_plus_plus.onnx
+          echo "164818b70d1745da4108a45c9263b05452236d14ac0ffab2202af0ac4a438195  $dir/restoreformer_plus_plus.onnx" | sha256sum -c
           echo "PHOTOGALLERY_FACE_RESTORE_MODEL=$dir" >> "$GITHUB_ENV"
       # The noise reduction model (SCUNet, about 77 MB), so the tests take grain out with it.
       - name: Cache noise reduction model
