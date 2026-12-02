@@ -126,7 +126,8 @@ public static class FaceRestore
             var points = worth[n];
             var align = Align(points);
             var restored = restore(Cut(bgra, width, height, align));
-            var mix = Math.Clamp(choose(points, amount => Patch(bgra, width, height, points, align, restored, amount)), 0f, 1f);
+            var mix = Math.Clamp(choose(points, amount => Patch(bgra, width, height, points, align, restored, amount)), 0f, 1f)
+                      * TurnAllowance(points);
             if (mix > 0)
             {
                 Paste(bgra, width, height, align, restored, mix);
@@ -209,14 +210,53 @@ public static class FaceRestore
         });
     }
 
-    // 1 inside, easing to 0 over the outer part of the square (the model's background and hair edges).
+    // Only the face itself is taken from the model: an oval from the forehead to the chin, easing out towards its edge.
+    // Outside it (hair, ears, background) the model draws poorly, smudging hair strands and making blotches, so the
+    // upscaled photo stays (Lasse's example, 2026-12-02).
+    private const double OvalX = 256, OvalY = 292, OvalWidth = 170, OvalHeight = 200, OvalFeather = 0.3;
+
     private static float Fade(double u, double v)
     {
-        const double Edge = 24, Ramp = 72;
-        var d = Math.Min(Math.Min(u, v), Math.Min(Size - 1 - u, Size - 1 - v));
-        var t = Math.Clamp((d - Edge) / Ramp, 0, 1);
-        return (float)(t * t * (3 - 2 * t));
+        var (dx, dy) = ((u - OvalX) / OvalWidth, (v - OvalY) / OvalHeight);
+        var d = Math.Sqrt(dx * dx + dy * dy);
+        var t = Math.Clamp((1 - d) / OvalFeather, 0, 1);
+        // The eyes stay mostly as upscaled: the models draw them glassy, with hard rims and made-up reflections, which
+        // looks spooky even on faces looking straight at the camera (Lasse, 2026-12-02).
+        var eyes = Math.Max(EyeSpot(u, v, Template[0]), EyeSpot(u, v, Template[1]));
+        return (float)(t * t * (3 - 2 * t) * (1 - EyeKeep * eyes));
     }
+
+    private const double EyeKeep = 0.75, EyeRadiusX = 34, EyeRadiusY = 22;
+
+    // 1 on the eye, easing to 0 around it.
+    private static double EyeSpot(double u, double v, (double X, double Y) eye)
+    {
+        var (dx, dy) = ((u - eye.X) / EyeRadiusX, (v - eye.Y) / EyeRadiusY);
+        return Math.Exp(-(dx * dx + dy * dy));
+    }
+
+    /// <summary>
+    /// How far the face is turned to the side: the nose's offset from between the eyes, along the line through the
+    /// eyes, in eye distances (about 0 facing the camera, 0.3 and more for a face turned so that one eye hides).
+    /// </summary>
+    public static double Turn(IReadOnlyList<(double X, double Y)> points)
+    {
+        var (ex, ey) = (points[1].X - points[0].X, points[1].Y - points[0].Y);
+        var length2 = ex * ex + ey * ey;
+        if (length2 < 1e-9)
+            return 1;
+        var (mx, my) = ((points[0].X + points[1].X) / 2, (points[0].Y + points[1].Y) / 2);
+        return Math.Abs(((points[2].X - mx) * ex + (points[2].Y - my) * ey) / length2);
+    }
+
+    /// <summary>
+    /// How much of the restored face a face turned this far can take (0 to 1): the models were trained on faces looking
+    /// at the camera and draw a turned face's far eye as if it faced the camera, which looks damaged.
+    /// </summary>
+    public static float TurnAllowance(IReadOnlyList<(double X, double Y)> points) =>
+        (float)Math.Clamp(1 - (Turn(points) - TurnStart) / (TurnEnd - TurnStart), 0, 1);
+
+    private const double TurnStart = 0.12, TurnEnd = 0.3;
 
     private static byte Blend(byte photo, float face, float weight)
     {
