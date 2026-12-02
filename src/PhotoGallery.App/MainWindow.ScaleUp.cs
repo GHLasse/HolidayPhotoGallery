@@ -8,7 +8,7 @@ using static PhotoGallery.Core.Localization.Strings;
 namespace PhotoGallery.App;
 
 // "Scale up" in the Edit pane (Lasse, 2026-12-01): HD, 4K or 8K by the photo's long edge. The AI upscaler draws the
-// photo larger and GFPGAN then draws its faces again; both run when the edit is saved, as its last step, because the
+// photo larger (4xNomosWebPhoto, or Real-ESRGAN for a blurry or compressed photo) and GFPGAN then draws its faces again; both run when the edit is saved, as its last step, because the
 // preview can't show a photo larger than the screen anyway. Clicking the chosen size again turns it off. Sizes the
 // photo already has are greyed out. How much of each restored face is used is decided by checking it still looks like
 // the person (no slider, as there is no preview to judge by; Lasse, 2026-12-01).
@@ -88,7 +88,7 @@ public sealed partial class MainWindow
         {
             XamlRoot = Root.XamlRoot,
             Title = Tr("Download AI scaling?"),
-            Content = Tr("Scale up draws the photo larger with AI (Real-ESRGAN) and then draws faces again, checking they still look like the person. It works on this PC, so no photo is sent anywhere.") + " " +
+            Content = Tr("Scale up draws the photo larger with AI and then draws faces again, checking they still look like the person. It works on this PC, so no photo is sent anywhere.") + " " +
                       Tr("It needs AI models of about {0:N0} MB together, which are downloaded once from GitHub and Amazon and kept in the app's data folder.", size / 1_000_000),
             PrimaryButtonText = Tr("Download"),
             CloseButtonText = Tr("Cancel"),
@@ -136,12 +136,12 @@ public sealed partial class MainWindow
                 Text = (slow.OnGraphicsCard
                            ? Tr("Scaling this photo up will take about {0} minutes on this PC.", minutes)
                            : Tr("Scaling this photo up will take about {0} minutes on this PC, as it has no graphics card the AI can use.", minutes))
-                       + (quality == UpscaleQuality.Best
+                       + (quality != UpscaleQuality.Fast
                            ? " " + Tr("The faster AI model takes a fraction of the time and draws a little less detail.")
                            : ""),
             },
             PrimaryButtonText = Tr("Scale up"),
-            SecondaryButtonText = quality == UpscaleQuality.Best ? Tr("Use the faster model") : "",
+            SecondaryButtonText = quality != UpscaleQuality.Fast ? Tr("Use the faster model") : "",
             CloseButtonText = Tr("Cancel"),
             DefaultButton = ContentDialogButton.Primary,
         };

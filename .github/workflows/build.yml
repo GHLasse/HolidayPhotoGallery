@@ -118,7 +118,7 @@ jobs:
           done
           ls -l "$dir"
           echo "PHOTOGALLERY_FACE_MODEL=$dir" >> "$GITHUB_ENV"
-      # The fast upscaling model (about 5 MB), so the tests scale a real picture up.
+      # The fast upscaling model (about 5 MB) and the photo one, so the tests scale a real picture up.
       - name: Download upscaling model
         run: |
           dir="$RUNNER_TEMP/upscale-model"
@@ -126,6 +126,9 @@ jobs:
           curl -sSfL --retry 3 -o "$dir/model.zip" https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/real_esrgan_general_x4v3/releases/v0.64.0/real_esrgan_general_x4v3-onnx-float.zip
           echo "fc094329b24a00c936ebc1cc4c51bc59633e7dc36f4a553344342171cbd3c7cf  $dir/model.zip" | sha256sum -c
           unzip -o -j -q "$dir/model.zip" '*.onnx' '*.data' -d "$dir"
+          # The photo model for Scale up (about 30 MB); the same file and hash as UpscaleModel.cs.
+          curl -sSfL --retry 3 -o "$dir/4xNomosWebPhoto_RealPLKSR.onnx" https://github.com/Phhofm/models/releases/download/4xNomosWebPhoto_RealPLKSR/4xNomosWebPhoto_RealPLKSR_fp32_opset17.onnx
+          echo "146669e66cd3b22a4b97b0cf83f9bb2bcf20cd4ffd51fe76f91b95a4a8002df6  $dir/4xNomosWebPhoto_RealPLKSR.onnx" | sha256sum -c
           ls -l "$dir"
           echo "PHOTOGALLERY_UPSCALE_MODEL=$dir" >> "$GITHUB_ENV"
       # The magic eraser's model (Big-LaMa, about 210 MB), so the tests erase with it.

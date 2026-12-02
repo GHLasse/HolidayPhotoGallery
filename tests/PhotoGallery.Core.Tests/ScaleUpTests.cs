@@ -129,4 +129,83 @@ public sealed class ScaleUpTests
     {
         public void Report(double value) => report(value);
     }
+
+    // A made-up photo with detail at every size, like leaves or hair: random values at each scale, smoothed.
+    private static byte[] Textured(int width, int height, int seed = 1)
+    {
+        var random = new Random(seed);
+        var value = new double[width * height];
+        for (var cell = 1; cell <= 32; cell *= 2)
+        {
+            var (cw, ch) = (width / cell + 2, height / cell + 2);
+            var grid = new double[cw * ch];
+            for (var i = 0; i < grid.Length; i++)
+                grid[i] = random.NextDouble() * 48 / Math.Sqrt(cell);
+            for (var y = 0; y < height; y++)
+                for (var x = 0; x < width; x++)
+                {
+                    var (gx, gy) = ((double)x / cell, (double)y / cell);
+                    var (x0, y0) = ((int)gx, (int)gy);
+                    var (fx, fy) = (gx - x0, gy - y0);
+                    value[y * width + x] += (grid[y0 * cw + x0] * (1 - fx) + grid[y0 * cw + x0 + 1] * fx) * (1 - fy)
+                                           + (grid[(y0 + 1) * cw + x0] * (1 - fx) + grid[(y0 + 1) * cw + x0 + 1] * fx) * fy;
+                }
+        }
+        var pixels = new byte[width * height * 4];
+        for (var i = 0; i < value.Length; i++)
+        {
+            var v = (byte)Math.Clamp(value[i] + 56, 0, 255);
+            (pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2], pixels[i * 4 + 3]) = (v, v, v, 255);
+        }
+        return pixels;
+    }
+
+    [Fact]
+    public void A_sharp_photo_is_scaled_up_with_the_photo_model()
+    {
+        var sharp = Textured(320, 240);
+        var (detail, blockiness) = ScaleUp.Roughness(sharp, 320, 240);
+        Assert.InRange(detail, 0.58, 2);
+        Assert.InRange(blockiness, 0, 1.3);
+        Assert.False(ScaleUp.NeedsCleanup(sharp, 320, 240));
+    }
+
+    [Fact]
+    public void A_photo_enlarged_from_a_smaller_copy_needs_cleaning_up()
+    {
+        var small = ImageMath.Resize(Textured(320, 240), 320, 240, 160, 120, ImageMath.Resampler.Lanczos3);
+        var blurry = ImageMath.Resize(small, 160, 120, 320, 240, ImageMath.Resampler.Lanczos3);
+        Assert.True(ScaleUp.Roughness(blurry, 320, 240).Detail < 0.58);
+        Assert.True(ScaleUp.NeedsCleanup(blurry, 320, 240));
+    }
+
+    [Fact]
+    public void Strong_JPEG_blocks_are_found_wherever_the_grid_is()
+    {
+        // Each 8 × 8 block a little lighter or darker as a whole, as heavy JPEG compression leaves it, with the
+        // grid moved by 3 pixels as a crop would.
+        var (width, height) = (320, 240);
+        var small = ImageMath.Resize(Textured(width, height, seed: 2), width, height, width * 3 / 4, height * 3 / 4, ImageMath.Resampler.Lanczos3);
+        var soft = ImageMath.Resize(small, width * 3 / 4, height * 3 / 4, width, height, ImageMath.Resampler.Lanczos3);
+        var blocky = (byte[])soft.Clone();
+        var random = new Random(3);
+        for (var by = -3; by < height; by += 8)
+            for (var bx = -3; bx < width; bx += 8)
+            {
+                var shift = random.Next(-12, 13);
+                for (var y = Math.Max(0, by); y < Math.Min(height, by + 8); y++)
+                    for (var x = Math.Max(0, bx); x < Math.Min(width, bx + 8); x++)
+                        for (var c = 0; c < 3; c++)
+                            blocky[(y * width + x) * 4 + c] = (byte)Math.Clamp(blocky[(y * width + x) * 4 + c] + shift, 0, 255);
+            }
+        Assert.True(ScaleUp.Roughness(soft, width, height).Blockiness < 1.3);
+        Assert.True(ScaleUp.Roughness(blocky, width, height).Blockiness > 1.3);
+        Assert.True(ScaleUp.NeedsCleanup(blocky, width, height));
+    }
+
+    [Fact]
+    public void A_tiny_picture_is_not_judged()
+    {
+        Assert.False(ScaleUp.NeedsCleanup(new byte[10 * 10 * 4], 10, 10));
+    }
 }

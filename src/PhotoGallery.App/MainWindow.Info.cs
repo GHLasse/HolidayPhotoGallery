@@ -30,6 +30,7 @@ public sealed partial class MainWindow
         ("SigLIP 2 by Google", Tr("AI tagging"), "Apache 2.0", "https://huggingface.co/google/siglip2-base-patch16-224"),
         ("YuNet, SFace (OpenCV Zoo)", Tr("Finding and recognising faces"), "MIT, Apache 2.0", "https://github.com/opencv/opencv_zoo"),
         ("Real-ESRGAN by Xintao Wang et al.", Tr("AI upscaling when repairing photos and for Scale up, in the versions from Qualcomm AI Hub"), "BSD 3-Clause", "https://github.com/xinntao/Real-ESRGAN"),
+        ("4xNomosWebPhoto by Philip Hofmann", Tr("AI upscaling for Scale up, used unchanged"), "CC BY 4.0", "https://github.com/Phhofm/models/releases/tag/4xNomosWebPhoto_RealPLKSR"),
         ("GFPGAN by Xintao Wang et al. (Tencent ARC)", Tr("Drawing faces again after Scale up, in the ONNX version from FaceFusion"), "Apache 2.0", "https://github.com/TencentARC/GFPGAN"),
         ("RestoreFormer++ by Zhouxia Wang et al.", Tr("Drawing faces again after Scale up, in the ONNX version from FaceFusion"), "Apache 2.0", "https://github.com/wzhouxiff/RestoreFormerPlusPlus"),
         ("Big-LaMa by Roman Suvorov et al. (Samsung AI Center)", Tr("The magic eraser, in the ONNX version by Carve"), "Apache 2.0", "https://github.com/advimman/lama"),
