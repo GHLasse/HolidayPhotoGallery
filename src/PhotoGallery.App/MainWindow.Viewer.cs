@@ -411,6 +411,19 @@ public sealed partial class MainWindow
         WheelChain.KeepHitTestable(InfoPane);
     }
 
+    /// <summary>
+    /// Nothing in the viewer may draw past its own edges onto the pane beside it (Lasse 2026-12-02: the filmstrip lay
+    /// under the Edit pane's Save and Undo). WinUI doesn't clip a panel's children by itself, and the photo and the strip's
+    /// tiles also glide on the GPU from where they were before the pane came; so the viewer is cut off at its edges.
+    /// </summary>
+    private void ViewerLayer_SizeChanged(object sender, SizeChangedEventArgs e) => ClipViewerLayer();
+
+    private void ClipViewerLayer() =>
+        ViewerLayer.Clip = new RectangleGeometry
+        {
+            Rect = new Windows.Foundation.Rect(0, 0, Math.Max(0, ViewerLayer.ActualWidth), Math.Max(0, ViewerLayer.ActualHeight)),
+        };
+
     // ---- Lights out ----
 
     private void CycleViewerLights()
