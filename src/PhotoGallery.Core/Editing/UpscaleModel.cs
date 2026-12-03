@@ -14,14 +14,22 @@ public enum UpscaleQuality
     /// <summary>
     /// 4xNomosWebPhoto (RealPLKSR, about 30 MB): trained on photos, keeps skin, hair and grass looking real where
     /// Real-ESRGAN paints them smooth, but sharpens the flaws of an already blurry or heavily compressed picture;
-    /// see <see cref="ScaleUp.NeedsCleanup"/>. Scale up only (Lasse, 2026-12-02).
+    /// see <see cref="ScaleUp.NeedsCleanup"/>. Scale up's faster model.
     /// </summary>
     Photo,
+
+    /// <summary>
+    /// 4xNomos8kSCSRFormer (SRFormer, about 100 MB, roughly three times slower than <see cref="Photo"/>): trained on
+    /// sharp photos, keeps pores, freckles and fine lines on skin and turns night noise into fine grain where the
+    /// others paint it smooth or into blotches. Scale up's model for sharp photos (Lasse, 2026-12-03); like
+    /// <see cref="Photo"/>, it sharpens the flaws of a blurry or heavily compressed picture.
+    /// </summary>
+    Detail,
 }
 
 /// <summary>
 /// The Real-ESRGAN models (BSD 3-clause licence), converted to ONNX by Qualcomm AI Hub, and 4xNomosWebPhoto by
-/// Philip Hofmann (CC BY 4.0, credited in Settings › Info and the README) from his GitHub release. They are downloaded
+/// 4xNomos8kSCSRFormer by Philip Hofmann (CC BY 4.0, credited in Settings › Info and the README) from his GitHub releases. They are downloaded
 /// once into the app's data folder, the fast one when it is first needed and the best one only when the user
 /// asks for it; after that, upscaling works offline and no photo ever leaves the PC. Both take 128 × 128
 /// pixel tiles (RGB from 0 to 1) and give back 512 × 512.
@@ -35,11 +43,16 @@ public static class UpscaleModel
     public const int Tile = 128;
     public const int Scale = 4;
 
-    // Zipped: the Real-ESRGAN models come as a zip of the model and its weights (".data"); Nomos is one plain file.
+    // Zipped: the Real-ESRGAN models come as a zip of the model and its weights (".data"); the Nomos ones are one plain file.
     private sealed record Model(string Name, ModelFile Zip, long DownloadSize, bool Zipped = true);
 
     private static Model Of(UpscaleQuality quality) => quality switch
     {
+        UpscaleQuality.Detail => new("4xNomos8kSCSRFormer",
+            new("4xNomos8kSCSRFormer.onnx",
+                "https://github.com/Phhofm/models/releases/download/4xNomos8kSCSRFormer/4xNomos8kSCSRFormer_fp32_opset17.onnx",
+                "1ed916556ecdadaec96b15e7e23be43b33c1644c762c749eb796c7f23f526f49"),
+            100_008_680, Zipped: false),
         UpscaleQuality.Photo => new("4xNomosWebPhoto_RealPLKSR",
             new("4xNomosWebPhoto_RealPLKSR.onnx",
                 "https://github.com/Phhofm/models/releases/download/4xNomosWebPhoto_RealPLKSR/4xNomosWebPhoto_RealPLKSR_fp32_opset17.onnx",

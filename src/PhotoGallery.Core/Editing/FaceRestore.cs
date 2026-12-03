@@ -191,6 +191,10 @@ public static class FaceRestore
         const int plane = Size * Size;
         var (left, top, right, bottom) = Footprint(align, offsetX + width, offsetY + height);
         (left, top) = (Math.Max(left, offsetX), Math.Max(top, offsetY));
+        if (right < left || bottom < top)
+            return;
+        var grain = Grain(bgra, width, left - offsetX, top - offsetY, right - left + 1, bottom - top + 1, align.Scale);
+        var grainWidth = right - left + 1;
         Parallel.For(top, bottom + 1, y =>
         {
             for (var x = left; x <= right; x++)
@@ -199,16 +203,34 @@ public static class FaceRestore
                 var weight = Fade(u, v) * mix;
                 if (weight <= 0)
                     continue;
-                var r = SamplePlane(restored, 0, u, v);
-                var g = SamplePlane(restored, plane, u, v);
-                var b = SamplePlane(restored, 2 * plane, u, v);
                 var i = ((y - offsetY) * width + (x - offsetX)) * 4;
-                bgra[i] = Blend(bgra[i], b, weight);
-                bgra[i + 1] = Blend(bgra[i + 1], g, weight);
-                bgra[i + 2] = Blend(bgra[i + 2], r, weight);
+                var k = ((y - top) * grainWidth + (x - left)) * 3;
+                bgra[i] = Blend(bgra[i], SamplePlane(restored, 2 * plane, u, v) + grain[k], weight);
+                bgra[i + 1] = Blend(bgra[i + 1], SamplePlane(restored, plane, u, v) + grain[k + 1], weight);
+                bgra[i + 2] = Blend(bgra[i + 2], SamplePlane(restored, 0, u, v) + grain[k + 2], weight);
             }
         });
     }
+
+    // The models paint skin smooth, without its pores, fine lines and freckles (Lasse, 2026-12-03). The finest detail
+    // of the upscaled photo, finer than the model draws at this face's size, goes back onto the restored face.
+    // Per pixel of the part (BGR), on the model's −1 to 1 scale.
+    private static float[] Grain(byte[] bgra, int width, int left, int top, int partWidth, int partHeight, double scale)
+    {
+        var part = new byte[partWidth * partHeight * 4];
+        for (var y = 0; y < partHeight; y++)
+            Buffer.BlockCopy(bgra, ((top + y) * width + left) * 4, part, y * partWidth * 4, partWidth * 4);
+        // A square pixel covers 1/scale photo pixels; the model's finest detail is about two of them.
+        var sigma = (float)Math.Clamp(GrainSize / scale, 1.0, 6.0);
+        var smooth = ImageMath.GaussianBlur(part, partWidth, partHeight, sigma);
+        var grain = new float[partWidth * partHeight * 3];
+        for (int p = 0, q = 0; p < part.Length; p += 4, q += 3)
+            for (var c = 0; c < 3; c++)
+                grain[q + c] = (part[p + c] - smooth[p + c]) / 127.5f;
+        return grain;
+    }
+
+    private const double GrainSize = 2;
 
     // Only the face itself is taken from the model: an oval from the forehead to the chin, easing out towards its edge.
     // Outside it (hair, ears, background) the model draws poorly, smudging hair strands and making blotches, so the

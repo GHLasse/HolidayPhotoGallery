@@ -150,11 +150,12 @@ public sealed partial class MainWindow
             case ContentDialogResult.Primary:
                 return quality;
             case ContentDialogResult.Secondary:
-                if (!MainViewModel.IsUpscaleModelInstalled(UpscaleQuality.Fast)
-                    && !await ViewModel.DownloadScaleUpModelsAsync(UpscaleQuality.Fast, new Progress<double>(p => ScaleUpInfo.Text = Tr("Downloading… {0:P0}", p))))
+                var faster = MainViewModel.FasterQuality(quality);
+                if (ViewModel.ScaleUpDownloadSize(faster) > 0
+                    && !await ViewModel.DownloadScaleUpModelsAsync(faster, new Progress<double>(p => ScaleUpInfo.Text = Tr("Downloading… {0:P0}", p))))
                     return null;
                 ShowScaleUp();
-                return UpscaleQuality.Fast;
+                return faster;
             default:
                 return null;
         }

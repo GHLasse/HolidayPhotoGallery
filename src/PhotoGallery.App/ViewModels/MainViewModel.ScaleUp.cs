@@ -6,7 +6,7 @@ using static PhotoGallery.Core.Localization.Strings;
 namespace PhotoGallery.App.ViewModels;
 
 // "Scale up" in the Edit pane (Lasse, 2026-12-01): the edited photo is made HD, 4K or 8K (by its long edge) with the
-// photo upscaler 4xNomosWebPhoto, or the Real-ESRGAN one the repair wizard uses for a blurry or compressed photo, and its faces are then drawn again with GFPGAN or RestoreFormer++
+// photo upscaler 4xNomos8kSCSRFormer, or the Real-ESRGAN one the repair wizard uses for a blurry or compressed photo, and its faces are then drawn again with GFPGAN or RestoreFormer++
 // (Settings › Editing), as the last step of Save. How much of each restored face is used is up to IdentityCheck.
 public sealed partial class MainViewModel
 {
@@ -27,10 +27,16 @@ public sealed partial class MainViewModel
     public static bool IsFaceRestoreModelInstalled(FaceRestoreKind kind) => FaceRestoreModel.IsInstalled(FaceRestoreModelFolder(kind), kind);
 
     /// <summary>
-    /// The upscaling model Scale up uses: the photo model (4xNomosWebPhoto, Lasse, 2026-12-02), which keeps skin and
-    /// hair looking real. A blurry or heavily compressed photo is done with <see cref="CleanupQuality"/> instead.
+    /// The upscaling model Scale up uses: the detail model (4xNomos8kSCSRFormer, Lasse, 2026-12-03). Of 14 photo models
+    /// tried on portraits, fur, foliage, night shots, buildings and flowers it kept skin, hair and surfaces most real on
+    /// all of them, so the kind of photo doesn't pick the model, only its state: a blurry or heavily compressed photo is
+    /// done with <see cref="CleanupQuality"/> instead.
     /// </summary>
-    public static UpscaleQuality ScaleUpQuality => UpscaleQuality.Photo;
+    public static UpscaleQuality ScaleUpQuality => UpscaleQuality.Detail;
+
+    /// <summary>The model Scale up offers when the photo would take long: the photo model, about three times faster.</summary>
+    public static UpscaleQuality FasterQuality(UpscaleQuality quality) =>
+        quality == UpscaleQuality.Detail ? UpscaleQuality.Photo : UpscaleQuality.Fast;
 
     /// <summary>
     /// The Real-ESRGAN model Scale up uses for a blurry or heavily compressed photo (<see cref="ScaleUp.NeedsCleanup"/>):
@@ -39,9 +45,12 @@ public sealed partial class MainViewModel
     private static UpscaleQuality CleanupQuality =>
         !IsUpscaleModelInstalled(UpscaleQuality.Best) && IsUpscaleModelInstalled(UpscaleQuality.Fast) ? UpscaleQuality.Fast : UpscaleQuality.Best;
 
-    // The upscaling models Scale up needs with this model: the photo model also needs the one for rough photos.
+    // The Nomos models sharpen the flaws of a blurry or heavily compressed photo, so they hand those to Real-ESRGAN.
+    private static bool HandsOverRoughPhotos(UpscaleQuality quality) => quality is UpscaleQuality.Photo or UpscaleQuality.Detail;
+
+    // The upscaling models Scale up needs with this model: the photo models also need the one for rough photos.
     private static UpscaleQuality[] UpscaleModelsFor(UpscaleQuality quality) =>
-        quality == UpscaleQuality.Photo ? [UpscaleQuality.Photo, CleanupQuality] : [quality];
+        HandsOverRoughPhotos(quality) ? [quality, CleanupQuality] : [quality];
 
     /// <summary>
     /// What Scale up still has to download (bytes): the upscaling models, and for the faces the face finder and
@@ -102,7 +111,7 @@ public sealed partial class MainViewModel
         if (ScaleUp.TargetSize(image.Width, image.Height, target) is not { } size)
             return image;
         // The photo model sharpens the flaws of a blurry or heavily compressed photo; Real-ESRGAN smooths them away.
-        if (quality == UpscaleQuality.Photo && IsUpscaleModelInstalled(CleanupQuality) && ScaleUp.NeedsCleanup(image.Pixels, image.Width, image.Height))
+        if (HandsOverRoughPhotos(quality) && IsUpscaleModelInstalled(CleanupQuality) && ScaleUp.NeedsCleanup(image.Pixels, image.Width, image.Height))
             quality = CleanupQuality;
         byte[] pixels;
         using (var upscaler = Upscaler.Load(UpscaleModel.ModelPath(UpscaleModel.DefaultFolder(DataFolder, quality), quality), UpscaleOnProcessorOnly))
