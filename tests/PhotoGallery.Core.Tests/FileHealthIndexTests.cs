@@ -73,4 +73,51 @@ public sealed class FileHealthIndexTests : IDisposable
         Assert.Equal(["/photos/c.png"], _index.GetMisnamed().Select(p => p.Path));
     }
 
+
+    [Fact]
+    public void Broken_thumbnails_count_as_damaged_until_the_file_changes()
+    {
+        var then = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        _index.Upsert([Photo("a.jpg", then), Photo("b.jpg", then)]);
+        _index.SaveCheck("/photos/a.jpg", FileHealth.Whole, then, preview: PreviewHealth.Turned);
+        _index.SaveCheck("/photos/b.jpg", FileHealth.Whole, then);
+
+        Assert.Equal(1, _index.CountDamaged());
+        Assert.Equal(PreviewHealth.Turned, _index.GetPreviewHealth("/photos/a.jpg"));
+        Assert.Equal(["/photos/a.jpg"], _index.Search(new PhotoQuery { DamagedOnly = true }).Select(p => p.Path));
+
+        _index.Upsert([Photo("a.jpg", then.AddHours(1))]);
+        Assert.Equal(0, _index.CountDamaged());
+        Assert.Equal(PreviewHealth.Fine, _index.GetPreviewHealth("/photos/a.jpg"));
+    }
+
+    [Fact]
+    public void Windows_lacking_a_thumbnail_is_kept_until_renewed_or_marked_fine()
+    {
+        var then = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        _index.Upsert([Photo("a.jpg", then), Photo("b.jpg", then)]);
+
+        // Seen in the grid before the background check reached the photo: it is still checked.
+        _index.NoteWindowsThumbnail("/photos/a.jpg", missing: true);
+        Assert.Equal(PreviewHealth.NoWindowsThumbnail, _index.GetPreviewHealth("/photos/a.jpg"));
+        Assert.Equal(2, _index.GetUnchecked(10).Count);
+        Assert.Equal(1, _index.CountDamaged());
+
+        // The check of the same file keeps the note; a broken preview in the file wins over it.
+        _index.SaveCheck("/photos/a.jpg", FileHealth.Whole, then);
+        Assert.Equal(PreviewHealth.NoWindowsThumbnail, _index.GetPreviewHealth("/photos/a.jpg"));
+        _index.SaveCheck("/photos/a.jpg", FileHealth.Whole, then, preview: PreviewHealth.Broken);
+        _index.NoteWindowsThumbnail("/photos/a.jpg", missing: true);
+        Assert.Equal(PreviewHealth.Broken, _index.GetPreviewHealth("/photos/a.jpg"));
+
+        _index.SaveCheck("/photos/a.jpg", FileHealth.Whole, then);
+        _index.NoteWindowsThumbnail("/photos/a.jpg", missing: true);
+        _index.NoteWindowsThumbnail("/photos/a.jpg", missing: false);
+        Assert.Equal(PreviewHealth.Fine, _index.GetPreviewHealth("/photos/a.jpg"));
+
+        // "The photo looks fine" takes the note off.
+        _index.NoteWindowsThumbnail("/photos/a.jpg", missing: true);
+        _index.SaveCheck("/photos/a.jpg", FileHealth.Whole, then, keepWindowsNote: false);
+        Assert.Equal(0, _index.CountDamaged());
+    }
 }

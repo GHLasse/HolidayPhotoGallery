@@ -148,7 +148,8 @@ public sealed partial class PhotoIndex : IDisposable
                 health INTEGER NOT NULL,
                 file_mtime INTEGER NOT NULL,
                 level INTEGER NOT NULL DEFAULT 1,
-                misnamed INTEGER NOT NULL DEFAULT 0
+                misnamed INTEGER NOT NULL DEFAULT 0,
+                preview INTEGER NOT NULL DEFAULT 0
             );
             -- Picture fingerprints for finding duplicates (F-3), for the file as it was then.
             CREATE TABLE IF NOT EXISTS picture_hashes (
@@ -214,6 +215,9 @@ public sealed partial class PhotoIndex : IDisposable
         // A damaged file's wrong name used to be hidden by its damage; those files are checked again.
         if (Convert.ToInt32(Scalar("SELECT COUNT(*) FROM pragma_table_info('file_checks') WHERE name = 'misnamed';"), CultureInfo.InvariantCulture) == 0)
             Execute($"ALTER TABLE file_checks ADD COLUMN misnamed INTEGER NOT NULL DEFAULT 0; UPDATE file_checks SET level = 0 WHERE health NOT IN (0, {(int)FileHealth.Misnamed});");
+        // What is wrong with a photo's thumbnail (PreviewHealth) came later; FileCheck.Level 4 checks every file again.
+        if (Convert.ToInt32(Scalar("SELECT COUNT(*) FROM pragma_table_info('file_checks') WHERE name = 'preview';"), CultureInfo.InvariantCulture) == 0)
+            Execute("ALTER TABLE file_checks ADD COLUMN preview INTEGER NOT NULL DEFAULT 0;");
         // Private photos (P-1) came later; their mark is read from the folders again on the next scan.
         if (Convert.ToInt32(Scalar("SELECT COUNT(*) FROM pragma_table_info('photos') WHERE name = 'private';"), CultureInfo.InvariantCulture) == 0)
             Execute("ALTER TABLE photos ADD COLUMN private INTEGER NOT NULL DEFAULT 0;");
@@ -519,7 +523,7 @@ public sealed partial class PhotoIndex : IDisposable
                 where.Add("p.video = 1");
 
             if (query.DamagedOnly)
-                where.Add($"EXISTS (SELECT 1 FROM file_checks c WHERE c.photo_id = p.id AND c.health <> 0 AND c.file_mtime = p.file_mtime)");
+                where.Add($"EXISTS (SELECT 1 FROM file_checks c WHERE c.photo_id = p.id AND (c.health <> 0 OR c.preview <> 0) AND c.file_mtime = p.file_mtime)");
 
             if (query.QualityHintsOnly)
                 where.Add(HasQualityHintSql);

@@ -69,7 +69,7 @@ public sealed record PhotoQuery
     /// <summary>Photos, videos or both.</summary>
     public MediaKind Media { get; init; }
 
-    /// <summary>Only photos whose file the health check found damaged (<see cref="FileCheck"/>).</summary>
+    /// <summary>Only photos whose file the health check found damaged (<see cref="FileCheck"/>), or whose thumbnail is broken (<see cref="PreviewCheck"/>).</summary>
     public bool DamagedOnly { get; init; }
 
     /// <summary>Only photos whose name claims the wrong format (<see cref="FileHealth.Misnamed"/>).</summary>

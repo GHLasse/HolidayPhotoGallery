@@ -25,34 +25,62 @@ public static class ImageLoader
 
     /// <summary>
     /// The thumbnail Windows Explorer would show. Fast, because Windows caches it and can use the
-    /// small preview embedded in most camera files.
+    /// small preview embedded in most camera files. When Windows can't make one it gives the file-type icon
+    /// instead; that is fine for a program's icon or a video without a codec, but not for a photo (see
+    /// <see cref="LoadPhotoThumbnailAsync"/>).
     /// </summary>
     public static async Task<ImageSource?> LoadShellThumbnailAsync(string path, uint size)
     {
-        var bitmap = await Task.Run(() => ReadShellThumbnailAsync(path, size)).WaitAsync(ShellTimeout);
+        var bitmap = await Task.Run(() => ReadShellThumbnailAsync(path, size, iconOk: true)).WaitAsync(ShellTimeout);
         return bitmap is null ? null : await ToImageSourceAsync(bitmap);
     }
+
+    /// <summary>A photo's thumbnail for the grid, and whether Windows had none of its own (only the file-type icon).</summary>
+    public sealed record PhotoThumbnail(ImageSource Image, bool NoWindowsThumbnail);
 
     /// <summary>
     /// A photo's thumbnail for the grid: Windows' cached one, unless its shape shows it is turned the wrong way
     /// (landscape for a portrait photo or the other way round), then the file itself is decoded. Windows can hold
     /// a thumbnail from before a rotation, and a photo turned by another program can carry an embedded preview
-    /// that was never turned with it.
+    /// that was never turned with it. When Windows has no thumbnail (it gives only the file-type icon), the file is
+    /// decoded too, and <see cref="PhotoThumbnail.NoWindowsThumbnail"/> says so, for Repair.
     /// </summary>
     /// <param name="width">The photo's stored width from the index, before its orientation.</param>
     /// <param name="height">The photo's stored height from the index, before its orientation.</param>
-    public static async Task<ImageSource?> LoadPhotoThumbnailAsync(string path, uint size, int? width, int? height, int orientation)
+    public static async Task<PhotoThumbnail> LoadPhotoThumbnailAsync(string path, uint size, int? width, int? height, int orientation)
     {
-        var bitmap = await Task.Run(async () =>
+        var (bitmap, none) = await Task.Run(async () =>
         {
             var shell = await ReadShellThumbnailAsync(path, size).WaitAsync(ShellTimeout);
-            if (shell is null || !PhotoGallery.Core.SupportedFormats.CanRotateLosslessly(path) ||
-                !PhotoGallery.Core.Metadata.Orientation.PreviewLooksTurned(shell.PixelWidth, shell.PixelHeight, width, height, orientation))
-                return shell;
-            shell.Dispose();
-            return await DecodeBitmapAsync(path, size);
+            if (shell is not null && (!PhotoGallery.Core.SupportedFormats.CanRotateLosslessly(path) ||
+                !PhotoGallery.Core.Metadata.Orientation.PreviewLooksTurned(shell.PixelWidth, shell.PixelHeight, width, height, orientation)))
+                return (shell, false);
+            shell?.Dispose();
+            return (await DecodeBitmapAsync(path, size), shell is null);
         }).WaitAsync(ShellTimeout + DecodeTimeout);
-        return bitmap is null ? null : await ToImageSourceAsync(bitmap);
+        return new PhotoThumbnail(await ToImageSourceAsync(bitmap), none);
+    }
+
+    /// <summary>
+    /// A thumbnail of a file that may be a photo or a video, e.g. an album cover: for a photo Windows has no thumbnail
+    /// of, the file is decoded instead of showing the file-type icon.
+    /// </summary>
+    public static async Task<ImageSource?> LoadAnyThumbnailAsync(string path, uint size) =>
+        PhotoGallery.Core.SupportedFormats.IsVideo(path)
+            ? await LoadShellThumbnailAsync(path, size)
+            : (await LoadPhotoThumbnailAsync(path, size, null, null, 1)).Image;
+
+    /// <summary>
+    /// Whether Windows has a real thumbnail of the file (not only its file-type icon). With <paramref name="renew"/>,
+    /// Windows is made to make it afresh from the file first, instead of answering from its thumbnail cache.
+    /// </summary>
+    public static async Task<bool> HasWindowsThumbnailAsync(string path, bool renew)
+    {
+        if (renew)
+            await Native.ThumbnailCache.RenewAsync(path, PhotoGallery.App.ViewModels.PhotoItemViewModel.ThumbnailSize).WaitAsync(ShellTimeout);
+        using var bitmap = await Task.Run(() => ReadShellThumbnailAsync(path, PhotoGallery.App.ViewModels.PhotoItemViewModel.ThumbnailSize))
+            .WaitAsync(ShellTimeout);
+        return bitmap is not null;
     }
 
     /// <summary>The same thumbnail as a JPEG file's bytes, e.g. for the map's web page; null when Windows has none.</summary>
@@ -91,11 +119,13 @@ public static class ImageLoader
         return Pooled(straight);
     }).WaitAsync(ShellTimeout);
 
-    private static async Task<SoftwareBitmap?> ReadShellThumbnailAsync(string path, uint size)
+    // Null when Windows has no thumbnail. Then it gives the file-type icon instead, which is only wanted with
+    // iconOk: as a photo's picture it showed in the grid, and was looked at by duplicates and tagging.
+    private static async Task<SoftwareBitmap?> ReadShellThumbnailAsync(string path, uint size, bool iconOk = false)
     {
         var file = await StorageFile.GetFileFromPathAsync(path);
         using var thumbnail = await file.GetThumbnailAsync(ThumbnailMode.SingleItem, size, ThumbnailOptions.ResizeThumbnail);
-        if (thumbnail is null)
+        if (thumbnail is null || thumbnail.Type == ThumbnailType.Icon && !iconOk)
             return null;
 
         // Decoded here, completely, before the stream is closed. A BitmapImage given the stream would

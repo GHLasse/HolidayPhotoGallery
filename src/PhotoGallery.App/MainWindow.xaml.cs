@@ -188,6 +188,8 @@ public sealed partial class MainWindow : Window
         ViewModel.ReleaseVideo = LetGoOfVideoAsync;
         ViewModel.VideoReleased += PlayVideoAgain;
         ViewModel.HealthChanged += () => _ = ShowRepairAsync();
+        // A photo Windows has no thumbnail of shows decoded in the grid; Repair offers to renew its thumbnail.
+        PhotoItemViewModel.WindowsThumbnailMissing += item => _ = ViewModel.NoteWindowsThumbnailMissingAsync(item);
         // handledEventsToo: the grid marks some keys as handled although it does nothing with them.
         Root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(Root_KeyDown), true);
         // The background jobs wait while the user is clicking, typing or scrolling (MainViewModel.Background.cs).

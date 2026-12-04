@@ -54,7 +54,7 @@ public sealed class AlbumViewModel(Album album) : ObservableObject
         _coverRequested = true;
         try
         {
-            Cover = await ImageLoader.LoadShellThumbnailAsync(path, PhotoItemViewModel.ThumbnailSize);
+            Cover = await ImageLoader.LoadAnyThumbnailAsync(path, PhotoItemViewModel.ThumbnailSize);
         }
         catch (Exception)
         {

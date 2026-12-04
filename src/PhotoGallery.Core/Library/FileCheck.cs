@@ -36,9 +36,9 @@ public static class FileCheck
 {
     /// <summary>
     /// Raised when the check learns to find more: files checked at a lower level are checked again (2: JPEG
-    /// picture data, 3: names claiming the wrong format).
+    /// picture data, 3: names claiming the wrong format, 4: broken or turned thumbnails, see <see cref="PreviewCheck"/>).
     /// </summary>
-    public const int Level = 3;
+    public const int Level = 4;
 
     public static FileHealth Check(string path)
     {
