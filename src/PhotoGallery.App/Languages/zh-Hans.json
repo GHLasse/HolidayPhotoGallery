@@ -916,7 +916,7 @@
     "Paint over what should go, with a little to spare around it. Large areas may look smudged; several smaller strokes often work better.": "涂抹要去掉的内容，四周稍留余量。大面积可能看起来有些模糊；分几笔小范围涂抹通常效果更好。",
     "Paste": "粘贴",
     "Paste both the Client ID and the Client secret.": "请粘贴客户端 ID 和客户端密码。",
-    "Paste copied photo files into the folder shown": "将复制的照片文件粘贴到显示的文件夹",
+    "Paste copied photo files into the folder shown, or open a copied web address in Import from a website": "将复制的照片文件粘贴到显示的文件夹，或在“从网站导入”中打开复制的网址",
     "Paste details": "粘贴详细信息",
     "Paste details of {0}…": "粘贴 {0} 的详细信息…",
     "Paste details onto the selected photos": "将详细信息粘贴到所选照片",

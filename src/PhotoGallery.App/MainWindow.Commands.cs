@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using PhotoGallery.App.ViewModels;
+using PhotoGallery.Core.Import;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
 using static PhotoGallery.Core.Localization.Strings;
@@ -434,7 +435,7 @@ public sealed partial class MainWindow
         Action? action = (ctrl, shift, e.Key) switch
         {
             (true, false, VirtualKey.C) => () => _ = CopyFilesAsync(),
-            (true, false, VirtualKey.V) when !viewer => () => _ = PasteFilesAsync(),
+            (true, false, VirtualKey.V) => () => _ = PasteAsync(viewer),
             (true, false, VirtualKey.D) => () => _ = DuplicateAsync(),
             // While editing, Ctrl+Z steps back through the changes not saved yet, as the Edit pane's Undo does.
             (true, false, VirtualKey.Z) when viewer && HasEditSteps => () => UndoEditStep(),
@@ -538,7 +539,41 @@ public sealed partial class MainWindow
         }
     }
 
-    // Ctrl+V: files copied here or in File Explorer go into the folder shown.
+    // Ctrl+V: a web address copied in the browser opens Import from a website with it; files copied here or in
+    // File Explorer go into the folder shown (not while a photo is open).
+    private async Task PasteAsync(bool viewer)
+    {
+        if (await PastedWebAddressAsync() is { } address)
+        {
+            await WebImportAsync(address);
+            return;
+        }
+        if (!viewer)
+            await PasteFilesAsync();
+    }
+
+    // The web address on the clipboard, when it holds one and no files: a link copied in the browser, or text that is
+    // just an address.
+    private static async Task<Uri?> PastedWebAddressAsync()
+    {
+        try
+        {
+            var content = Clipboard.GetContent();
+            if (content.Contains(StandardDataFormats.StorageItems))
+                return null;
+            if (content.Contains(StandardDataFormats.WebLink) && await content.GetWebLinkAsync() is { } link &&
+                WebAddress.FromPastedText(link.AbsoluteUri) is { } fromLink)
+                return fromLink;
+            if (content.Contains(StandardDataFormats.Text))
+                return WebAddress.FromPastedText(await content.GetTextAsync());
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or UnauthorizedAccessException)
+        {
+            App.Trace($"paste web address: {ex.Message}");
+        }
+        return null;
+    }
+
     private async Task PasteFilesAsync()
     {
         if (WaitsForBusyWork())
