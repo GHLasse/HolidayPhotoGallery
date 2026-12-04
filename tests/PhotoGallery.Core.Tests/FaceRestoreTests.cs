@@ -85,6 +85,36 @@ public sealed class FaceRestoreTests
     }
 
     [Fact]
+    public void The_photos_fine_skin_texture_stays_on_the_restored_face()
+    {
+        const int W = 800, H = 600;
+        var random = new Random(5);
+        var photo = new byte[W * H * 4];
+        for (var i = 0; i < photo.Length; i += 4)
+            photo[i] = photo[i + 1] = photo[i + 2] = (byte)(100 + random.Next(-25, 26)); // pores: pixel-fine grain
+        var original = (byte[])photo.Clone();
+        var face = TemplatePoints.Select(p => (p.X * 0.5 + 100, p.Y * 0.5 + 100)).ToList();
+        // A "model" that paints the face a smooth, lighter grey, as the face models paint skin.
+        FaceRestore.Apply(photo, W, H, [face], 100, f => Enumerable.Repeat(0f, f.Length).ToArray());
+
+        // On the cheek the tone is the model's, the fine grain the photo's.
+        double mean = 0, grain = 0, grainBefore = 0;
+        var n = 0;
+        for (var y = 255; y < 275; y++)
+        {
+            for (var x = 215; x < 255; x++, n++)
+            {
+                var i = (y * W + x) * 4;
+                mean += photo[i];
+                grain += Math.Abs(photo[i] - photo[i + 4]);
+                grainBefore += Math.Abs(original[i] - original[i + 4]);
+            }
+        }
+        Assert.InRange(mean / n, 122, 133);
+        Assert.True(grain > grainBefore * 0.6, $"grain {grain / n:F1} vs {grainBefore / n:F1} before");
+    }
+
+    [Fact]
     public void Hair_eyes_and_turned_faces_stay_mostly_as_upscaled()
     {
         const int W = 800, H = 600;

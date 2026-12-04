@@ -17,13 +17,16 @@ public sealed class UpscaleModelFactAttribute : FactAttribute
     }
 }
 
-/// <summary>A test that needs the photo upscaling model (4xNomosWebPhoto) in the same folder; skipped otherwise.</summary>
+/// <summary>
+/// A test that needs one of the Nomos upscaling models (4xNomosWebPhoto, or 4xNomos8kDAT for Detail) in the same
+/// folder; skipped otherwise.
+/// </summary>
 public sealed class PhotoUpscaleModelFactAttribute : FactAttribute
 {
-    public PhotoUpscaleModelFactAttribute()
+    public PhotoUpscaleModelFactAttribute(UpscaleQuality quality = UpscaleQuality.Photo)
     {
-        if (UpscaleModelFactAttribute.Folder is not { } folder || !UpscaleModel.IsInstalled(folder, UpscaleQuality.Photo))
-            Skip = "The photo upscaling model is not downloaded (put it in the PHOTOGALLERY_UPSCALE_MODEL folder).";
+        if (UpscaleModelFactAttribute.Folder is not { } folder || !UpscaleModel.IsInstalled(folder, quality))
+            Skip = $"The {quality} upscaling model is not downloaded (put it in the PHOTOGALLERY_UPSCALE_MODEL folder).";
     }
 }
 
@@ -75,6 +78,27 @@ public sealed class UpscalerTests
 
     [PhotoUpscaleModelFact]
     public void The_photo_model_scales_a_picture_up_four_times_and_keeps_its_colours() => ScalesUpAndKeepsColours(UpscaleQuality.Photo);
+
+    [PhotoUpscaleModelFact(UpscaleQuality.Detail)]
+    public void The_detail_model_scales_a_picture_up_four_times_and_keeps_its_colours() => ScalesUpAndKeepsColours(UpscaleQuality.Detail);
+
+    [Theory]
+    [InlineData(UpscaleQuality.Photo)]
+    [InlineData(UpscaleQuality.Detail)]
+    public void The_nomos_models_are_one_file(UpscaleQuality quality)
+    {
+        var folder = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            Assert.False(UpscaleModel.IsInstalled(folder, quality));
+            File.WriteAllBytes(UpscaleModel.ModelPath(folder, quality), [1]);
+            Assert.True(UpscaleModel.IsInstalled(folder, quality)); // no ".data" file next to it
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+    }
 
     [Fact]
     public void The_photo_model_is_one_file()
