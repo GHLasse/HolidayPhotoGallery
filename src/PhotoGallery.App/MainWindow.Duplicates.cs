@@ -145,7 +145,7 @@ public sealed partial class MainWindow
         {
             try
             {
-                image.Source = await ImageLoader.LoadShellThumbnailAsync(path, 256);
+                image.Source = await ImageLoader.LoadAnyThumbnailAsync(path, 256);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or System.Runtime.InteropServices.COMException)
             {

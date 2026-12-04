@@ -326,6 +326,12 @@ public sealed class PhotoItemViewModel(IndexedPhoto photo) : ObservableObject
         _ = LoadWaitingAsync();
     }
 
+    /// <summary>A photo's tile showed the decoded photo because Windows gave only its file-type icon.</summary>
+    public static event Action<PhotoItemViewModel>? WindowsThumbnailMissing;
+
+    // Noted once per session and tile, not each time the tile scrolls into view again.
+    private bool _windowsThumbnailNoted;
+
     private static async Task LoadWaitingAsync()
     {
         if (_loading >= Loaders)
@@ -342,10 +348,20 @@ public sealed class PhotoItemViewModel(IndexedPhoto photo) : ObservableObject
                 }
                 try
                 {
-                    item.Thumbnail = item.IsVideo
-                        ? await ImageLoader.LoadShellThumbnailAsync(item.Path, ThumbnailSize)
-                        : await ImageLoader.LoadPhotoThumbnailAsync(item.Path, ThumbnailSize, item.Photo.Width, item.Photo.Height,
-                                                                    item.Photo.Orientation);
+                    if (item.IsVideo)
+                        item.Thumbnail = await ImageLoader.LoadShellThumbnailAsync(item.Path, ThumbnailSize);
+                    else
+                    {
+                        var loaded = await ImageLoader.LoadPhotoThumbnailAsync(item.Path, ThumbnailSize, item.Photo.Width, item.Photo.Height,
+                                                                               item.Photo.Orientation);
+                        item.Thumbnail = loaded.Image;
+                        if (loaded.NoWindowsThumbnail && !item._windowsThumbnailNoted)
+                        {
+                            // The tile shows the decoded photo; Repair learns that Windows (Explorer and other programs) has no thumbnail.
+                            item._windowsThumbnailNoted = true;
+                            WindowsThumbnailMissing?.Invoke(item);
+                        }
+                    }
                     item._failures = 0;
                     item.Keep();
                 }
