@@ -919,7 +919,7 @@
     "Paint over what should go, with a little to spare around it. Large areas may look smudged; several smaller strokes often work better.": "Pinta sobre lo que debe desaparecer, con un poco de margen alrededor. Las zonas grandes pueden verse borrosas; varios trazos más pequeños suelen funcionar mejor.",
     "Paste": "Pegar",
     "Paste both the Client ID and the Client secret.": "Pega el Client ID y el Client secret.",
-    "Paste copied photo files into the folder shown": "Pegar los archivos de fotos copiados en la carpeta mostrada",
+    "Paste copied photo files into the folder shown, or open a copied web address in Import from a website": "Pegar los archivos de fotos copiados en la carpeta mostrada, o abrir una dirección web copiada en Importar desde un sitio web",
     "Paste details": "Pegar detalles",
     "Paste details of {0}…": "Pegar detalles de {0}…",
     "Paste details onto the selected photos": "Pegar detalles en las fotos seleccionadas",

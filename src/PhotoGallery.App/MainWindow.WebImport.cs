@@ -21,7 +21,8 @@ public sealed partial class MainWindow
 {
     private const string GlobeGlyph = "";
 
-    private async Task WebImportAsync()
+    // startAddress: a web address pasted with Ctrl+V in the app; the dialog opens with it filled in.
+    private async Task WebImportAsync(Uri? startAddress = null)
     {
         // Only sites the user may download from: asked before every scan.
         var notice = new InfoBar
@@ -104,10 +105,11 @@ public sealed partial class MainWindow
         };
         var progress = new ProgressBar { IsIndeterminate = true, Visibility = Visibility.Collapsed };
 
+        // The photos take the room they need and the dialog scrolls as one: no second scroll bar inside it.
         var grid = new GridView
         {
-            SelectionMode = ListViewSelectionMode.Multiple, IsMultiSelectCheckBoxEnabled = true, Height = 360,
-            Visibility = Visibility.Collapsed,
+            SelectionMode = ListViewSelectionMode.Multiple, IsMultiSelectCheckBoxEnabled = true,
+            Visibility = Visibility.Collapsed, Template = UnscrolledGridTemplate(),
         };
         AutomationProperties.SetName(grid, Tr("Photos found"));
         var chosenText = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Foreground = ThemeBrush("TextFillColorSecondaryBrush") };
@@ -172,14 +174,14 @@ public sealed partial class MainWindow
                 ? Tr("The photos go into {0}", Target())
                 : Tr("The photos go into {0}, for example as {1}", Target(),
                      WebSiteClient.FileNameFor(chosenPhotos[0].Url, null, names[0]));
-            find.IsEnabled = allowed.IsChecked == true && TryAddress(address.Text, out _) && scanning is null;
+            find.IsEnabled = allowed.IsChecked == true && WebAddress.TryParse(address.Text, out _) && scanning is null;
             if (dialog is not null)
                 dialog.IsPrimaryButtonEnabled = chosen > 0 && scanning is null && allowed.IsChecked == true;
         }
 
         async Task ScanAsync()
         {
-            if (!TryAddress(address.Text, out var start) || allowed.IsChecked != true)
+            if (!WebAddress.TryParse(address.Text, out var start) || allowed.IsChecked != true)
                 return;
             scanning?.Cancel();
             _previewLoading?.Cancel();
@@ -424,6 +426,12 @@ public sealed partial class MainWindow
             IsPrimaryButtonEnabled = false,
         };
         dialog.Resources["ContentDialogMaxWidth"] = 960.0;
+        if (startAddress is not null)
+        {
+            address.Text = startAddress.ToString();
+            // The permission is still asked: the box to tick is the next step.
+            dialog.Opened += (_, _) => allowed.Focus(FocusState.Programmatic);
+        }
         Update();
         var answer = await dialog.ShowThemedAsync();
         // A scan or the previews still loading stop with the dialog.
@@ -495,8 +503,12 @@ public sealed partial class MainWindow
         // The same picture twice (a preview also listed on its own, or one address written two ways) is shown once:
         // the one that has a larger photo behind it stays.
         var seen = new Dictionary<string, Grid>(StringComparer.Ordinal);
-        foreach (var tile in grid.Items.OfType<Grid>().ToList())
+        // The chosen photos first: they are the ones to see before the download. Asked again for every photo, so one
+        // ticked while the others load comes next.
+        var loaded = new HashSet<Grid>();
+        while (WebPreviewOrder.Next(grid.Items.OfType<Grid>(), grid.SelectedItems.OfType<Grid>().ToHashSet(), loaded) is { } tile)
         {
+            loaded.Add(tile);
             if (cancel.IsCancellationRequested || tile.Tag is not WebPhoto photo)
                 return;
             WebFetchResult result;
@@ -637,20 +649,17 @@ public sealed partial class MainWindow
         return text;
     }
 
-    // An address typed without http:// gets https://.
-    private static bool TryAddress(string text, out Uri address)
-    {
-        text = text.Trim();
-        if (text.Length > 0 && !text.Contains("://", StringComparison.Ordinal))
-            text = "https://" + text;
-        if (Uri.TryCreate(text, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" && uri.Host.Contains('.'))
-        {
-            address = uri;
-            return true;
-        }
-        address = null!;
-        return false;
-    }
+    // A GridView without its own scroll viewer: the photos are laid out in full and the dialog's scroll viewer scrolls
+    // them with the rest, so the mouse wheel over the photos scrolls the dialog.
+    private static ControlTemplate UnscrolledGridTemplate() => (ControlTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(
+        """
+        <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="GridView">
+          <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}">
+            <ItemsPresenter Padding="{TemplateBinding Padding}" />
+          </Border>
+        </ControlTemplate>
+        """);
 
     // A page title as a folder name: characters Windows doesn't allow left out, not too long.
     private static string CleanFolderName(string text)

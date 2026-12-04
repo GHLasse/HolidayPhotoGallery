@@ -919,7 +919,7 @@
     "Paint over what should go, with a little to spare around it. Large areas may look smudged; several smaller strokes often work better.": "لوّن فوق ما يجب إزالته مع هامش صغير حوله. قد تبدو المساحات الكبيرة ملطّخة؛ وغالبًا ما تعمل عدة ضربات أصغر بشكل أفضل.",
     "Paste": "لصق",
     "Paste both the Client ID and the Client secret.": "الصق كلاً من Client ID وClient secret.",
-    "Paste copied photo files into the folder shown": "لصق ملفات الصور المنسوخة في المجلد المعروض",
+    "Paste copied photo files into the folder shown, or open a copied web address in Import from a website": "لصق ملفات الصور المنسوخة في المجلد المعروض، أو فتح عنوان ويب منسوخ في الاستيراد من موقع ويب",
     "Paste details": "لصق التفاصيل",
     "Paste details of {0}…": "لصق تفاصيل {0}…",
     "Paste details onto the selected photos": "لصق التفاصيل على الصور المحددة",
