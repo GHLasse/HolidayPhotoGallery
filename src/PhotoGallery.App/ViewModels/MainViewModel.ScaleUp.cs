@@ -6,7 +6,7 @@ using static PhotoGallery.Core.Localization.Strings;
 namespace PhotoGallery.App.ViewModels;
 
 // "Scale up" in the Edit pane (Lasse, 2026-12-01): the edited photo is made HD, 4K or 8K (by its long edge) with the
-// photo upscaler 4xNomos8kSCSRFormer, or the Real-ESRGAN one the repair wizard uses for a blurry or compressed photo, and its faces are then drawn again with GFPGAN or RestoreFormer++
+// photo upscaler 4xNomos8kDAT, or the Real-ESRGAN one the repair wizard uses for a blurry or compressed photo, and its faces are then drawn again with GFPGAN or RestoreFormer++
 // (Settings › Editing), as the last step of Save. How much of each restored face is used is up to IdentityCheck.
 public sealed partial class MainViewModel
 {
@@ -27,14 +27,14 @@ public sealed partial class MainViewModel
     public static bool IsFaceRestoreModelInstalled(FaceRestoreKind kind) => FaceRestoreModel.IsInstalled(FaceRestoreModelFolder(kind), kind);
 
     /// <summary>
-    /// The upscaling model Scale up uses: the detail model (4xNomos8kSCSRFormer, Lasse, 2026-12-03). Of 14 photo models
+    /// The upscaling model Scale up uses: the detail model (4xNomos8kDAT, Lasse, 2026-12-04). Of 14 photo models
     /// tried on portraits, fur, foliage, night shots, buildings and flowers it kept skin, hair and surfaces most real on
     /// all of them, so the kind of photo doesn't pick the model, only its state: a blurry or heavily compressed photo is
     /// done with <see cref="CleanupQuality"/> instead.
     /// </summary>
     public static UpscaleQuality ScaleUpQuality => UpscaleQuality.Detail;
 
-    /// <summary>The model Scale up offers when the photo would take long: the photo model, about three times faster.</summary>
+    /// <summary>The model Scale up offers when the photo would take long: the photo model, several times faster.</summary>
     public static UpscaleQuality FasterQuality(UpscaleQuality quality) =>
         quality == UpscaleQuality.Detail ? UpscaleQuality.Photo : UpscaleQuality.Fast;
 

@@ -19,9 +19,9 @@ public enum UpscaleQuality
     Photo,
 
     /// <summary>
-    /// 4xNomos8kSCSRFormer (SRFormer, about 100 MB, roughly three times slower than <see cref="Photo"/>): trained on
-    /// sharp photos, keeps pores, freckles and fine lines on skin and turns night noise into fine grain where the
-    /// others paint it smooth or into blotches. Scale up's model for sharp photos (Lasse, 2026-12-03); like
+    /// 4xNomos8kDAT (DAT, about 65 MB, roughly seven times slower than <see cref="Photo"/> on the processor): trained on
+    /// sharp photos, keeps pores and fine lines on skin, draws hair as strands and turns night noise into fine grain
+    /// where the others paint it smooth or into blotches. Scale up's model for sharp photos (Lasse, 2026-12-04); like
     /// <see cref="Photo"/>, it sharpens the flaws of a blurry or heavily compressed picture.
     /// </summary>
     Detail,
@@ -29,7 +29,7 @@ public enum UpscaleQuality
 
 /// <summary>
 /// The Real-ESRGAN models (BSD 3-clause licence), converted to ONNX by Qualcomm AI Hub, and 4xNomosWebPhoto by
-/// 4xNomos8kSCSRFormer by Philip Hofmann (CC BY 4.0, credited in Settings › Info and the README) from his GitHub releases. They are downloaded
+/// 4xNomos8kDAT by Philip Hofmann (CC BY 4.0, credited in Settings › Info and the README) from his GitHub releases. They are downloaded
 /// once into the app's data folder, the fast one when it is first needed and the best one only when the user
 /// asks for it; after that, upscaling works offline and no photo ever leaves the PC. Both take 128 × 128
 /// pixel tiles (RGB from 0 to 1) and give back 512 × 512.
@@ -48,11 +48,11 @@ public static class UpscaleModel
 
     private static Model Of(UpscaleQuality quality) => quality switch
     {
-        UpscaleQuality.Detail => new("4xNomos8kSCSRFormer",
-            new("4xNomos8kSCSRFormer.onnx",
-                "https://github.com/Phhofm/models/releases/download/4xNomos8kSCSRFormer/4xNomos8kSCSRFormer_fp32_opset17.onnx",
-                "1ed916556ecdadaec96b15e7e23be43b33c1644c762c749eb796c7f23f526f49"),
-            100_008_680, Zipped: false),
+        UpscaleQuality.Detail => new("4xNomos8kDAT",
+            new("4xNomos8kDAT.onnx",
+                "https://github.com/Phhofm/models/releases/download/4xNomos8kDAT/4xNomos8kDAT_fp32_opset17.onnx",
+                "b135b3fd1a774e4570aecafee682d961279a2e84d19c700d299c514c71ce7ae3"),
+            64_515_025, Zipped: false),
         UpscaleQuality.Photo => new("4xNomosWebPhoto_RealPLKSR",
             new("4xNomosWebPhoto_RealPLKSR.onnx",
                 "https://github.com/Phhofm/models/releases/download/4xNomosWebPhoto_RealPLKSR/4xNomosWebPhoto_RealPLKSR_fp32_opset17.onnx",

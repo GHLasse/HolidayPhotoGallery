@@ -18,7 +18,7 @@ public sealed class UpscaleModelFactAttribute : FactAttribute
 }
 
 /// <summary>
-/// A test that needs one of the Nomos upscaling models (4xNomosWebPhoto, or 4xNomos8kSCSRFormer for Detail) in the same
+/// A test that needs one of the Nomos upscaling models (4xNomosWebPhoto, or 4xNomos8kDAT for Detail) in the same
 /// folder; skipped otherwise.
 /// </summary>
 public sealed class PhotoUpscaleModelFactAttribute : FactAttribute

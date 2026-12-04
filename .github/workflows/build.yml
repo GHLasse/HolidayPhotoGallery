@@ -129,9 +129,9 @@ jobs:
           # The photo model for Scale up (about 30 MB); the same file and hash as UpscaleModel.cs.
           curl -sSfL --retry 3 -o "$dir/4xNomosWebPhoto_RealPLKSR.onnx" https://github.com/Phhofm/models/releases/download/4xNomosWebPhoto_RealPLKSR/4xNomosWebPhoto_RealPLKSR_fp32_opset17.onnx
           echo "146669e66cd3b22a4b97b0cf83f9bb2bcf20cd4ffd51fe76f91b95a4a8002df6  $dir/4xNomosWebPhoto_RealPLKSR.onnx" | sha256sum -c
-          # The detail model Scale up uses for sharp photos (about 100 MB); the same file and hash as UpscaleModel.cs.
-          curl -sSfL --retry 3 -o "$dir/4xNomos8kSCSRFormer.onnx" https://github.com/Phhofm/models/releases/download/4xNomos8kSCSRFormer/4xNomos8kSCSRFormer_fp32_opset17.onnx
-          echo "1ed916556ecdadaec96b15e7e23be43b33c1644c762c749eb796c7f23f526f49  $dir/4xNomos8kSCSRFormer.onnx" | sha256sum -c
+          # The detail model Scale up uses for sharp photos (about 65 MB); the same file and hash as UpscaleModel.cs.
+          curl -sSfL --retry 3 -o "$dir/4xNomos8kDAT.onnx" https://github.com/Phhofm/models/releases/download/4xNomos8kDAT/4xNomos8kDAT_fp32_opset17.onnx
+          echo "b135b3fd1a774e4570aecafee682d961279a2e84d19c700d299c514c71ce7ae3  $dir/4xNomos8kDAT.onnx" | sha256sum -c
           ls -l "$dir"
           echo "PHOTOGALLERY_UPSCALE_MODEL=$dir" >> "$GITHUB_ENV"
       # The magic eraser's model (Big-LaMa, about 210 MB), so the tests erase with it.
