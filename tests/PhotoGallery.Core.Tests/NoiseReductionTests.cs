@@ -141,6 +141,83 @@ public sealed class NoiseReductionTests
         Assert.All(Enumerable.Range(0, result.Length / 4), p => Assert.Equal(255, result[p * 4 + 3]));
     }
 
+    // A dim plain wall with a dark head in the middle, like Lasse's portrait: grain shows most on the flat wall.
+    private static byte[] Wall(int width, int height)
+    {
+        var pixels = new byte[width * height * 4];
+        for (var y = 0; y < height; y++)
+        {
+            for (var x = 0; x < width; x++)
+            {
+                var o = (y * width + x) * 4;
+                var (dx, dy) = ((x - width / 2.0) / (width * 0.18), (y - height * 0.45) / (height * 0.3));
+                var head = dx * dx + dy * dy < 1 ? 0.3 : 1.0;
+                pixels[o] = (byte)((120 + x * 30 / width) * head);
+                pixels[o + 1] = (byte)((175 + y * 25 / height) * head);
+                pixels[o + 2] = (byte)((190 + (x + y) * 20 / (width + height)) * head);
+                pixels[o + 3] = 255;
+            }
+        }
+        return pixels;
+    }
+
+    private static double Error(byte[] a, byte[] b, int width, int left, int top, int right, int bottom)
+    {
+        double sum = 0;
+        var n = 0;
+        for (var y = top; y < bottom; y++)
+            for (var x = left; x < right; x++)
+                for (var c = 0; c < 3; c++)
+                {
+                    var d = a[(y * width + x) * 4 + c] - b[(y * width + x) * 4 + c];
+                    sum += d * d;
+                    n++;
+                }
+        return Math.Sqrt(sum / n);
+    }
+
+    [DenoiseModelFact]
+    public void Takes_the_grain_off_the_edges_as_well_as_the_middle_without_patches()
+    {
+        // 700 x 480: the last column of tiles and the last row each have only a thin strip of the photo, which is
+        // where the grain stayed on Lasse's portrait (and along the top).
+        const int width = 700, height = 480;
+        var clean = Wall(width, height);
+        var noisy = WithGrain(clean, 18);
+        using var denoiser = Denoiser.Load(DenoiseModel.ModelPath(DenoiseModelFactAttribute.Folder!), processorOnly: true);
+        var result = denoiser.Denoise(noisy, width, height);
+
+        var middle = Error(result, clean, width, 230, 330, 470, 470);
+        var bands = new (string Name, double Error)[]
+        {
+            ("top", Error(result, clean, width, 0, 0, width, 12)),
+            ("bottom", Error(result, clean, width, 0, height - 32, width, height)),
+            ("left", Error(result, clean, width, 0, 0, 12, height)),
+            ("right", Error(result, clean, width, width - 28, 0, width, height)),
+        };
+        var noise = Error(noisy, clean);
+        foreach (var (name, error) in bands)
+            Assert.True(error <= middle * 1.6 + 1, $"The {name} edge keeps grain: error {error:F1} there, {middle:F1} in the middle, {noise:F1} before.");
+
+        // No tile may come out tinted or brighter than its neighbours: the average change over each 32-pixel square
+        // stays small (the grain itself averages out to well under a level there).
+        double worst = 0;
+        var at = (0, 0, 0);
+        for (var by = 0; by + 32 <= height; by += 16)
+            for (var bx = 0; bx + 32 <= width; bx += 16)
+                for (var c = 0; c < 3; c++)
+                {
+                    double sum = 0;
+                    for (var y = by; y < by + 32; y++)
+                        for (var x = bx; x < bx + 32; x++)
+                            sum += result[(y * width + x) * 4 + c] - clean[(y * width + x) * 4 + c];
+                    var mean = Math.Abs(sum / (32 * 32));
+                    if (mean > worst)
+                        (worst, at) = (mean, (bx, by, c));
+                }
+        Assert.True(worst <= 4, $"A patch changed colour by {worst:F1} levels on average (square at {at.Item1},{at.Item2}, channel {at.Item3}).");
+    }
+
     private sealed class SyncProgress(Action<double> report) : IProgress<double>
     {
         public void Report(double value) => report(value);
