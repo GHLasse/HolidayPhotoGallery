@@ -176,6 +176,37 @@ public sealed class LibraryIndexer(PhotoIndex index, PhotoMetadataService metada
         return photo;
     }
 
+    /// <summary>
+    /// Re-reads many files after they were edited, with one ExifTool read and one index update for all of them.
+    /// Returns each file's new entry, or null for a file that no longer exists; a file ExifTool could not read is
+    /// left out (its entry stays as it was).
+    /// </summary>
+    public async Task<IReadOnlyDictionary<string, IndexedPhoto?>> RefreshFilesAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken = default)
+    {
+        var result = new Dictionary<string, IndexedPhoto?>(StringComparer.OrdinalIgnoreCase);
+        var gone = paths.Where(p => !File.Exists(p)).ToList();
+        foreach (var path in gone)
+            result[path] = null;
+        if (gone.Count > 0)
+            index.Remove(gone);
+        var there = paths.Except(gone, StringComparer.OrdinalIgnoreCase).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (there.Count == 0)
+            return result;
+        var read = await metadata.ReadAsync(there, cancellationToken).ConfigureAwait(false);
+        var photos = new List<IndexedPhoto>(there.Count);
+        foreach (var path in there)
+        {
+            if (!read.TryGetValue(path, out var m))
+                continue;
+            var photo = IndexedPhoto.From(new FileInfo(path), m);
+            photos.Add(photo);
+            result[path] = photo;
+        }
+        if (photos.Count > 0)
+            index.Upsert(photos);
+        return result;
+    }
+
     /// <summary>The photos and videos in and below the folder; a Live Photo's video stays hidden with its photo.</summary>
     public static IEnumerable<FileInfo> EnumeratePhotos(string rootFolder, Action<string, Exception>? folderFailed = null) =>
         LibraryWalk.Files(rootFolder, failed: folderFailed)

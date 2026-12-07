@@ -423,30 +423,12 @@ public sealed partial class MainViewModel
     {
         if (_metadata is null || _indexer is null)
             return;
-        await WaitForSavesAsync(); // the info pane's edits are in the files first
-        IsBusy = true;
-        try
-        {
-            var photos = imported.Where(Core.SupportedFormats.IsSupported).ToList();
-            for (var i = 0; i < photos.Count; i++)
-            {
-                StatusText = Tr("Adding tags to {0:N0} of {1:N0}…", i + 1, photos.Count);
-                try
-                {
-                    var current = await _metadata.ReadAsync(photos[i]);
-                    await _metadata.WriteAsync(photos[i], new MetadataChanges { Tags = TagList.Normalize(current.Tags.Concat(tags)) });
-                    await _indexer.RefreshFileAsync(photos[i]);
-                }
-                catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
-                {
-                    App.Trace($"tagging {photos[i]}: {ex.Message}");
-                }
-            }
-        }
-        finally
-        {
-            IsBusy = false;
-            StatusText = _countText;
-        }
+        var photos = imported.Where(Core.SupportedFormats.IsSupported).ToList();
+        // Read, written side by side and read back a group at a time (Lasse 2026-12-07).
+        var (_, failures) = await RewriteFilesAsync(photos,
+            (_, current) => new MetadataChanges { Tags = TagList.Normalize(current.Tags.Concat(tags)) },
+            (n, total) => Tr("Adding tags to {0:N0} of {1:N0}…", n, total));
+        foreach (var failure in failures)
+            App.Trace($"tagging imported photos: {failure}");
     }
 }

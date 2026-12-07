@@ -176,11 +176,17 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
     {
         if (changes.IsEmpty)
             return;
-        if (!ownReplacement && BasisFor?.Invoke(path) is { } basis && SaveCheck.ChangedSince(basis, new FileInfo(path)))
+        // ExifTool runs in several processes, so two saves of one file could meet; they take turns instead.
+        using var turn = await TakeFileTurnAsync(path, cancellationToken).ConfigureAwait(false);
+        // What the index holds for the file, as long as the file is still as the index read it: then the tag trees
+        // and the rating come from there instead of another read of the file.
+        var known = ownReplacement ? null : BasisFor?.Invoke(path);
+        if (known is not null && SaveCheck.ChangedSince(known, new FileInfo(path)))
         {
             var theirs = await ReadAsync(path, cancellationToken).ConfigureAwait(false);
-            changes = SaveCheck.Merge(basis, theirs, changes, out var clashes);
+            changes = SaveCheck.Merge(known, theirs, changes, out var clashes);
             ChangedElsewhere?.Invoke(path, clashes);
+            known = Library.IndexedPhoto.From(new FileInfo(path), theirs);
         }
         // Videos are turned by their track rotation instead. People are fine: their regions and names are XMP,
         // which videos keep in the file (MP4, MOV) or in their sidecar (AVI, WMV…).
@@ -202,7 +208,7 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
         // Without one the file's own GPS time, if any, is kept, since a guess would be worse than none.
         if (changes.Location is not null && changes.GpsTimeUtc is null && !SupportedFormats.IsVideo(path))
         {
-            var taken = changes.DateTaken ?? BasisFor?.Invoke(path)?.DateTaken ??
+            var taken = changes.DateTaken ?? known?.DateTaken ?? BasisFor?.Invoke(path)?.DateTaken ??
                         (current ?? await ReadAsync(path, cancellationToken).ConfigureAwait(false)).DateTaken;
             if (taken?.Instant is { } instant)
                 changes = changes with { GpsTimeUtc = instant.UtcDateTime };
@@ -212,7 +218,8 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
         IReadOnlyList<string>? fileTrees = null;
         if (changes.Tags is { } newTags)
         {
-            fileTrees = current?.Tags.Where(TagTree.IsPath).ToList() ?? await ReadTreesAsync(target, cancellationToken).ConfigureAwait(false);
+            fileTrees = current?.Tags.Where(TagTree.IsPath).ToList() ?? known?.Tags.Where(TagTree.IsPath).ToList()
+                        ?? await ReadTreesAsync(target, cancellationToken).ConfigureAwait(false);
             if (fileTrees.Count > 0)
                 changes = changes with { Tags = TagTree.KeepTrees(newTags, fileTrees) };
         }
@@ -224,9 +231,9 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
         // the reject off brings them back.
         if (changes.Rejected is not null && changes.Rating is null && !SupportedFormats.IsVideo(path))
         {
-            current ??= await ReadAsync(path, cancellationToken).ConfigureAwait(false);
-            if (current.Rating > 0)
-                changes = changes with { Rating = current.Rating };
+            var stars = current?.Rating ?? known?.Rating ?? (await ReadAsync(path, cancellationToken).ConfigureAwait(false)).Rating;
+            if (stars > 0)
+                changes = changes with { Rating = stars };
         }
         var args = BuildWriteArguments(path, changes, current, fileTrees, fileFields);
         // Only a video written in place can be held open by a player; a photo is read into memory to be shown.
@@ -241,6 +248,56 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
             if (released)
                 Released?.Invoke(path);
         }
+    }
+
+    private readonly Dictionary<string, (SemaphoreSlim Gate, int Users)> _fileTurns = new(PathComparer);
+
+    // One save of a file at a time; the turn ends when the result is disposed.
+    private async Task<IDisposable> TakeFileTurnAsync(string path, CancellationToken cancellationToken)
+    {
+        var key = KeyOf(path);
+        SemaphoreSlim gate;
+        lock (_fileTurns)
+        {
+            var (existing, users) = _fileTurns.TryGetValue(key, out var e) ? e : (new SemaphoreSlim(1, 1), 0);
+            _fileTurns[key] = (existing, users + 1);
+            gate = existing;
+        }
+        try
+        {
+            await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            LeaveFileTurn(key, release: false);
+            throw;
+        }
+        return new FileTurn(() => LeaveFileTurn(key, release: true));
+    }
+
+    private void LeaveFileTurn(string key, bool release)
+    {
+        lock (_fileTurns)
+        {
+            var (gate, users) = _fileTurns[key];
+            if (release)
+                gate.Release();
+            if (users == 1)
+            {
+                _fileTurns.Remove(key);
+                gate.Dispose();
+            }
+            else
+            {
+                _fileTurns[key] = (gate, users - 1);
+            }
+        }
+    }
+
+    private sealed class FileTurn(Action leave) : IDisposable
+    {
+        private Action? _leave = leave;
+        public void Dispose() => Interlocked.Exchange(ref _leave, null)?.Invoke();
     }
 
     private async Task RunWriteAsync(string path, string target, List<string> args, CancellationToken cancellationToken)

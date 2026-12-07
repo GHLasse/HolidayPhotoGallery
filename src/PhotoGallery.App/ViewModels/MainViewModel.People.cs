@@ -592,36 +592,18 @@ public sealed partial class MainViewModel
         if (named.Count == 0)
             return;
         await _peopleWriting.WaitAsync();
-        var failures = new List<string>();
-        var changed = 0;
-        await WaitForSavesAsync(); // the info pane's edits are in the files first
-        IsBusy = true;
+        int changed;
+        List<string> failures;
         try
         {
-            for (var i = 0; i < named.Count; i++)
-            {
-                if (_stopRequested)
-                    break;
-                var item = named[i];
-                StatusText = Tr("Removing {0} from {1} of {2} photo(s)…", name, i + 1, named.Count);
-                try
-                {
-                    var current = await _metadata.ReadAsync(item.Path);
-                    var people = current.People.Where(p => !string.Equals(p.Name, name, StringComparison.CurrentCultureIgnoreCase)).ToList();
-                    await _metadata.WriteAsync(item.Path, new MetadataChanges { People = people });
-                    if (await _indexer.RefreshFileAsync(item.Path) is { } updated)
-                        item.Photo = updated;
-                    changed++;
-                }
-                catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException or NotSupportedException)
-                {
-                    failures.Add(FailureLine(item.FileName, ex));
-                }
-            }
+            (changed, failures) = await ChangePeopleInFilesAsync([.. named.Select(i => i.Path)],
+                (_, people) => people.Any(p => string.Equals(p.Name, name, StringComparison.CurrentCultureIgnoreCase))
+                    ? people.Where(p => !string.Equals(p.Name, name, StringComparison.CurrentCultureIgnoreCase)).ToList()
+                    : null,
+                (n, total) => Tr("Removing {0} from {1} of {2} photo(s)…", name, n, total));
         }
         finally
         {
-            IsBusy = false;
             _peopleWriting.Release();
         }
         ErrorMessage = failures.Count == 0 ? null : Tr("Some photos could not be changed.") + " " + string.Join(" ", failures);
@@ -642,43 +624,21 @@ public sealed partial class MainViewModel
         if (paths.Count == 0)
             return 0;
         await _peopleWriting.WaitAsync();
-        var failures = new List<string>();
-        var changed = 0;
-        await WaitForSavesAsync(); // the info pane's edits are in the files first
-        IsBusy = true;
+        int changed;
+        List<string> failures;
         try
         {
-            for (var i = 0; i < paths.Count; i++)
-            {
-                if (_stopRequested)
-                    break; // what is done stays done
-                var path = paths[i];
-                StatusText = Tr("Renaming {0} to {1} in {2} of {3} photo(s)…", from, to, i + 1, paths.Count);
-                try
-                {
-                    var current = await _metadata.ReadAsync(path);
-                    if (!current.People.Any(p => string.Equals(p.Name, from, StringComparison.CurrentCultureIgnoreCase)))
-                        continue;
-                    var people = current.People
-                        .Select(p => string.Equals(p.Name, from, StringComparison.CurrentCultureIgnoreCase) ? p with { Name = to } : p)
-                        .DistinctBy(p => (p.Name.ToUpperInvariant(), p.Box))
-                        .ToList();
-                    await _metadata.WriteAsync(path, new MetadataChanges { People = people });
-                    var updated = await _indexer.RefreshFileAsync(path);
-                    if (updated is not null && Photos.FirstOrDefault(p => string.Equals(p.Path, path, StringComparison.OrdinalIgnoreCase)) is { } item)
-                        item.Photo = updated;
-                    changed++;
-                }
-                catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException or NotSupportedException)
-                {
-                    failures.Add(FailureLine(Path.GetFileName(path), ex));
-                }
-            }
+            (changed, failures) = await ChangePeopleInFilesAsync(paths,
+                (_, people) => people.Any(p => string.Equals(p.Name, from, StringComparison.CurrentCultureIgnoreCase))
+                    ? people.Select(p => string.Equals(p.Name, from, StringComparison.CurrentCultureIgnoreCase) ? p with { Name = to } : p)
+                            .DistinctBy(p => (p.Name.ToUpperInvariant(), p.Box))
+                            .ToList()
+                    : null,
+                (n, total) => Tr("Renaming {0} to {1} in {2} of {3} photo(s)…", from, to, n, total));
             await Task.Run(() => _index.RenameRejectedName(from, to));
         }
         finally
         {
-            IsBusy = false;
             _peopleWriting.Release();
         }
         ErrorMessage = failures.Count == 0 ? null : Tr("Some photos could not be changed.") + " " + string.Join(" ", failures.Take(3));
@@ -695,41 +655,21 @@ public sealed partial class MainViewModel
         // Naming runs in the background while the user browses, so changes wait their turn instead of
         // writing the same file at once.
         await _peopleWriting.WaitAsync();
-        var failures = new List<string>();
-        var photos = faces.GroupBy(f => f.Path, StringComparer.OrdinalIgnoreCase).ToList();
-        var changed = 0;
-        await WaitForSavesAsync(); // the info pane's edits are in the files first
-        IsBusy = true;
+        var photos = faces.GroupBy(f => f.Path, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+        int changed;
+        List<string> failures;
         try
         {
-            for (var i = 0; i < photos.Count; i++)
+            // The file is the source of truth, so its people are read fresh before changing them.
+            (changed, failures) = await ChangePeopleInFilesAsync([.. photos.Keys], (path, people) =>
             {
-                if (_stopRequested)
-                    break; // Stop in the progress details: what is done stays done
-                var path = photos[i].Key;
-                StatusText = doing(i + 1, photos.Count);
-                try
-                {
-                    // The file is the source of truth, so its people are read fresh before changing them.
-                    var current = await _metadata.ReadAsync(path);
-                    var people = current.People;
-                    foreach (var face in photos[i])
-                        people = change(people, face);
-                    await _metadata.WriteAsync(path, new MetadataChanges { People = people });
-                    var updated = await _indexer.RefreshFileAsync(path);
-                    if (updated is not null && Photos.FirstOrDefault(p => string.Equals(p.Path, path, StringComparison.OrdinalIgnoreCase)) is { } item)
-                        item.Photo = updated;
-                    changed++;
-                }
-                catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException or NotSupportedException)
-                {
-                    failures.Add(FailureLine(Path.GetFileName(path), ex));
-                }
-            }
+                foreach (var face in photos[path])
+                    people = change(people, face);
+                return people;
+            }, doing);
         }
         finally
         {
-            IsBusy = false;
             _peopleWriting.Release();
         }
 
@@ -750,37 +690,18 @@ public sealed partial class MainViewModel
             return 0;
 
         await _peopleWriting.WaitAsync();
-        var failures = new List<string>();
-        var changed = 0;
-        await WaitForSavesAsync(); // the info pane's edits are in the files first
-        IsBusy = true;
+        int changed;
+        List<string> failures;
         try
         {
-            for (var i = 0; i < items.Count; i++)
-            {
-                if (_stopRequested)
-                    break; // Stop in the progress details: what is done stays done
-                var item = items[i];
-                StatusText = Tr("Adding {0} to {1} of {2} photo(s)…", name, i + 1, items.Count);
-                try
-                {
-                    var current = await _metadata.ReadAsync(item.Path);
-                    if (current.People.Any(p => p.Name.Equals(name, StringComparison.CurrentCultureIgnoreCase)))
-                        continue;
-                    await _metadata.WriteAsync(item.Path, new MetadataChanges { People = [.. current.People, new PersonTag(name, new FaceBox(0, 0, 1, 1))] });
-                    if (await _indexer.RefreshFileAsync(item.Path) is { } updated)
-                        item.Photo = updated;
-                    changed++;
-                }
-                catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException or NotSupportedException)
-                {
-                    failures.Add(FailureLine(item.FileName, ex));
-                }
-            }
+            (changed, failures) = await ChangePeopleInFilesAsync([.. items.Select(i => i.Path)],
+                (_, people) => people.Any(p => p.Name.Equals(name, StringComparison.CurrentCultureIgnoreCase))
+                    ? null
+                    : [.. people, new PersonTag(name, new FaceBox(0, 0, 1, 1))],
+                (n, total) => Tr("Adding {0} to {1} of {2} photo(s)…", name, n, total));
         }
         finally
         {
-            IsBusy = false;
             _peopleWriting.Release();
         }
 
@@ -788,6 +709,15 @@ public sealed partial class MainViewModel
         Inform(Tr("Added {0} to {1}", name, PhotoCount(changed)));
         await AfterPeopleChangedAsync();
         return changed;
+    }
+
+    // The people of many files, changed by RewriteFilesAsync; returns how many files changed and what failed.
+    private async Task<(int Changed, List<string> Failures)> ChangePeopleInFilesAsync(
+        IReadOnlyList<string> paths, Func<string, IReadOnlyList<PersonTag>, IReadOnlyList<PersonTag>?> change, Func<int, int, string> doing)
+    {
+        var (changed, failures) = await RewriteFilesAsync(paths,
+            (path, metadata) => change(path, metadata.People) is { } people ? new MetadataChanges { People = people } : null, doing);
+        return (changed.Count, failures);
     }
 
     /// <summary>Remembers that the face is not this person, so they are not suggested for it again.</summary>
