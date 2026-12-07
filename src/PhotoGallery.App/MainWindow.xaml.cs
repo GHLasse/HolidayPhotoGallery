@@ -801,9 +801,10 @@ public sealed partial class MainWindow : Window
 
     private async void Flag_Click(object sender, RoutedEventArgs e) => await ViewModel.ToggleFlagAsync(SelectedPhotos);
 
-    private void SyncFlagButton()
+    private void SyncFlagButton() => SyncFlagButton(SelectedPhotos);
+
+    private void SyncFlagButton(IReadOnlyList<PhotoItemViewModel> photos)
     {
-        var photos = SelectedPhotos;
         FlagButton.IsChecked = photos.Count > 0 && photos.All(p => p.Photo.Flagged);
         RejectButton.IsChecked = photos.Count > 0 && photos.All(p => p.Photo.Rejected);
     }
@@ -986,12 +987,14 @@ public sealed partial class MainWindow : Window
             // Like Windows Live Photo Gallery, edits are kept when moving on to other photos.
             if (ViewModel.Editor.IsDirty && !await ViewModel.SaveEditsAsync())
                 return; // Leave the panel showing the edit that needs fixing.
-            ViewModel.Editor.Load(SelectedPhotos);
-            SyncFlagButton();
-            _ = RefreshPeoplePanelAsync();
+            // The grid's selection is read once: with thousands selected, each read walks all of them.
+            var selected = SelectedPhotos;
+            ViewModel.Editor.Load(selected);
+            SyncFlagButton(selected);
+            _ = RefreshPeoplePanelAsync(selected);
             if (IsMapOpen)
             {
-                MapView.ShowSelection(SelectedPhotos, fit: !_selectingFromMap); // don't jump away from a clicked marker
+                MapView.ShowSelection(selected, fit: !_selectingFromMap); // don't jump away from a clicked marker
                 _ = ShowTrackLineAsync();
             }
         }

@@ -77,10 +77,10 @@ public sealed partial class MainWindow
     // ---- Info pane ----
 
     /// <summary>Shows the faces of the selected photo with their names, suggestions or a box to name them.</summary>
-    private async Task RefreshPeoplePanelAsync()
+    private async Task RefreshPeoplePanelAsync(IReadOnlyList<PhotoItemViewModel>? selected = null)
     {
         var version = ++_peopleVersion;
-        var photos = SelectedPhotos;
+        var photos = selected ?? SelectedPhotos;
         if (photos.Count == 0)
         {
             PeopleSection.Visibility = Visibility.Collapsed;

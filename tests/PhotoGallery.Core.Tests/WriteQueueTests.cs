@@ -177,4 +177,57 @@ public class WriteQueueTests
     [Fact]
     public void A_tag_someone_gave_by_hand_on_one_photo_is_not_auto_only() =>
         Assert.Empty(TagList.AutoOnly([(["Dog"], ["Dog"]), (["Dog"], [])]));
+
+    [Fact]
+    public void Flags_and_reject_marks_the_photo_already_has_are_left_out()
+    {
+        var photo = Photo("a.jpg") with { Flagged = true, Rejected = false };
+
+        Assert.True(PhotoEdits.WhatChanges(photo, new MetadataChanges { Flagged = true, Rejected = false }).IsEmpty);
+        Assert.False(PhotoEdits.WhatChanges(photo, new MetadataChanges { Rejected = true }).IsEmpty);
+    }
+
+    [Fact]
+    public void A_flag_after_a_waiting_reject_replaces_it_and_the_other_way_round()
+    {
+        var flagAfterReject = PhotoEdits.Combine(new MetadataChanges { Rejected = true }, new MetadataChanges { Flagged = true });
+        Assert.Equal((true, null), (flagAfterReject.Flagged, flagAfterReject.Rejected));
+
+        var rejectAfterFlag = PhotoEdits.Combine(new MetadataChanges { Flagged = true }, new MetadataChanges { Rejected = true });
+        Assert.Equal((null, true), (rejectAfterFlag.Flagged, rejectAfterFlag.Rejected));
+
+        // Taking a reject off and then flagging keeps both.
+        var both = PhotoEdits.Combine(new MetadataChanges { Rejected = false }, new MetadataChanges { Flagged = true });
+        Assert.Equal((true, false), (both.Flagged, both.Rejected));
+    }
+
+    [Fact]
+    public void Files_are_taken_in_groups_and_one_being_written_waits_for_its_turn()
+    {
+        var queue = new WriteQueue<string, object>();
+        var first = new object();
+        queue.Add(first, [Edit("a.jpg", "Beach"), Edit("b.jpg", "Beach"), Edit("c.jpg", "Beach")]);
+
+        var group = queue.TakeBatch(2);
+        Assert.Equal(["C:\\Trip\\a.jpg", "C:\\Trip\\b.jpg"], group.Select(g => g.Path));
+        Assert.True(queue.Holds(@"C:\Trip\a.jpg"));
+
+        // A new edit of a.jpg while it is written waits; c.jpg can go meanwhile.
+        var second = new object();
+        queue.Add(second, [Edit("a.jpg", "Zoo")]);
+        var next = queue.TakeBatch(5);
+        Assert.Equal(["C:\\Trip\\c.jpg"], next.Select(g => g.Path));
+
+        Assert.Empty(queue.Done(@"C:\Trip\b.jpg", null));
+        Assert.Empty(queue.Done(@"C:\Trip\a.jpg", "a.jpg is read-only"));
+        var finished = queue.Done(@"C:\Trip\c.jpg", null);
+        Assert.Equal(first, Assert.Single(finished).Job);
+        Assert.Equal(["a.jpg is read-only"], finished[0].Failures);
+
+        // Now a.jpg's second edit can be written.
+        var last = Assert.Single(queue.TakeBatch(5));
+        Assert.Equal(["Zoo"], last.Changes.Tags!);
+        Assert.Equal(second, Assert.Single(queue.Done(last.Path, null)).Job);
+        Assert.Empty(queue.TakeBatch(5));
+    }
 }

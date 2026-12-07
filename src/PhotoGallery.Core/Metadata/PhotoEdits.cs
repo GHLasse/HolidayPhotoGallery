@@ -10,8 +10,8 @@ public static class PhotoEdits
 {
     /// <summary>
     /// The part of <paramref name="changes"/> that would change something on <paramref name="photo"/>: tags, auto
-    /// tags, rating and caption the photo already has are left out, so the result is empty when nothing changes.
-    /// Other fields (a date, a place...) are kept as they are.
+    /// tags, rating, flag, reject mark and caption the photo already has are left out, so the result is empty when
+    /// nothing changes. Other fields (a date, a place...) are kept as they are.
     /// </summary>
     public static MetadataChanges WhatChanges(IndexedPhoto photo, MetadataChanges changes)
     {
@@ -19,7 +19,9 @@ public static class PhotoEdits
         var autoTags = changes.AutoTags is { } a && SameTags(a, photo.AutoTags) ? null : changes.AutoTags;
         var rating = changes.Rating is { } r && r == Math.Max(photo.Rating, 0) ? null : changes.Rating;
         var caption = changes.Caption is { } c && c == (photo.Caption ?? "") ? null : changes.Caption;
-        return changes with { Tags = tags, AutoTags = autoTags, Rating = rating, Caption = caption };
+        var flagged = changes.Flagged is { } f && f == photo.Flagged ? null : changes.Flagged;
+        var rejected = changes.Rejected is { } x && x == photo.Rejected ? null : changes.Rejected;
+        return changes with { Tags = tags, AutoTags = autoTags, Rating = rating, Caption = caption, Flagged = flagged, Rejected = rejected };
     }
 
     // The same tags in the same order and spelling; doubled or blank entries in the file don't count as a change.
@@ -35,8 +37,10 @@ public static class PhotoEdits
         Tags = later.Tags ?? earlier.Tags,
         AutoTags = later.AutoTags ?? earlier.AutoTags,
         Rating = later.Rating ?? earlier.Rating,
-        Flagged = later.Flagged ?? earlier.Flagged,
-        Rejected = later.Rejected ?? earlier.Rejected,
+        // A flag and a reject mark are one field in the file (the pick label), so a flag after a reject that is
+        // still waiting replaces it, and the other way round.
+        Flagged = later.Flagged ?? (later.Rejected == true && earlier.Flagged == true ? null : earlier.Flagged),
+        Rejected = later.Rejected ?? (later.Flagged == true && earlier.Rejected == true ? null : earlier.Rejected),
         Caption = later.Caption ?? earlier.Caption,
         DateTaken = later.DateTaken ?? earlier.DateTaken,
         ShiftCreateDateBy = earlier.ShiftCreateDateBy is { } first && later.ShiftCreateDateBy is { } second

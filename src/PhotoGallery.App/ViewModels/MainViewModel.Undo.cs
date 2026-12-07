@@ -96,34 +96,24 @@ public sealed partial class MainViewModel
             RememberUndo(what, () => RestoreMarksAsync(before));
     }
 
-    private async Task RestoreMarksAsync(List<(PhotoItemViewModel Item, int Rating, bool Flagged, bool Rejected)> before)
+    private Task RestoreMarksAsync(List<(PhotoItemViewModel Item, int Rating, bool Flagged, bool Rejected)> before)
     {
-        if (_metadata is null || _indexer is null)
-            return;
-        var failures = new List<string>();
+        if (_metadata is null)
+            return Task.CompletedTask;
+        var edits = new List<(PhotoItemViewModel, MetadataChanges)>();
         foreach (var (item, rating, flagged, rejected) in before)
         {
             var now = item.Photo;
-            var changes = new MetadataChanges
+            edits.Add((item, new MetadataChanges
             {
                 Rating = now.Rating != rating ? rating : null,
                 Flagged = now.Flagged != flagged ? flagged : null,
                 Rejected = now.Rejected != rejected ? rejected : null,
-            };
-            if (changes.IsEmpty)
-                continue;
-            try
-            {
-                await _metadata.WriteAsync(item.Path, changes);
-                if (await _indexer.RefreshFileAsync(item.Path) is { } updated)
-                    item.Photo = updated;
-            }
-            catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
-            {
-                failures.Add(FailureLine(item.FileName, ex));
-            }
+            }));
         }
-        ErrorMessage = failures.Count == 0 ? null : Tr("Some photos could not be changed back.") + " " + string.Join(" ", failures);
+        // Shown at once and written in the background, like the marks themselves.
+        QueueSave(edits, null);
         FlagsChanged?.Invoke();
+        return Task.CompletedTask;
     }
 }

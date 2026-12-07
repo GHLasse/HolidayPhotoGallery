@@ -65,7 +65,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         // Copies without the GPS position left from the last run (a share keeps its copies until the next one).
         _ = Task.Run(() => Core.Cloud.OutgoingCopies.Clear(OutgoingFolder));
 
-        _exifTool = ExifToolProcess.TryStart();
+        _exifTool = ExifToolProcess.TryStart(ExifToolProcess.DefaultLanes);
         if (_exifTool is not null)
         {
             _exifTool.Trouble += App.Trace;
@@ -891,31 +891,45 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         DateTaken = changes.DateTaken is null ? null : old.DateTaken,
     };
 
-    private async Task<List<string>> WriteChangesAsync(IReadOnlyList<(PhotoItemViewModel Item, MetadataChanges Changes)> edits)
+    /// <summary>
+    /// Writes many photos' edits behind a progress line, with Stop: the files are written side by side and read
+    /// back a group at a time, and the info pane shows each group once (Lasse 2026-12-07: big date shifts,
+    /// places and people edits wrote and re-read one file after another). Returns what failed.
+    /// </summary>
+    private async Task<List<string>> WriteChangesAsync(IReadOnlyList<(PhotoItemViewModel Item, MetadataChanges Changes)> edits,
+                                                       Func<int, int, string>? progress = null)
     {
         var failures = new List<string>();
-        if (_metadata is null || _indexer is null)
+        if (_metadata is null || _indexer is null || _exifTool is null)
             return failures;
+        var real = edits.Where(e => !e.Changes.IsEmpty).ToList();
+        if (real.Count == 0)
+            return failures;
+        progress ??= (n, total) => Tr("Saving {0} of {1}…", n, total);
         await WaitForSavesAsync(); // the info pane's edits are in the files first
         IsBusy = true;
         try
         {
-            for (var i = 0; i < edits.Count; i++)
+            var done = 0;
+            StatusText = progress(1, real.Count);
+            await foreach (var group in BatchWriter.WriteAsync(_metadata, _indexer,
+                               [.. real.Select(e => (e.Item.Path, e.Changes with { SyncOtherDates = e.Changes.DateTaken is not null && _settings.KeepDatesInSync }))],
+                               BatchWriter.SideBySide(_exifTool)))
             {
-                var (item, changes) = edits[i];
-                if (changes.IsEmpty)
-                    continue;
-                StatusText = Tr("Saving {0} of {1}…", i + 1, edits.Count);
-                try
+                using (Editor.HoldReloads())
                 {
-                    await _metadata.WriteAsync(item.Path, changes with { SyncOtherDates = changes.DateTaken is not null && _settings.KeepDatesInSync });
-                    if (await _indexer.RefreshFileAsync(item.Path) is { } updated)
-                        item.Photo = updated;
+                    foreach (var result in group)
+                    {
+                        var item = real[done++].Item;
+                        if (result.Photo is { } updated)
+                            item.Photo = updated;
+                        if (result.Error is { } ex)
+                            failures.Add(FailureLine(item.FileName, ex));
+                    }
                 }
-                catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
-                {
-                    failures.Add(FailureLine(item.FileName, ex));
-                }
+                StatusText = progress(done, real.Count);
+                if (_stopRequested)
+                    break; // Stop in the progress details: what is done stays done
             }
         }
         finally
@@ -1080,68 +1094,47 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>Sets one photo's star rating straight away, as the compare view does.</summary>
-    public async Task SetRatingAsync(PhotoItemViewModel item, int stars)
+    public Task SetRatingAsync(PhotoItemViewModel item, int stars)
     {
         var before = Marks([item]);
-        await WriteRatingAsync(item, stars);
+        QueueMarks([item], new MetadataChanges { Rating = stars });
         RememberMarks(Tr("rating of {0}", item.FileName), before);
-    }
-
-    private async Task WriteRatingAsync(PhotoItemViewModel item, int stars)
-    {
-        if (_metadata is null || _indexer is null || item.Photo.Rating == stars)
-            return;
-        try
-        {
-            await _metadata.WriteAsync(item.Path, new MetadataChanges { Rating = stars });
-            if (await _indexer.RefreshFileAsync(item.Path) is { } updated)
-                item.Photo = updated;
-        }
-        catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
-        {
-            ErrorMessage = Tr("Could not rate {0}: {1}", item.FileName, ex.Message);
-        }
+        return Task.CompletedTask;
     }
 
     /// <summary>Rates several photos at once, e.g. with the number keys in the grid.</summary>
-    public async Task SetRatingAsync(IReadOnlyList<PhotoItemViewModel> items, int stars)
+    public Task SetRatingAsync(IReadOnlyList<PhotoItemViewModel> items, int stars)
     {
         var before = Marks(items);
-        foreach (var item in items)
-            await WriteRatingAsync(item, stars);
+        QueueMarks(items, new MetadataChanges { Rating = stars });
         RememberMarks(Tr("rating of {0}", PhotoCount(items.Count)), before);
+        return Task.CompletedTask;
+    }
+
+    // Ratings, flags and reject marks show on the photos at once and are written in the background with the info
+    // pane's edits (Lasse 2026-12-07: rating 1,000 photos waited for every file, one after another). They get no
+    // banner; Ctrl+Z puts them back, and a file that can't be saved still says so.
+    private void QueueMarks(IReadOnlyList<PhotoItemViewModel> items, MetadataChanges changes)
+    {
+        if (_metadata is null || items.Count == 0)
+            return;
+        QueueSave([.. items.Select(i => (i, changes))], null);
+        FlagsChanged?.Invoke();
     }
 
     /// <summary>
     /// Flags the photos, or unflags them when all of them are flagged already (the P key, like Lightroom).
     /// The flag shows on the thumbnails straight away, so no banner is needed.
     /// </summary>
-    public async Task ToggleFlagAsync(IReadOnlyList<PhotoItemViewModel> items)
+    public Task ToggleFlagAsync(IReadOnlyList<PhotoItemViewModel> items)
     {
-        if (_metadata is null || _indexer is null || items.Count == 0)
-            return;
+        if (_metadata is null || items.Count == 0)
+            return Task.CompletedTask;
         var flag = items.Any(i => !i.Photo.Flagged);
         var before = Marks(items);
-        var failures = new List<string>();
-        foreach (var item in items.Where(i => i.Photo.Flagged != flag))
-        {
-            try
-            {
-                await _metadata.WriteAsync(item.Path, new MetadataChanges { Flagged = flag });
-                if (await _indexer.RefreshFileAsync(item.Path) is { } updated)
-                    item.Photo = updated;
-            }
-            catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException or NotSupportedException)
-            {
-                failures.Add(FailureLine(item.FileName, ex));
-            }
-        }
-        // One photo that failed says only why; several get a line first.
-        ErrorMessage = failures.Count == 0 ? null
-            : failures.Count == 1 && items.Count == 1 ? failures[0]
-            : (flag ? Tr("Some photos could not be flagged.") : Tr("Some flags could not be removed.")) + " " + string.Join(" ", failures);
-        FlagsChanged?.Invoke();
+        QueueMarks(items, new MetadataChanges { Flagged = flag });
         RememberMarks(flag ? Tr("flag on {0}", PhotoCount(items.Count)) : Tr("removing the flag from {0}", PhotoCount(items.Count)), before);
+        return Task.CompletedTask;
     }
 
     /// <summary>Raised after flags were written, so the info pane can show them.</summary>
@@ -1158,39 +1151,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
 
         var dated = items.Where(i => i.Photo.DateTaken is not null).ToList();
-        var failures = new List<string>();
-        await WaitForSavesAsync(); // the info pane's edits are in the files first
-        IsBusy = true;
-        try
+        var failures = await WriteChangesAsync([.. dated.Select(item =>
         {
-            for (var i = 0; i < dated.Count; i++)
+            var date = item.Photo.DateTaken!.Value;
+            return (item, new MetadataChanges
             {
-                if (_stopRequested)
-                    break; // Stop in the progress details: what is done stays done
-                var item = dated[i];
-                StatusText = Tr("Shifting {0} of {1}…", i + 1, dated.Count);
-                try
-                {
-                    var date = item.Photo.DateTaken!.Value;
-                    await _metadata.WriteAsync(item.Path, new MetadataChanges
-                    {
-                        DateTaken = date.Shifted(delta, newZone?.OffsetFor(date.Local + delta)),
-                        ShiftCreateDateBy = delta,
-                        SyncOtherDates = _settings.KeepDatesInSync,
-                    });
-                    if (await _indexer.RefreshFileAsync(item.Path) is { } updated)
-                        item.Photo = updated;
-                }
-                catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
-                {
-                    failures.Add(FailureLine(item.FileName, ex));
-                }
-            }
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+                DateTaken = date.Shifted(delta, newZone?.OffsetFor(date.Local + delta)),
+                ShiftCreateDateBy = delta,
+                SyncOtherDates = _settings.KeepDatesInSync,
+            });
+        })], (n, total) => Tr("Shifting {0} of {1}…", n, total));
 
         ErrorMessage = failures.Count == 0 ? null : Tr("Some dates could not be changed.") + " " + string.Join(" ", failures);
         // Re-sort, since the photos' dates have moved.
@@ -1214,37 +1184,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
 
         var items = placed.Select(p => p.Item).ToList();
-        var failures = new List<string>();
         Dictionary<string, TrackMatch> fromTracks = removing ? [] : await TrackFactsAsync(placed);
-        await WaitForSavesAsync(); // the info pane's edits are in the files first
-        IsBusy = true;
-        try
+        var failures = await WriteChangesAsync([.. placed.Select(p =>
         {
-            for (var i = 0; i < items.Count; i++)
-            {
-                if (_stopRequested)
-                    break; // Stop in the progress details: what is done stays done
-                var item = items[i];
-                StatusText = Tr("Saving the location of {0} of {1}…", i + 1, items.Count);
-                try
-                {
-                    var changes = placed[i].Position is { } p ? new MetadataChanges { Location = p } : new MetadataChanges { RemoveLocation = true };
-                    if (fromTracks.TryGetValue(item.Path, out var track))
-                        changes = changes with { Altitude = track.Elevation, GpsTimeUtc = track.Utc };
-                    await _metadata.WriteAsync(item.Path, changes);
-                    if (await _indexer.RefreshFileAsync(item.Path) is { } updated)
-                        item.Photo = updated;
-                }
-                catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
-                {
-                    failures.Add(FailureLine(item.FileName, ex));
-                }
-            }
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+            var changes = p.Position is { } position ? new MetadataChanges { Location = position } : new MetadataChanges { RemoveLocation = true };
+            if (fromTracks.TryGetValue(p.Item.Path, out var track))
+                changes = changes with { Altitude = track.Elevation, GpsTimeUtc = track.Utc };
+            return (p.Item, changes);
+        })], (n, total) => Tr("Saving the location of {0} of {1}…", n, total));
 
         ErrorMessage = failures.Count == 0 ? null : Tr("Some locations could not be saved.") + " " + string.Join(" ", failures);
         var done = items.Count - failures.Count;
@@ -1254,21 +1201,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>Writes which way the camera looked into the photo (G-5), set with the map's arrow. Quietly, like a rating.</summary>
-    public async Task SetDirectionAsync(PhotoItemViewModel item, double degrees)
+    public Task SetDirectionAsync(PhotoItemViewModel item, double degrees)
     {
-        if (_metadata is null || _indexer is null)
-            return;
-        await WaitForSavesAsync(); // the info pane's edits are in the files first
-        try
-        {
-            await _metadata.WriteAsync(item.Path, new MetadataChanges { Direction = degrees });
-            if (await _indexer.RefreshFileAsync(item.Path) is { } updated)
-                item.Photo = updated;
-        }
-        catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
-        {
-            ErrorMessage = Tr("The direction could not be saved: {0}", ex.Message);
-        }
+        // Written in the background like a rating; dragging the arrow again before it is saved joins that save.
+        if (_metadata is not null)
+            QueueSave([(item, new MetadataChanges { Direction = degrees })], null);
+        return Task.CompletedTask;
     }
 
     /// <summary>
@@ -1498,38 +1436,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var failures = new List<string>();
-        var done = 0;
-        await WaitForSavesAsync(); // the info pane's edits are in the files first
-        IsBusy = true;
-        try
-        {
-            for (var i = 0; i < todo.Count; i++)
-            {
-                if (_stopRequested)
-                    break; // Stop in the progress details: what is done stays done
-                var (item, _) = todo[i];
-                StatusText = Tr("Removing auto tags from {0} of {1}…", i + 1, todo.Count);
-                try
-                {
-                    // Worked out again from what the photo has now.
-                    if (AutoTags.RemoveFromList(item.Photo.Tags, item.Photo.AutoTags, labels) is not { } now)
-                        continue;
-                    await _metadata.WriteAsync(item.Path, new MetadataChanges { Tags = now.Tags, AutoTags = now.AutoTags });
-                    done++;
-                    if (await _indexer.RefreshFileAsync(item.Path) is { } updated)
-                        item.Photo = updated;
-                }
-                catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
-                {
-                    failures.Add(FailureLine(item.FileName, ex));
-                }
-            }
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        var failures = await WriteChangesAsync([.. todo.Select(x => (x.Item, new MetadataChanges { Tags = x.New!.Value.Tags, AutoTags = x.New!.Value.AutoTags }))],
+            (n, total) => Tr("Removing auto tags from {0} of {1}…", n, total));
+        var done = todo.Count - failures.Count;
 
         ErrorMessage = failures.Count == 0 ? null : Tr("Some auto tags could not be removed.") + " " + string.Join(" ", failures);
         Inform(Tr("Removed auto tags from {0}", PhotoCount(done)));
@@ -1626,34 +1535,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var failures = new List<string>();
-        await WaitForSavesAsync(); // the info pane's edits are in the files first
-        IsBusy = true;
-        try
+        var failures = await WriteChangesAsync([.. tagged.Select(item =>
         {
-            for (var i = 0; i < tagged.Count; i++)
-            {
-                if (_stopRequested)
-                    break; // Stop in the progress details: what is done stays done
-                var item = tagged[i];
-                StatusText = Tr("Removing auto tags from {0} of {1}…", i + 1, tagged.Count);
-                try
-                {
-                    var (tags, autoTags) = AutoTags.Replace(item.Photo.Tags, item.Photo.AutoTags, []);
-                    await _metadata.WriteAsync(item.Path, new MetadataChanges { Tags = tags, AutoTags = autoTags });
-                    if (await _indexer.RefreshFileAsync(item.Path) is { } updated)
-                        item.Photo = updated;
-                }
-                catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
-                {
-                    failures.Add(FailureLine(item.FileName, ex));
-                }
-            }
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+            var (tags, autoTags) = AutoTags.Replace(item.Photo.Tags, item.Photo.AutoTags, []);
+            return (item, new MetadataChanges { Tags = tags, AutoTags = autoTags });
+        })], (n, total) => Tr("Removing auto tags from {0} of {1}…", n, total));
 
         ErrorMessage = failures.Count == 0 ? null : Tr("Some auto tags could not be removed.") + " " + string.Join(" ", failures);
         Inform(Tr("Removed auto tags from {0}", PhotoCount(tagged.Count - failures.Count)));

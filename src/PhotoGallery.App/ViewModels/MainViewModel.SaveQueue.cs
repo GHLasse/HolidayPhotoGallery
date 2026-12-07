@@ -57,54 +57,56 @@ public sealed partial class MainViewModel
     {
         Caption = changes.Caption is null ? photo.Caption : changes.Caption.Length == 0 ? null : changes.Caption,
         Rating = changes.Rating ?? photo.Rating,
+        Flagged = changes.Flagged ?? (changes.Rejected == true ? false : photo.Flagged),
+        Rejected = changes.Rejected ?? photo.Rejected,
         Tags = changes.Tags ?? photo.Tags,
         AutoTags = changes.AutoTags ?? (changes.Tags is { } tags ? photo.AutoTags.Where(t => tags.Contains(t, StringComparer.OrdinalIgnoreCase)).ToList() : photo.AutoTags),
         DateTaken = changes.DateTaken ?? photo.DateTaken,
+        Direction = changes.Direction ?? photo.Direction,
     };
 
+    // Files are written side by side and read back a group at a time (Lasse 2026-12-07).
     private async Task RunSaveQueueAsync()
     {
         try
         {
-            var lastShown = 0L;
-            while (_saveQueue.TryTake(out var item, out var path, out var changes))
+            var sideBySide = _exifTool is null ? 1 : BatchWriter.SideBySide(_exifTool);
+            while (_saveQueue.TakeBatch(BatchWriter.GroupSize(sideBySide)) is { Count: > 0 } group)
             {
-                // The count, a few times a second rather than for every file.
-                if (Environment.TickCount64 - lastShown > 250)
+                ShowBackground("saving", Tr("Saving details: {0:N0} to go", _saveQueue.Count + group.Count));
+                IReadOnlyList<WriteResult> results;
+                if (_metadata is not null && _indexer is not null)
                 {
-                    lastShown = Environment.TickCount64;
-                    ShowBackground("saving", Tr("Saving details: {0:N0} to go", _saveQueue.Count + 1));
+                    results = await BatchWriter.WriteGroupAsync(_metadata, _indexer,
+                        [.. group.Select(g => (g.Path, g.Changes with { SyncOtherDates = g.Changes.DateTaken is not null && _settings.KeepDatesInSync }))],
+                        sideBySide);
                 }
-                string? failure = null;
-                try
+                else
                 {
-                    if (_metadata is not null)
-                        await _metadata.WriteAsync(path, changes with { SyncOtherDates = changes.DateTaken is not null && _settings.KeepDatesInSync });
-                }
-                catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
-                {
-                    failure = FailureLine(item.FileName, ex);
-                }
-                // What the file holds now (the edit, or after a failure what it had before), unless another edit of
-                // it is still waiting: then the photo keeps showing that one.
-                if (!_saveQueue.IsWaiting(path))
-                {
-                    try
-                    {
-                        if (_indexer is not null && await _indexer.RefreshFileAsync(path) is { } updated && !_saveQueue.IsWaiting(path))
-                            item.Photo = updated;
-                    }
-                    catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
-                    {
-                        App.Trace($"Reading {path} back after saving: {ex.Message}");
-                    }
+                    results = [.. group.Select(g => new WriteResult(g.Path, null, null))];
                 }
 
-                foreach (var (job, count, failures) in _saveQueue.Done(failure))
-                    ReportSave(job, count, failures);
+                // Thousands of photos change here; the info pane shows them once per group, not as each one changes.
+                using (Editor.HoldReloads())
+                {
+                    for (var i = 0; i < group.Count; i++)
+                    {
+                        var (item, path, _) = group[i];
+                        var result = results[i];
+                        if (result.Error is { } ex)
+                            App.Trace($"Saving {path}: {ex.Message}");
+                        // What the file holds now (the edit, or after a failure what it had before), unless another
+                        // edit of it is waiting: then the photo keeps showing that one.
+                        if (result.Photo is { } updated && !_saveQueue.IsWaiting(path))
+                            item.Photo = updated;
+                        foreach (var (job, count, failures) in _saveQueue.Done(path, result.Error is { } e ? FailureLine(item.FileName, e) : null))
+                            ReportSave(job, count, failures);
+                    }
+                }
                 if (_saveQueue.Count == 0)
                 {
                     ShowBackground("saving", null);
+                    FlagsChanged?.Invoke();
                     await RefreshTagsAsync(); // the tag list and counts, once the queue is empty
                     StartBackgroundJobsSoon(); // e.g. the fingerprints follow the files' new times
                 }
@@ -123,6 +125,77 @@ public sealed partial class MainViewModel
                 _ = RunSaveQueueAsync();
             }
         }
+    }
+
+    /// <summary>
+    /// Changes many files that must be read first (people, tag renames…) behind a progress line, with Stop (Lasse
+    /// 2026-12-07): each group of files is read with one read, written side by side and read back with one read,
+    /// instead of a read, a write and another read one file after another. <paramref name="change"/> gets each
+    /// file's metadata as it is in the file and returns the edit, or null to leave the file alone. Returns the
+    /// files that changed and what failed. A <paramref name="tagJob"/> shows its progress in Settings › Tags.
+    /// </summary>
+    private async Task<(List<string> Changed, List<string> Failures)> RewriteFilesAsync(
+        IReadOnlyList<string> paths, Func<string, PhotoMetadata, MetadataChanges?> change, Func<int, int, string> doing,
+        bool tagJob = false)
+    {
+        var failures = new List<string>();
+        var changed = new List<string>();
+        if (_metadata is null || _indexer is null || _exifTool is null || paths.Count == 0)
+            return (changed, failures);
+        var sideBySide = BatchWriter.SideBySide(_exifTool);
+        var done = 0;
+        await WaitForSavesAsync(); // the info pane's edits are in the files first
+        IsBusy = true;
+        try
+        {
+            foreach (var group in paths.Chunk(BatchWriter.GroupSize(sideBySide)))
+            {
+                if (_stopRequested)
+                    break; // Stop in the progress details: what is done stays done
+                StatusText = doing(done + 1, paths.Count);
+                if (tagJob)
+                    TagJobPercent = 100.0 * done / paths.Count; // Settings › Tags shows how far it has got
+                done += group.Length;
+                IReadOnlyDictionary<string, PhotoMetadata> current;
+                try
+                {
+                    current = await _metadata.ReadAsync(group);
+                }
+                catch (Exception ex) when (ex is ExifToolException or IOException or System.Text.Json.JsonException)
+                {
+                    failures.AddRange(group.Select(p => FailureLine(Path.GetFileName(p), ex)));
+                    continue;
+                }
+                var edits = new List<(string Path, MetadataChanges Changes)>();
+                foreach (var path in group)
+                {
+                    if (!current.TryGetValue(path, out var metadata))
+                        failures.Add(Tr("Could not read metadata from {0}.", Path.GetFileName(path)));
+                    else if (change(path, metadata) is { IsEmpty: false } edit)
+                        edits.Add((path, edit));
+                }
+                var results = await BatchWriter.WriteGroupAsync(_metadata, _indexer, edits, sideBySide);
+                using (Editor.HoldReloads())
+                {
+                    foreach (var result in results)
+                    {
+                        ShowRefreshed(result.Path, result.Photo);
+                        if (result.Error is { } ex)
+                            failures.Add(FailureLine(Path.GetFileName(result.Path), ex));
+                        else
+                            changed.Add(result.Path);
+                    }
+                }
+            }
+        }
+        finally
+        {
+            IsBusy = false;
+            if (tagJob)
+                TagJobPercent = null;
+            StatusText = _countText;
+        }
+        return (changed, failures);
     }
 
     // "Saved 64 photos" with Undo, or what failed.

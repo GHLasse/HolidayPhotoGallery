@@ -5,9 +5,11 @@ using static PhotoGallery.Core.Localization.Strings;
 namespace PhotoGallery.Core.ExifTool;
 
 /// <summary>
-/// One long-running ExifTool process in "-stay_open" mode. Starting ExifTool costs far more than
-/// running a command, so the whole app shares this process and sends it commands one at a time.
-/// When the process dies (Perl ends itself with "Out of memory!" when another app has taken the memory)
+/// Long-running ExifTool processes in "-stay_open" mode. Starting ExifTool costs far more than running a command,
+/// so the whole app shares them and sends each one command at a time. There is one process to begin with; when
+/// all are busy and the instance may use more lanes, another one is started (Lasse 2026-12-07: saving 1,000
+/// ratings or dates no longer waits behind the index, and the app's own reads don't wait behind a big save).
+/// When a process dies (Perl ends itself with "Out of memory!" when another app has taken the memory)
 /// or stops answering, the next command starts a new one, so the app recovers once memory is back
 /// instead of every later read and save failing or waiting for ever.
 /// </summary>
@@ -15,12 +17,30 @@ public sealed class ExifToolProcess : IAsyncDisposable, IDisposable
 {
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(false);
 
+    // One ExifTool process and what it is doing.
+    private sealed class Lane
+    {
+        public Process? Process;
+        public bool Broken; // the last command was cut off: the process's output can't be trusted any more
+        public bool InUse;
+    }
+
     private readonly ProcessStartInfo _startInfo;
-    private readonly SemaphoreSlim _gate = new(1, 1);
-    private Process _process;
-    private bool _broken; // the last command was cut off: the process's output can't be trusted any more
+    private readonly Lane[] _lanes;
+    private readonly SemaphoreSlim _free;
+    private readonly Lock _pick = new();
     private int _nextId;
+    private int _restarts;
     private bool _disposed;
+
+    /// <summary>
+    /// How many ExifTool processes suit this PC: one more than half its cores, at least two (so a big save leaves one for the
+    /// app's own reads) and at most four.
+    /// </summary>
+    public static int DefaultLanes => Math.Clamp(Environment.ProcessorCount / 2 + 1, 2, 4);
+
+    /// <summary>How many commands can run at the same time, each in its own process.</summary>
+    public int Lanes => _lanes.Length;
 
     /// <summary>
     /// How long a command may go without ExifTool writing a single line before it counts as stuck. Long batches
@@ -28,13 +48,15 @@ public sealed class ExifToolProcess : IAsyncDisposable, IDisposable
     /// </summary>
     public TimeSpan SilenceTimeout { get; set; } = TimeSpan.FromMinutes(3);
 
-    /// <summary>How often the process had to be started again.</summary>
-    public int Restarts { get; private set; }
+    /// <summary>How often a process had to be started again.</summary>
+    public int Restarts => Volatile.Read(ref _restarts);
 
     /// <summary>Says what went wrong and that ExifTool is started again, for the app's activity log.</summary>
     public event Action<string>? Trouble;
 
-    public ExifToolProcess(string exifToolPath)
+    /// <param name="exifToolPath">The ExifTool program.</param>
+    /// <param name="lanes">How many processes may run commands side by side (more are only started when needed).</param>
+    public ExifToolProcess(string exifToolPath, int lanes = 1)
     {
         _startInfo = new ProcessStartInfo
         {
@@ -56,16 +78,21 @@ public sealed class ExifToolProcess : IAsyncDisposable, IDisposable
         _startInfo.ArgumentList.Add("-@");
         _startInfo.ArgumentList.Add("-");
 
-        _process = Start();
+        _lanes = new Lane[Math.Max(1, lanes)];
+        for (var i = 0; i < _lanes.Length; i++)
+            _lanes[i] = new Lane();
+        _free = new SemaphoreSlim(_lanes.Length, _lanes.Length);
+        // The first process starts now, so a missing or broken ExifTool shows at once.
+        _lanes[0].Process = Start();
     }
 
     private Process Start() =>
         Process.Start(_startInfo) ?? throw new ExifToolException(Tr("Could not start ExifTool at {0}.", _startInfo.FileName));
 
-    public static ExifToolProcess? TryStart()
+    public static ExifToolProcess? TryStart(int lanes = 1)
     {
         var path = ExifToolLocator.Find();
-        return path is null ? null : new ExifToolProcess(path);
+        return path is null ? null : new ExifToolProcess(path, lanes);
     }
 
     /// <summary>
@@ -75,12 +102,20 @@ public sealed class ExifToolProcess : IAsyncDisposable, IDisposable
     public async Task<ExifToolResult> RunAsync(IEnumerable<string> args, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _free.WaitAsync(cancellationToken).ConfigureAwait(false);
+        Lane lane;
+        lock (_pick)
+        {
+            // A process already running first; a new one only when all running ones are busy.
+            lane = _lanes.FirstOrDefault(l => !l.InUse && l.Process is not null) ?? _lanes.First(l => !l.InUse);
+            lane.InUse = true;
+        }
         try
         {
-            EnsureRunning();
+            EnsureRunning(lane);
+            var process = lane.Process!;
 
-            var id = ++_nextId;
+            var id = Interlocked.Increment(ref _nextId);
             var stdoutMarker = $"{{ready{id}}}";
             var stderrMarker = $"{{readyerr{id}}}";
 
@@ -94,24 +129,24 @@ public sealed class ExifToolProcess : IAsyncDisposable, IDisposable
 
             // From here on the command must be read to completion even if the caller cancels, or the next command
             // would read this one's output; if it can't be (the process died or hangs), the process is replaced.
-            _broken = true;
+            lane.Broken = true;
             using var silence = new CancellationTokenSource(SilenceTimeout);
             try
             {
-                await _process.StandardInput.WriteAsync(sb.ToString()).ConfigureAwait(false);
-                await _process.StandardInput.FlushAsync(silence.Token).ConfigureAwait(false);
+                await process.StandardInput.WriteAsync(sb.ToString()).ConfigureAwait(false);
+                await process.StandardInput.FlushAsync(silence.Token).ConfigureAwait(false);
 
                 // Read both streams to their markers concurrently so neither pipe can fill up and block ExifTool.
-                var stdoutTask = ReadUntilAsync(_process.StandardOutput, stdoutMarker, silence);
-                var stderrTask = ReadUntilAsync(_process.StandardError, stderrMarker, silence);
+                var stdoutTask = ReadUntilAsync(process.StandardOutput, stdoutMarker, silence);
+                var stderrTask = ReadUntilAsync(process.StandardError, stderrMarker, silence);
                 await Task.WhenAll(stdoutTask, stderrTask).ConfigureAwait(false);
 
-                _broken = false;
+                lane.Broken = false;
                 return new ExifToolResult(stdoutTask.Result, stderrTask.Result);
             }
             catch (OperationCanceledException) when (silence.IsCancellationRequested)
             {
-                Kill();
+                Kill(process);
                 var message = Tr("ExifTool stopped answering, so it is started again.");
                 Trouble?.Invoke($"{message} ({SilenceTimeout.TotalSeconds:0} s without output)");
                 throw new ExifToolException(message);
@@ -125,46 +160,62 @@ public sealed class ExifToolProcess : IAsyncDisposable, IDisposable
         }
         finally
         {
-            _gate.Release();
+            lock (_pick)
+                lane.InUse = false;
+            _free.Release();
         }
     }
 
-    // A process that ended, or whose last command was cut off, is replaced by a new one.
-    private void EnsureRunning()
+    // A lane without a process gets one; a process that ended, or whose last command was cut off, is replaced.
+    private void EnsureRunning(Lane lane)
     {
+        if (lane.Process is null)
+        {
+            try
+            {
+                lane.Process = Start();
+            }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or OutOfMemoryException)
+            {
+                throw new ExifToolException(Tr("Could not start ExifTool at {0}.", _startInfo.FileName) + " " + ex.Message);
+            }
+            return;
+        }
+
         bool exited;
         try
         {
-            exited = _process.HasExited;
+            exited = lane.Process.HasExited;
         }
         catch (InvalidOperationException)
         {
             exited = true;
         }
-        if (!exited && !_broken)
+        if (!exited && !lane.Broken)
             return;
 
-        Trouble?.Invoke(exited ? $"ExifTool had ended (code {SafeExitCode()}); starting it again." : "ExifTool's last command was cut off; starting it again.");
-        Kill();
-        _process.Dispose();
+        Trouble?.Invoke(exited ? $"ExifTool had ended (code {SafeExitCode(lane.Process)}); starting it again." : "ExifTool's last command was cut off; starting it again.");
+        Kill(lane.Process);
+        lane.Process.Dispose();
         try
         {
-            _process = Start();
+            lane.Process = Start();
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or OutOfMemoryException)
         {
-            // Tried again with the next command; until then the dead process stays in place, marked as such.
+            // Tried again with the next command; until then the lane has no process.
+            lane.Process = null;
             throw new ExifToolException(Tr("Could not start ExifTool at {0}.", _startInfo.FileName) + " " + ex.Message);
         }
-        _broken = false;
-        Restarts++;
+        lane.Broken = false;
+        Interlocked.Increment(ref _restarts);
     }
 
-    private string SafeExitCode()
+    private static string SafeExitCode(Process process)
     {
         try
         {
-            return _process.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return process.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
         catch (InvalidOperationException)
         {
@@ -172,12 +223,12 @@ public sealed class ExifToolProcess : IAsyncDisposable, IDisposable
         }
     }
 
-    private void Kill()
+    private static void Kill(Process process)
     {
         try
         {
-            if (!_process.HasExited)
-                _process.Kill(entireProcessTree: true);
+            if (!process.HasExited)
+                process.Kill(entireProcessTree: true);
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
         {
@@ -185,12 +236,18 @@ public sealed class ExifToolProcess : IAsyncDisposable, IDisposable
         }
     }
 
-    /// <summary>For tests: ends the process as if it had died, e.g. of a lack of memory.</summary>
+    /// <summary>For tests: ends the processes as if they had died, e.g. of a lack of memory.</summary>
     internal void KillForTest()
     {
-        _process.Kill(entireProcessTree: true);
-        _process.WaitForExit();
+        foreach (var process in _lanes.Select(l => l.Process).OfType<Process>())
+        {
+            process.Kill(entireProcessTree: true);
+            process.WaitForExit();
+        }
     }
+
+    /// <summary>For tests: how many processes have been started so far.</summary>
+    internal int StartedForTest => _lanes.Count(l => l.Process is not null);
 
     // ExifTool argument files are line based. A line starting with "#[CSTR]" is read as a C string,
     // which lets a value carry line breaks and backslashes safely.
@@ -231,7 +288,7 @@ public sealed class ExifToolProcess : IAsyncDisposable, IDisposable
 
     /// <summary>
     /// Stops ExifTool synchronously, for when the app is closing and cannot wait for async work:
-    /// asks it to quit, and kills it (with its Perl child process) if it has not exited within two seconds.
+    /// asks each process to quit, and kills it (with its Perl child process) if it has not exited within two seconds.
     /// </summary>
     public void Dispose()
     {
@@ -239,24 +296,27 @@ public sealed class ExifToolProcess : IAsyncDisposable, IDisposable
             return;
         _disposed = true;
 
-        try
+        foreach (var process in _lanes.Select(l => l.Process).OfType<Process>())
         {
-            if (!_process.HasExited)
+            try
             {
-                _process.StandardInput.Write("-stay_open\nFalse\n");
-                _process.StandardInput.Flush();
-                _process.StandardInput.Close();
-                if (!_process.WaitForExit(2000))
-                    _process.Kill(entireProcessTree: true);
+                if (!process.HasExited)
+                {
+                    process.StandardInput.Write("-stay_open\nFalse\n");
+                    process.StandardInput.Flush();
+                    process.StandardInput.Close();
+                    if (!process.WaitForExit(2000))
+                        process.Kill(entireProcessTree: true);
+                }
             }
-        }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
-        {
-            // The process is already gone.
-        }
-        finally
-        {
-            _process.Dispose();
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                // The process is already gone.
+            }
+            finally
+            {
+                process.Dispose();
+            }
         }
     }
 
@@ -266,32 +326,35 @@ public sealed class ExifToolProcess : IAsyncDisposable, IDisposable
             return;
         _disposed = true;
 
-        try
+        foreach (var process in _lanes.Select(l => l.Process).OfType<Process>())
         {
-            if (!_process.HasExited)
+            try
             {
-                await _process.StandardInput.WriteAsync("-stay_open\nFalse\n").ConfigureAwait(false);
-                await _process.StandardInput.FlushAsync().ConfigureAwait(false);
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                try
+                if (!process.HasExited)
                 {
-                    await _process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    _process.Kill(entireProcessTree: true);
+                    await process.StandardInput.WriteAsync("-stay_open\nFalse\n").ConfigureAwait(false);
+                    await process.StandardInput.FlushAsync().ConfigureAwait(false);
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                    try
+                    {
+                        await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        process.Kill(entireProcessTree: true);
+                    }
                 }
             }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException)
+            {
+                // The process is already gone.
+            }
+            finally
+            {
+                process.Dispose();
+            }
         }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException)
-        {
-            // The process is already gone.
-        }
-        finally
-        {
-            _process.Dispose();
-            _gate.Dispose();
-        }
+        _free.Dispose();
     }
 }
 
