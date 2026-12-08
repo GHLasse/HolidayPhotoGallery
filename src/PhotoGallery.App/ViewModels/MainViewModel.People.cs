@@ -457,13 +457,7 @@ public sealed partial class MainViewModel
         StatusText = Tr("Looking for faces like this one…");
         try
         {
-            return await Task.Run(() => (IReadOnlyList<FoundFace>)_index.GetAllFaces(withThumbnails: true)
-                .Where(f => f.Id != face.Id && f.Person is null)
-                .Select(f => (Face: f, Similarity: FaceAnalyzer.Similarity(f.Embedding, face.Embedding)))
-                .Where(m => m.Similarity >= SimilarToHide)
-                .OrderByDescending(m => m.Similarity)
-                .Select(m => m.Face)
-                .ToList());
+            return await Task.Run(() => SimilarFaces.Unnamed(_index.GetAllFaces(withThumbnails: true), face, SimilarToHide));
         }
         finally
         {

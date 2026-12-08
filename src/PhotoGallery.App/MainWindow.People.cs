@@ -344,10 +344,14 @@ public sealed partial class MainWindow
     /// The right-click menu of a face in the naming dialogs: name it as someone else on the spot, or hide
     /// it from all suggestions when it is a stranger or not a face at all (Lasse, 2026-11-26).
     /// </summary>
-    private MenuFlyout FaceChoiceMenu(FoundFace face, FrameworkElement target, Action<string> named, Action hidden)
+    /// <param name="hidden">Null leaves out "Hide from all suggestions", e.g. in "Hide faces like this one",
+    /// where the faces are about to be hidden anyway.</param>
+    /// <param name="nameText">The text of the naming item; "Name as someone else…" by default.</param>
+    private MenuFlyout FaceChoiceMenu(FoundFace face, FrameworkElement target, Action<string> named, Action? hidden,
+                                      string? nameText = null)
     {
         var menu = new MenuFlyout();
-        var someoneElse = new MenuFlyoutItem { Text = Tr("Name as someone else…"), Icon = new FontIcon { Glyph = "\uE8FA" } };
+        var someoneElse = new MenuFlyoutItem { Text = nameText ?? Tr("Name as someone else…"), Icon = new FontIcon { Glyph = "\uE8FA" } };
         someoneElse.Click += (_, _) =>
         {
             var flyout = new Flyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Bottom };
@@ -365,11 +369,14 @@ public sealed partial class MainWindow
             flyout.Opened += (_, _) => box.Focus(FocusState.Programmatic);
             flyout.ShowAt(target);
         };
-        var hide = new MenuFlyoutItem { Text = Tr("Hide from all suggestions"), Icon = new FontIcon { Glyph = "\uED1A" } };
-        ToolTipService.SetToolTip(hide, Tr("Not someone to name, or not a face at all. Hidden faces can be brought back from the People page."));
-        hide.Click += (_, _) => hidden();
         menu.Items.Add(someoneElse);
-        menu.Items.Add(hide);
+        if (hidden is not null)
+        {
+            var hide = new MenuFlyoutItem { Text = Tr("Hide from all suggestions"), Icon = new FontIcon { Glyph = "\uED1A" } };
+            ToolTipService.SetToolTip(hide, Tr("Not someone to name, or not a face at all. Hidden faces can be brought back from the People page."));
+            hide.Click += (_, _) => hidden();
+            menu.Items.Add(hide);
+        }
         return menu;
     }
 
@@ -448,7 +455,8 @@ public sealed partial class MainWindow
 
     /// <summary>
     /// Hides a face and the unnamed faces that look like it, e.g. all the shop window dummies of a trip
-    /// (Lasse, 2026-11-21). The faces are shown first, so any real person among them can be left out.
+    /// (Lasse, 2026-11-21). The faces are shown first, so any real person among them can be left out, or
+    /// right-clicked and named at once; a named face leaves the list and is not hidden (Lasse, 2026-12-08).
     /// </summary>
     private async Task HideSimilarFacesAsync(FoundFace face)
     {
@@ -462,10 +470,18 @@ public sealed partial class MainWindow
         const int Shown = 80;
         var grid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 68, ItemHeight = 68, MaximumRowsOrColumns = 8 };
         var toggles = new List<(FaceChoice Choice, FoundFace Face)>();
+        var named = new HashSet<long>();
         foreach (var f in similar.Prepend(face).Take(Shown))
         {
             var choice = new FaceChoice(FacePicture(f.Thumbnail, 56));
             ToolTipService.SetToolTip(choice.Element, PhotoToolTip(f.Path));
+            choice.Element.ContextFlyout = FaceChoiceMenu(f, choice.Element, name =>
+            {
+                named.Add(f.Id);
+                grid.Children.Remove(choice.Element);
+                toggles.RemoveAll(t => t.Face.Id == f.Id);
+                _ = ViewModel.NameFacesAsync([f], name);
+            }, hidden: null, nameText: Tr("Tag as someone…"));
             grid.Children.Add(choice.Element);
             toggles.Add((choice, f));
         }
@@ -483,7 +499,7 @@ public sealed partial class MainWindow
                     {
                         new TextBlock
                         {
-                            Text = Tr("{0} unnamed face(s) look like it, most alike first. Click a face to keep it.", similar.Count) +
+                            Text = Tr("{0} unnamed face(s) look like it, most alike first. Click a face to keep it, or right-click it to tag who it is.", similar.Count) +
                                    (similar.Count + 1 > Shown ? " " + Tr("Only the {0} most alike are shown.", Shown) : ""),
                             TextWrapping = TextWrapping.Wrap,
                         },
@@ -499,7 +515,7 @@ public sealed partial class MainWindow
         dialog.Resources["ContentDialogMaxWidth"] = 720.0;
         if (await dialog.ShowThemedAsync() != ContentDialogResult.Primary)
             return;
-        var chosen = toggles.Where(t => t.Choice.IsChosen).Select(t => t.Face).ToList();
+        var chosen = SimilarFaces.ToHide(toggles.Select(t => (t.Face, t.Choice.IsChosen)), named);
         if (chosen.Count > 0)
             await ViewModel.IgnoreFacesAsync(chosen, withUndo: true);
     }
