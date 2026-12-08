@@ -1491,26 +1491,32 @@
                     <controls:EditSection x:Name="CropSection" Key="crop" Header="{local:Loc Text='Crop and turn'}">
                     <StackPanel Spacing="12" Margin="0,0,0,12">
                     <!-- Crop, rotate and flip: turning the photo, apart from the quick fixes. -->
-                    <!-- Crop and straighten, then rotate and flip as one group of four (Lasse, 2026-11-27). -->
+                    <!-- Crop and straighten, then rotate and flip as one group of four (Lasse, 2026-11-27). The four icon
+                         buttons have a fixed size, so they are never squeezed and their icons cut off (Lasse, 2026-12-08); on
+                         a narrow pane the crop button's name is shortened instead. -->
                     <Grid ColumnSpacing="6">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <ToggleButton x:Name="EditCropButton" Click="EditCrop_Click" ToolTipService.ToolTip="{local:Loc Text='Crop and straighten (R)'}">
-                            <StackPanel Orientation="Horizontal" Spacing="6">
+                        <ToggleButton x:Name="EditCropButton" HorizontalAlignment="Stretch" Click="EditCrop_Click" ToolTipService.ToolTip="{local:Loc Text='Crop and straighten (R)'}">
+                            <Grid ColumnSpacing="6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
                                 <FontIcon Glyph="&#xE7A8;" FontSize="16" />
-                                <TextBlock Text="{local:Loc Text='Crop and straighten'}" />
-                            </StackPanel>
+                                <TextBlock Grid.Column="1" Text="{local:Loc Text='Crop and straighten'}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                            </Grid>
                         </ToggleButton>
                         <Grid Grid.Column="1" ColumnSpacing="1">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                        <Button x:Name="EditRotateLeftButton" HorizontalAlignment="Stretch" CornerRadius="4,0,0,4" Click="ViewerRotateLeft_Click" AutomationProperties.Name="{local:Loc Text='Rotate left'}"
+                        <Button x:Name="EditRotateLeftButton" Width="40" Padding="0,5,0,6" CornerRadius="4,0,0,4" Click="ViewerRotateLeft_Click" AutomationProperties.Name="{local:Loc Text='Rotate left'}"
                                 ToolTipService.ToolTip="{local:Loc Text='Rotate left (Ctrl+,)'}">
                             <FontIcon Glyph="&#xE7AD;" FontSize="16" RenderTransformOrigin="0.5,0.5">
                                 <FontIcon.RenderTransform>
@@ -1518,15 +1524,15 @@
                                 </FontIcon.RenderTransform>
                             </FontIcon>
                         </Button>
-                        <Button x:Name="EditRotateRightButton" Grid.Column="1" HorizontalAlignment="Stretch" CornerRadius="0" Click="ViewerRotateRight_Click" AutomationProperties.Name="{local:Loc Text='Rotate right'}"
+                        <Button x:Name="EditRotateRightButton" Grid.Column="1" Width="40" Padding="0,5,0,6" CornerRadius="0" Click="ViewerRotateRight_Click" AutomationProperties.Name="{local:Loc Text='Rotate right'}"
                                 ToolTipService.ToolTip="{local:Loc Text='Rotate right (Ctrl+.)'}">
                             <FontIcon Glyph="&#xE7AD;" FontSize="16" />
                         </Button>
-                        <ToggleButton x:Name="EditFlipHorizontalButton" Grid.Column="2" HorizontalAlignment="Stretch" CornerRadius="0" Click="EditFlip_Click" AutomationProperties.Name="{local:Loc Text='Flip left to right'}"
+                        <ToggleButton x:Name="EditFlipHorizontalButton" Grid.Column="2" Width="40" Padding="0,5,0,6" CornerRadius="0" Click="EditFlip_Click" AutomationProperties.Name="{local:Loc Text='Flip left to right'}"
                                       ToolTipService.ToolTip="{local:Loc Text='Flip left to right, like a mirror'}">
                             <FontIcon Glyph="&#xE8AB;" FontSize="16" />
                         </ToggleButton>
-                        <ToggleButton x:Name="EditFlipVerticalButton" Grid.Column="3" HorizontalAlignment="Stretch" CornerRadius="0,4,4,0" Click="EditFlip_Click" AutomationProperties.Name="{local:Loc Text='Flip upside down'}"
+                        <ToggleButton x:Name="EditFlipVerticalButton" Grid.Column="3" Width="40" Padding="0,5,0,6" CornerRadius="0,4,4,0" Click="EditFlip_Click" AutomationProperties.Name="{local:Loc Text='Flip upside down'}"
                                       ToolTipService.ToolTip="{local:Loc Text='Flip upside down'}">
                             <FontIcon Glyph="&#xE8AB;" FontSize="16" RenderTransformOrigin="0.5,0.5">
                                 <FontIcon.RenderTransform>
@@ -1577,46 +1583,6 @@
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         </StackPanel>
                     </Border>
-                    <!-- Scale up (Lasse, 2026-12-01): HD, 4K or 8K by the long edge, with AI, faces drawn again. It runs
-                         when saving (MainWindow.ScaleUp.cs). Clicking the chosen size again turns it off. -->
-                    <StackPanel Spacing="6">
-                        <Grid ColumnSpacing="6">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
-                                        ToolTipService.ToolTip="{local:Loc Text='Scale up draws the photo larger with AI and then draws faces again. Works on this PC.'}">
-                                <TextBlock Text="{local:Loc Text='Scale up'}" />
-                                <controls:AiSparkle Width="14" Height="14" />
-                            </StackPanel>
-                            <Grid Grid.Column="1" ColumnSpacing="1">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <ToggleButton x:Name="ScaleUpHdButton" Tag="1920" HorizontalAlignment="Stretch" CornerRadius="4,0,0,4" Click="ScaleUp_Click"
-                                              Content="HD" AutomationProperties.Name="{local:Loc Text='Scale up to HD'}"
-                                              ToolTipService.ToolTip="{local:Loc Text='Scale up to HD: 1920 pixels on the long side'}" />
-                                <ToggleButton x:Name="ScaleUp4kButton" Grid.Column="1" Tag="3840" HorizontalAlignment="Stretch" CornerRadius="0" Click="ScaleUp_Click"
-                                              Content="4K" AutomationProperties.Name="{local:Loc Text='Scale up to 4K'}"
-                                              ToolTipService.ToolTip="{local:Loc Text='Scale up to 4K: 3840 pixels on the long side'}" />
-                                <ToggleButton x:Name="ScaleUp8kButton" Grid.Column="2" Tag="7680" HorizontalAlignment="Stretch" CornerRadius="0,4,4,0" Click="ScaleUp_Click"
-                                              Content="8K" AutomationProperties.Name="{local:Loc Text='Scale up to 8K'}"
-                                              ToolTipService.ToolTip="{local:Loc Text='Scale up to 8K: 7680 pixels on the long side'}" />
-                            </Grid>
-                        </Grid>
-                        <Grid ColumnSpacing="6">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock x:Name="ScaleUpInfo" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            <HyperlinkButton x:Name="ScaleUpCancel" Grid.Column="1" Padding="4,0" VerticalAlignment="Top" Visibility="Collapsed"
-                                             Content="{local:Loc Text='Cancel'}" Click="ScaleUpCancel_Click" />
-                        </Grid>
-                    </StackPanel>
                     </StackPanel>
                     </controls:EditSection>
                     <controls:EditSection x:Name="LookSection" Key="looks" Header="{local:Loc Text='Looks'}">
@@ -1700,6 +1666,49 @@
                         <TextBlock x:Name="RetouchHint" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
                     </Border>
+                    </StackPanel>
+                    </controls:EditSection>
+                    <controls:EditSection x:Name="ScaleUpSection" Key="scale-up" Header="{local:Loc Text='Scale up'}">
+                    <!-- Scale up (Lasse, 2026-12-01): HD, 4K or 8K by the long edge, with AI, faces drawn again. It runs
+                         when saving (MainWindow.ScaleUp.cs). Clicking the chosen size again turns it off. Its own section
+                         below Retouch, as it changes the size, not what is in the photo; what it does is in the sparkle's
+                         tooltip, and the line below shows only what Save will make (Lasse, 2026-12-08). -->
+                    <StackPanel Spacing="6" Margin="0,0,0,12">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Border Background="Transparent" Padding="2,6" VerticalAlignment="Center"
+                                    ToolTipService.ToolTip="{local:Loc Text='Makes the photo larger with AI and draws faces again, e.g. to print it or show it on a big screen. Works on this PC.'}">
+                                <controls:AiSparkle Width="14" Height="14" />
+                            </Border>
+                            <Grid Grid.Column="1" ColumnSpacing="1">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <ToggleButton x:Name="ScaleUpHdButton" Tag="1920" HorizontalAlignment="Stretch" CornerRadius="4,0,0,4" Click="ScaleUp_Click"
+                                              Content="HD" AutomationProperties.Name="{local:Loc Text='Scale up to HD'}"
+                                              ToolTipService.ToolTip="{local:Loc Text='Scale up to HD: 1920 pixels on the long side'}" />
+                                <ToggleButton x:Name="ScaleUp4kButton" Grid.Column="1" Tag="3840" HorizontalAlignment="Stretch" CornerRadius="0" Click="ScaleUp_Click"
+                                              Content="4K" AutomationProperties.Name="{local:Loc Text='Scale up to 4K'}"
+                                              ToolTipService.ToolTip="{local:Loc Text='Scale up to 4K: 3840 pixels on the long side'}" />
+                                <ToggleButton x:Name="ScaleUp8kButton" Grid.Column="2" Tag="7680" HorizontalAlignment="Stretch" CornerRadius="0,4,4,0" Click="ScaleUp_Click"
+                                              Content="8K" AutomationProperties.Name="{local:Loc Text='Scale up to 8K'}"
+                                              ToolTipService.ToolTip="{local:Loc Text='Scale up to 8K: 7680 pixels on the long side'}" />
+                            </Grid>
+                        </Grid>
+                        <Grid x:Name="ScaleUpStatus" ColumnSpacing="6" Visibility="Collapsed">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="ScaleUpInfo" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <HyperlinkButton x:Name="ScaleUpCancel" Grid.Column="1" Padding="4,0" VerticalAlignment="Top" Visibility="Collapsed"
+                                             Content="{local:Loc Text='Cancel'}" Click="ScaleUpCancel_Click" />
+                        </Grid>
                     </StackPanel>
                     </controls:EditSection>
                     <controls:EditSection x:Name="OtherAppSection" Key="other-apps" Header="{local:Loc Text='Edit in another app'}">
