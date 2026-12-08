@@ -38,6 +38,8 @@ public sealed partial class EditCanvas : UserControl
     {
         InitializeComponent();
         PaintLayer.RightTapped += (_, e) => e.Handled = true;
+        // A right-drag that moved the photo ends on Host, which holds the drag.
+        Host.RightTapped += (_, e) => e.Handled |= IsPainting;
         const int lines = 8;
         for (var i = 0; i < lines; i++)
         {
@@ -85,6 +87,7 @@ public sealed partial class EditCanvas : UserControl
             PaintLayer.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
             if (!value)
             {
+                PanKeyHeld = false;
                 ClearStroke();
                 ClearWorking();
             }
@@ -92,7 +95,42 @@ public sealed partial class EditCanvas : UserControl
     }
 
     /// <summary>The brush's width on screen, in pixels; zoomed in, it covers less of the photo.</summary>
-    public double BrushSize { get; set; } = 40;
+    public double BrushSize
+    {
+        get => _brushSize;
+        set
+        {
+            _brushSize = value;
+            // [ and ] show the new size at once, not only once the mouse moves again.
+            if (_brushAt is { } at && BrushRing.Visibility == Visibility.Visible)
+                ShowBrush(at);
+        }
+    }
+
+    private double _brushSize = 40;
+    private Point? _brushAt; // where the brush was last shown, on the paint layer
+
+    /// <summary>
+    /// Space is held down: the next drag moves the photo instead of painting. The window catches the key
+    /// before a focused button can take it as a click (which turned the tool off).
+    /// </summary>
+    public bool PanKeyHeld
+    {
+        get => _panKeyHeld;
+        set
+        {
+            if (_panKeyHeld == value)
+                return;
+            _panKeyHeld = value;
+            ProtectedCursor = value ? Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.SizeAll) : null;
+            if (value)
+                BrushRing.Visibility = BrushRingShade.Visibility = Visibility.Collapsed;
+            else if (_panStart is null && !_painting && _brushAt is { } at && IsPainting)
+                ShowBrush(at);
+        }
+    }
+
+    private bool _panKeyHeld;
 
     /// <summary>Takes away the drawn stroke once it has been applied to the photo.</summary>
     public void ClearStroke()
@@ -107,7 +145,7 @@ public sealed partial class EditCanvas : UserControl
 
     // While the brush is out, the photo is moved by dragging with the right or middle button, or with Space held
     // down (as in most photo editors); painting near the edge of the view moves it along too.
-    private static bool SpaceHeld =>
+    private bool SpaceHeld => _panKeyHeld ||
         Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Space)
             .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
 
@@ -116,15 +154,17 @@ public sealed partial class EditCanvas : UserControl
         var point = e.GetCurrentPoint(PaintLayer);
         e.Handled = true;
         var buttons = point.Properties;
-        if (Zoom.ScaleX > 1 && (buttons.IsRightButtonPressed || buttons.IsMiddleButtonPressed || (buttons.IsLeftButtonPressed && SpaceHeld)))
+        var right = buttons.IsRightButtonPressed || buttons.PointerUpdateKind == Microsoft.UI.Input.PointerUpdateKind.RightButtonPressed;
+        var middle = buttons.IsMiddleButtonPressed || buttons.PointerUpdateKind == Microsoft.UI.Input.PointerUpdateKind.MiddleButtonPressed;
+        var left = buttons.IsLeftButtonPressed && !right && !middle;
+        if (right || middle || (left && SpaceHeld))
         {
-            _panStart = e.GetCurrentPoint(Host).Position;
-            _panFrom = new Point(Zoom.TranslateX, Zoom.TranslateY);
-            PaintLayer.CapturePointer(e.Pointer);
-            BrushRing.Visibility = BrushRingShade.Visibility = Visibility.Collapsed;
+            // Not zoomed in, the whole photo is in view and there is nothing to move to.
+            if (Zoom.ScaleX > 1)
+                StartPanOnHost(e);
             return;
         }
-        if (!buttons.IsLeftButtonPressed)
+        if (!left)
             return;
         ClearStroke();
         _painting = true;
@@ -134,20 +174,29 @@ public sealed partial class EditCanvas : UserControl
         AddToStroke(point.Position);
     }
 
+    // The drag is followed by Host, which stays put while the photo (and the paint layer on it) moves:
+    // capturing the moving layer lost the drag.
+    private void StartPanOnHost(PointerRoutedEventArgs e)
+    {
+        _panStart = e.GetCurrentPoint(Host).Position;
+        _panFrom = new Point(Zoom.TranslateX, Zoom.TranslateY);
+        BrushRing.Visibility = BrushRingShade.Visibility = Visibility.Collapsed;
+        ProtectedCursor = Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.SizeAll);
+        if (!Host.CapturePointer(e.Pointer))
+            EndPan();
+    }
+
     private void PaintLayer_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
         e.Handled = true;
-        if (_panStart is { } start)
-        {
-            var at = e.GetCurrentPoint(Host).Position;
-            Zoom.TranslateX = _panFrom.X + at.X - start.X;
-            Zoom.TranslateY = _panFrom.Y + at.Y - start.Y;
-            KeepInside();
-            return;
-        }
+        if (_panStart is not null)
+            return; // Host moves the photo
         if (_painting)
             PanTowardsEdge(e.GetCurrentPoint(Host).Position);
         var p = e.GetCurrentPoint(PaintLayer).Position;
+        _brushAt = p;
+        if (_panKeyHeld && !_painting)
+            return; // the move cursor shows instead of the brush
         ShowBrush(p);
         // Points closer than a few screen pixels add nothing but work.
         if (_painting && (_stroke.Count == 0 || Distance(_stroke[^1], p) * Zoom.ScaleX >= 3))
@@ -158,11 +207,7 @@ public sealed partial class EditCanvas : UserControl
     {
         e.Handled = true;
         if (_panStart is not null)
-        {
-            EndPan();
-            PaintLayer.ReleasePointerCapture(e.Pointer);
-            return;
-        }
+            return; // Host ends the move
         if (!_painting)
             return;
         PaintLayer.ReleasePointerCapture(e.Pointer);
@@ -186,15 +231,17 @@ public sealed partial class EditCanvas : UserControl
 
     private void PaintLayer_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
     {
-        EndPan();
         if (_painting)
             EndStroke();
     }
 
     private void PaintLayer_PointerExited(object sender, PointerRoutedEventArgs e)
     {
-        if (!_painting)
+        if (!_painting && _panStart is null)
+        {
             BrushRing.Visibility = BrushRingShade.Visibility = Visibility.Collapsed;
+            _brushAt = null;
+        }
     }
 
     private void AddToStroke(Point p)
@@ -628,7 +675,14 @@ public sealed partial class EditCanvas : UserControl
 
     private void Host_PointerCaptureLost(object sender, PointerRoutedEventArgs e) => EndPan();
 
-    private void EndPan() => _panStart = null;
+    private void EndPan()
+    {
+        var wasPanning = _panStart is not null;
+        _panStart = null;
+        if (!wasPanning)
+            return;
+        ProtectedCursor = _panKeyHeld ? Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.SizeAll) : null;
+    }
 
     private void Host_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {

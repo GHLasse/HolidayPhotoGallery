@@ -83,6 +83,25 @@ public sealed partial class MainWindow
             ViewerCanvas.BrushSize = e.NewValue;
     }
 
+    // Holding Space while a retouch tool is out moves the photo by dragging, as in most photo editors. It is
+    // caught before the focused button (often the tool's own) could take it as a click and put the tool away.
+    private bool HandlePanKey(Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e, bool down)
+    {
+        if (e.Key != Windows.System.VirtualKey.Space)
+            return false;
+        if (!down && ViewerCanvas.PanKeyHeld)
+        {
+            ViewerCanvas.PanKeyHeld = false;
+            e.Handled = true;
+            return true;
+        }
+        if (!IsViewerOpen || !ViewerCanvas.IsPainting || IsTyping())
+            return false;
+        ViewerCanvas.PanKeyHeld = down;
+        e.Handled = true;
+        return true;
+    }
+
     /// <summary>Makes the brush smaller or larger ([ and ], or - and +).</summary>
     private void ChangeBrushSize(bool larger) =>
         BrushSizeSlider.Value = Math.Clamp(BrushSizeSlider.Value * (larger ? 1.25 : 0.8), BrushSizeSlider.Minimum, BrushSizeSlider.Maximum);
