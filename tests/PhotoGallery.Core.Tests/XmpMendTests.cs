@@ -146,6 +146,21 @@ public sealed class XmpMendTests : IAsyncLifetime
     }
 
     [ExifToolFact]
+    public async Task Xmp_cut_off_in_the_middle_of_a_line_is_mended_without_waiting()
+    {
+        // The packet then doesn't end in a line break; reading it raw once kept ExifTool waiting for 3 minutes.
+        var service = new PhotoMetadataService(_exifTool!);
+        var path = _temp.CopySample(".jpg");
+        await service.WriteAsync(path, new MetadataChanges { Tags = ["Beach", "Sun"], Rating = 4 });
+        await File.WriteAllBytesAsync(path, CutXmp(await File.ReadAllBytesAsync(path), "ating>4<"));
+
+        await service.MendXmpAsync(path).WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.False(await service.HasBrokenXmpAsync(path));
+        Assert.Equal(["Beach", "Sun"], (await service.ReadAsync(path)).Tags);
+    }
+
+    [ExifToolFact]
     public async Task A_save_refused_for_broken_xmp_says_so_and_is_reported()
     {
         var service = new PhotoMetadataService(_exifTool!);
@@ -181,7 +196,7 @@ public sealed class XmpMendTests : IAsyncLifetime
     }
 
     // The JPEG with its XMP packet cut off before "</rdf:RDF>", as an interrupted save leaves it.
-    private static byte[] CutXmp(byte[] jpeg)
+    private static byte[] CutXmp(byte[] jpeg, string before = "</rdf:RDF>")
     {
         var header = "http://ns.adobe.com/xap/1.0/\0"u8.ToArray();
         var output = new List<byte>(jpeg[..2]);
@@ -194,7 +209,7 @@ public sealed class XmpMendTests : IAsyncLifetime
             if (marker == 0xE1 && segment.AsSpan(4).StartsWith(header))
             {
                 var body = segment[4..];
-                var cut = body.AsSpan().IndexOf("</rdf:RDF>"u8);
+                var cut = body.AsSpan().IndexOf(Encoding.UTF8.GetBytes(before));
                 body = body[..cut];
                 segment = [0xFF, 0xE1, (byte)((body.Length + 2) >> 8), (byte)(body.Length + 2), .. body];
             }

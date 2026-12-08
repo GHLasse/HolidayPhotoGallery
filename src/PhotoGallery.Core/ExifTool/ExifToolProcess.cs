@@ -280,8 +280,13 @@ public sealed class ExifToolProcess : IAsyncDisposable, IDisposable
             var line = await reader.ReadLineAsync(silence.Token).ConfigureAwait(false)
                 ?? throw new IOException("end of output");
             silence.CancelAfter(SilenceTimeout);
-            if (line.TrimEnd() == marker)
+            var trimmed = line.TrimEnd();
+            if (trimmed == marker)
                 return sb.ToString();
+            // Raw output (-b) doesn't end in a line break, so the marker can come right after its last text, e.g.
+            // a cut-off XMP packet: without this the command waited for a marker line that never came.
+            if (trimmed.EndsWith(marker, StringComparison.Ordinal))
+                return sb.Append(trimmed[..^marker.Length]).ToString();
             sb.Append(line).Append('\n');
         }
     }
