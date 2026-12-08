@@ -54,15 +54,18 @@ public sealed partial class MainViewModel
 
     /// <summary>
     /// Checks one file now and keeps the result in the index, e.g. after a save was refused for its wrong
-    /// extension, so the Damaged files filter and Repair know about it at once.
+    /// extension, so the Damaged files filter and Repair know about it at once. <paramref name="brokenDetails"/>: ExifTool
+    /// found its XMP details broken, which the check itself sees in JPEGs only.
     /// </summary>
-    public async Task<FileHealth> NoteHealthAsync(string path)
+    public async Task<FileHealth> NoteHealthAsync(string path, bool brokenDetails = false)
     {
         try
         {
             var health = await Task.Run(() =>
             {
                 var found = FileCheck.Check(path);
+                if (brokenDetails && found == FileHealth.Whole)
+                    found = FileHealth.BrokenDetails;
                 var misnamed = found is not (FileHealth.Whole or FileHealth.Misnamed) && FileCheck.IsMisnamed(path);
                 _index.SaveCheck(path, found, File.GetLastWriteTimeUtc(path), misnamed, PreviewCheck.Check(path));
                 return found;

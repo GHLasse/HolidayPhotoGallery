@@ -19,6 +19,12 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
     /// </summary>
     public event Action<string>? WrongFormatFound;
 
+    /// <summary>
+    /// A save was refused because the XMP details stored in the file are broken (see <see cref="XmpMend"/>), so the
+    /// app can note it and offer Repair. Raised on a background thread.
+    /// </summary>
+    public event Action<string>? BrokenXmpFound;
+
     private static readonly string[] ReadTags =
     [
         "-XMP-dc:Subject", "-IPTC:Keywords", "-XMP-microsoft:LastKeywordXMP", "-IFD0:XPKeywords",
@@ -336,6 +342,11 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
                 reason = Tr("the name ends in .{0}, but the file is really a {1}. Choose Repair to give it the right extension, .{2}, then try again.",
                     claimed!.ToLowerInvariant(), real, real.ToLowerInvariant());
             }
+            else if (XmpMend.IsBrokenMessage(reason))
+            {
+                BrokenXmpFound?.Invoke(path);
+                reason = Tr("the details stored in the file (XMP) are damaged, so nothing was saved. Choose Repair to mend them, then try again.");
+            }
             if (errors.Any(IsFileLockedError))
                 reason += " " + Tr("Another program may have the photo open; close it and try again.");
             throw new ExifToolException(Tr("Could not save {0}: {1}", Path.GetFileName(path), reason));
@@ -392,6 +403,93 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
     /// <summary>The HDR, colour and Lightroom details of one photo (E-16).</summary>
     public Task<PhotoQuality.Info> ReadQualityAsync(string path, CancellationToken cancellationToken = default) =>
         PhotoQuality.ReadAsync(exifTool, path, cancellationToken);
+
+    /// <summary>Whether ExifTool finds the XMP details stored in the file (or its sidecar) broken.</summary>
+    public async Task<bool> HasBrokenXmpAsync(string path, CancellationToken cancellationToken = default)
+    {
+        var output = await exifTool.RunAsync(["-a", "-s3", "-Warning", SupportedFormats.MetadataTarget(path)], cancellationToken).ConfigureAwait(false);
+        return XmpMend.IsBrokenMessage(output.Output) || XmpMend.IsBrokenMessage(output.Errors);
+    }
+
+    /// <summary>
+    /// Mends broken XMP details in a photo (see <see cref="XmpMend"/>): the photo as it is is kept in the hidden
+    /// .originals folder first, then its XMP is replaced by the mended text, keeping every property that could still be
+    /// read. The picture and the EXIF and IPTC details aren't touched. Returns how many XMP properties were kept.
+    /// </summary>
+    /// <exception cref="ExifToolException">The file is read-only, or the details couldn't be mended (the file is then as it was).</exception>
+    public async Task<int> MendXmpAsync(string path, CancellationToken cancellationToken = default)
+    {
+        using var turn = await TakeFileTurnAsync(path, cancellationToken).ConfigureAwait(false);
+        var target = SupportedFormats.MetadataTarget(path);
+        if (File.GetAttributes(target).HasFlag(FileAttributes.ReadOnly))
+            throw new ExifToolException(Tr("Could not save {0}: the file is read-only. Use \"Make editable\" to unlock the photos in this folder.", Path.GetFileName(path)));
+
+        string packet;
+        if (target != path)
+        {
+            packet = await File.ReadAllTextAsync(target, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            var read = await exifTool.RunAsync(["-b", "-XMP", path], cancellationToken).ConfigureAwait(false);
+            packet = read.Output;
+        }
+        var mended = XmpMend.Mend(packet);
+        var kept = mended is null ? 0 : XmpMend.CountProperties(mended);
+
+        Editing.EditHistory.BackUp(target);
+        try
+        {
+            if (target != path)
+            {
+                // A sidecar is the XMP itself; with nothing left to keep it goes (its backup stays).
+                if (mended is null)
+                    File.Delete(target);
+                else
+                    await File.WriteAllTextAsync(target, mended, new System.Text.UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                var file = Path.Combine(Path.GetTempPath(), $"hpg-xmp-{Guid.NewGuid():N}.xmp");
+                try
+                {
+                    if (mended is not null)
+                        await File.WriteAllTextAsync(file, mended, new System.Text.UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
+                    // The whole XMP block is replaced, so ExifTool doesn't need to read the broken one. Should it still
+                    // object, the block is taken out first and the mended one put in after.
+                    string[] replace = mended is null ? ["-XMP="] : [$"-XMP<={file}"];
+                    var output = await exifTool.RunAsync(["-overwrite_original_in_place", "-P", .. replace, path], cancellationToken).ConfigureAwait(false);
+                    var errors = output.ErrorLines.ToList();
+                    if (errors.Count > 0)
+                    {
+                        output = await exifTool.RunAsync(["-overwrite_original_in_place", "-P", "-m", "-XMP=", path], cancellationToken).ConfigureAwait(false);
+                        errors = output.ErrorLines.ToList();
+                        if (errors.Count == 0 && mended is not null)
+                        {
+                            output = await exifTool.RunAsync(["-overwrite_original_in_place", "-P", $"-XMP<={file}", path], cancellationToken).ConfigureAwait(false);
+                            errors = output.ErrorLines.ToList();
+                        }
+                    }
+                    if (errors.Count > 0)
+                        throw new ExifToolException(Tr("Could not mend the details of {0}: {1}", Path.GetFileName(path), string.Join(" ", errors)));
+                }
+                finally
+                {
+                    File.Delete(file);
+                }
+            }
+            if (await HasBrokenXmpAsync(path, cancellationToken).ConfigureAwait(false))
+                throw new ExifToolException(Tr("Could not mend the details of {0}: they are still damaged.", Path.GetFileName(path)));
+        }
+        catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
+        {
+            // Back to the file as it was, and its backup dropped: nothing was mended.
+            if (Editing.EditHistory.EditCount(target) > 0)
+                Editing.EditHistory.Undo(target);
+            throw ex as ExifToolException ?? new ExifToolException(Tr("Could not mend the details of {0}: {1}", Path.GetFileName(path), ex.Message));
+        }
+        return kept;
+    }
 
     /// <summary>The app's name as other programs see it in a photo's Software field.</summary>
     public const string AppName = "Holiday Photo Gallery";

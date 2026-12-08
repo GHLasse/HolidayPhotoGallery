@@ -84,7 +84,7 @@ public static class PreviewCheck
         if (length <= 0 || offset < 8 || offset > exif.Length || length > exif.Length - offset)
             return PreviewHealth.Broken; // cut off: it points past the end of the EXIF data
         var thumbnail = new MemoryStream(exif, (int)offset, (int)length, writable: false);
-        if (FileCheck.Check(thumbnail, ".jpg") != FileHealth.Whole)
+        if (!FileCheck.PictureIsWhole(FileCheck.Check(thumbnail, ".jpg")))
             return PreviewHealth.Broken;
         thumbnail.Position = 0;
         var small = FrameSize(thumbnail);

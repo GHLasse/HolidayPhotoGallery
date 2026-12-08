@@ -72,7 +72,7 @@ public sealed class PhotoEditService(PhotoMetadataService metadata)
                 await File.WriteAllBytesAsync(temp, GainMapJpeg.Attach(photo, edited, iso), cancellationToken).ConfigureAwait(false);
             }
             // A full disk or a failing drive can leave the new file short; then the photo stays as it was.
-            if (Library.FileCheck.Check(temp) != Library.FileHealth.Whole)
+            if (!Library.FileCheck.PictureIsWhole(Library.FileCheck.Check(temp)))
                 throw new IOException(Tr("The edited file of {0} came out damaged, so the photo was left as it was. Is the disk full or failing?", Path.GetFileName(path)));
 
             if (asCopy)
