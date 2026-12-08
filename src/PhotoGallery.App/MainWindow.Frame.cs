@@ -65,6 +65,13 @@ public sealed partial class MainWindow
         NavPane.SizeChanged += (_, _) => LimitNavTrees();
         WatchNavTrees();
         Root.PreviewKeyDown += Root_PreviewKeyDown;
+        Root.PreviewKeyUp += (_, e) => HandlePanKey(e, down: false);
+        // Space let go in another window must not leave the brush moving the photo.
+        Activated += (_, e) =>
+        {
+            if (e.WindowActivationState == WindowActivationState.Deactivated)
+                ViewerCanvas.PanKeyHeld = false;
+        };
 
         // The classic Windows Live Photo Gallery shortcuts: Ctrl+, and Ctrl+. (no XAML name for these keys).
         // Hidden: WinUI would otherwise make a tooltip naming the keys, and it has no name for , and . (it crashed).
@@ -318,6 +325,8 @@ public sealed partial class MainWindow
     private void Root_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
         _lastKeyWasTab = e.Key == VirtualKey.Tab;
+        if (HandlePanKey(e, down: true))
+            return;
         if (CompareLayer.Visibility == Visibility.Visible)
         {
             CompareLayer.PreviewKey(e, WasdArrow(e.Key));
