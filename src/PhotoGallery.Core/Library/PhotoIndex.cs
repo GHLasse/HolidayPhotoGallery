@@ -508,6 +508,12 @@ public sealed partial class PhotoIndex : IDisposable
             if (query.WithoutPeople)
                 where.Add("NOT EXISTS (SELECT 1 FROM photo_people pp WHERE pp.photo_id = p.id)");
 
+            if (query.WithUnnamedFaces)
+                where.Add(UnnamedFacesCondition);
+
+            if (query.NotFaceScanned)
+                where.Add("(p.video = 0 AND NOT EXISTS (SELECT 1 FROM face_scans s WHERE s.photo_id = p.id))");
+
             if (query.WithoutLocation)
                 where.Add("(p.latitude IS NULL OR p.longitude IS NULL)");
 

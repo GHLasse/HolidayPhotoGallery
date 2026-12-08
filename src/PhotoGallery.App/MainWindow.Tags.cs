@@ -298,9 +298,9 @@ public sealed partial class MainWindow
         if (ViewModel.WithoutTags)
             FilterBadges.Children.Add(Badge(Tr("No tags"), false, outlined: false, Tr("Showing photos without your own tags (auto tags don't count)"),
                                             null, Tr("Stop filtering by no tags"), () => ViewModel.WithoutTags = false));
-        if (ViewModel.WithoutPeople)
-            FilterBadges.Children.Add(Badge(Tr("No people"), false, outlined: false, Tr("Showing photos with nobody named"),
-                                            null, Tr("Stop filtering by no people"), () => ViewModel.WithoutPeople = false));
+        if (ViewModel.UnnamedFacesOnly)
+            FilterBadges.Children.Add(Badge(Tr("Unnamed faces"), false, outlined: false, Tr("Showing photos with a face that has no name yet"),
+                                            null, Tr("Stop filtering by unnamed faces"), () => ViewModel.UnnamedFacesOnly = false));
         if (ViewModel.SelectedPlace is { } place)
             FilterBadges.Children.Add(Badge(place.IsNoPlace ? Tr("Unknown place") : place.City ?? place.Country!, false, outlined: false,
                                             place.IsNoPlace ? Tr("Showing photos without place names") : Tr("Showing photos from {0}", place.City ?? place.Country),

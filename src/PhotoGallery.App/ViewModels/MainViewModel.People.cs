@@ -396,6 +396,17 @@ public sealed partial class MainViewModel
 
     public Task<IReadOnlyList<FoundFace>> GetFacesAsync(string path) => Task.Run(() => _index.GetFaces(path));
 
+    /// <summary>
+    /// The photos in the folder shown (or the whole library) that haven't been looked at for faces yet, so
+    /// their faces can't count for the unnamed faces filter.
+    /// </summary>
+    public async Task<IReadOnlyList<PhotoItemViewModel>> NotFaceScannedPhotosAsync()
+    {
+        var query = new PhotoQuery { Folder = SelectedFolder?.FullPath, NotFaceScanned = true };
+        var photos = await Task.Run(() => _index.Search(query));
+        return [.. photos.Select(NewPhotoItem)];
+    }
+
     public Task<bool> IsFaceScannedAsync(string path) => Task.Run(() => _index.GetFaceScanned([path]).Count > 0);
 
     /// <summary>

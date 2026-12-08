@@ -38,7 +38,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private bool _flaggedOnly;
     private MediaKind _media;
     private bool _withoutTags;
-    private bool _withoutPeople;
+    private bool _unnamedFacesOnly;
     private bool _withoutLocation;
     private bool _hasReadOnlyPhotos;
     private DateTimeOffset? _takenFrom;
@@ -484,13 +484,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>Shows only photos with nobody named in them.</summary>
-    public bool WithoutPeople
+    /// <summary>
+    /// Shows only photos with a face that has no name yet, even when others on them are named. Photos without
+    /// faces (landscapes) and hidden faces don't count, so what is left is still to do.
+    /// </summary>
+    public bool UnnamedFacesOnly
     {
-        get => _withoutPeople;
+        get => _unnamedFacesOnly;
         set
         {
-            if (SetProperty(ref _withoutPeople, value))
+            if (SetProperty(ref _unnamedFacesOnly, value))
                 _ = SearchAsync();
         }
     }
@@ -544,7 +547,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         (string.IsNullOrWhiteSpace(SearchText) ? 0 : 1) + SelectedTags.Count + SelectedPeople.Count +
         (MinRating > 0 || UnratedOnly ? 1 : 0) + (FlaggedOnly ? 1 : 0) + (RejectedOnly ? 1 : 0) + (_selectedCamera is null ? 0 : 1) + (_media == MediaKind.All ? 0 : 1) +
         (TakenFrom is null ? 0 : 1) + (TakenTo is null ? 0 : 1) +
-        (WithoutTags ? 1 : 0) + (WithoutPeople ? 1 : 0) + (WithoutLocation ? 1 : 0) + (WithoutDate ? 1 : 0) + (DamagedOnly ? 1 : 0) + (QualityHintsOnly ? 1 : 0) + (SelectedPlace is null ? 0 : 1) +
+        (WithoutTags ? 1 : 0) + (UnnamedFacesOnly ? 1 : 0) + (WithoutLocation ? 1 : 0) + (WithoutDate ? 1 : 0) + (DamagedOnly ? 1 : 0) + (QualityHintsOnly ? 1 : 0) + (SelectedPlace is null ? 0 : 1) +
         (OnGoogleOnly || NotOnGoogleOnly ? 1 : 0) + (OnOneDriveOnly || NotOnOneDriveOnly ? 1 : 0) + (_similarTo is null ? 0 : 1);
 
     /// <summary>
@@ -711,7 +714,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             RejectedOnly = RejectedOnly,
             Media = _media,
             WithoutTags = WithoutTags,
-            WithoutPeople = WithoutPeople,
+            WithUnnamedFaces = UnnamedFacesOnly,
             WithoutLocation = WithoutLocation,
             WithoutDate = WithoutDate,
             DamagedOnly = DamagedOnly,
