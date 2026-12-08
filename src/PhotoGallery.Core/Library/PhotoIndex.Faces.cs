@@ -344,9 +344,45 @@ public sealed partial class PhotoIndex
                 while (r.Read())
                     photos.Add(r.GetInt64(0));
             }
+            MergeDuplicateFaces(tx);
             foreach (var id in photos)
                 LinkFaces(id, ReadPeople(id, tx), tx);
             tx.Commit();
+        }
+    }
+
+    /// <summary>
+    /// Takes out faces found twice on a photo (a tighter and a looser box of one face, from scans before
+    /// 2026-12-08), keeping the one shown, named or surest, with the names said not to be either of them.
+    /// </summary>
+    private void MergeDuplicateFaces(SqliteTransaction tx)
+    {
+        var faces = new List<(long Id, long Photo, FaceBox Box, float Score, bool Named, bool Hidden, string? Rejected)>();
+        using (var cmd = _connection.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = "SELECT id, photo_id, x, y, w, h, score, person IS NOT NULL, ignored, rejected FROM faces;";
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                faces.Add((r.GetInt64(0), r.GetInt64(1), new FaceBox(r.GetDouble(2), r.GetDouble(3), r.GetDouble(4), r.GetDouble(5)),
+                           (float)r.GetDouble(6), r.GetInt64(7) != 0, r.GetInt64(8) != 0, r.IsDBNull(9) ? null : r.GetString(9)));
+            }
+        }
+
+        foreach (var photo in faces.GroupBy(f => f.Photo).Where(g => g.Count() > 1))
+        {
+            var duplicates = FaceDuplicates.Find(photo, f => f.Box, f => f.Hidden, f => f.Named, f => f.Score);
+            foreach (var keep in duplicates.GroupBy(d => d.Keep.Id))
+            {
+                var kept = keep.First().Keep;
+                var rejected = Split(kept.Rejected).Concat(keep.SelectMany(d => Split(d.Drop.Rejected)))
+                    .Distinct(StringComparer.CurrentCultureIgnoreCase).ToList();
+                if (rejected.Count > 0)
+                    Run(tx, "UPDATE faces SET rejected = $rejected WHERE id = $face;", ("$rejected", string.Join('\u001f', rejected)), ("$face", kept.Id));
+                foreach (var (drop, _) in keep)
+                    Run(tx, "DELETE FROM faces WHERE id = $face;", ("$face", drop.Id));
+            }
         }
     }
 

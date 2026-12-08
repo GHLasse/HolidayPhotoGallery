@@ -32,6 +32,19 @@ public readonly record struct FaceBox(double X, double Y, double Width, double H
         return smaller <= 0 ? 0 : Intersection(other) / smaller;
     }
 
+    /// <summary>
+    /// Whether the two boxes are centred on about the same spot and neither is more than
+    /// <paramref name="sizeRatio"/> times the other's area: two boxes drawn around one face, one tight and one
+    /// loose or shifted a little, rather than two faces side by side, whose centres lie about a face apart.
+    /// </summary>
+    public bool CentredOn(FaceBox other, double sizeRatio)
+    {
+        if (Area <= 0 || other.Area <= 0 || Math.Max(Area, other.Area) > sizeRatio * Math.Min(Area, other.Area))
+            return false;
+        var larger = Area >= other.Area ? this : other;
+        return Math.Abs(CenterX - other.CenterX) <= 0.3 * larger.Width && Math.Abs(CenterY - other.CenterY) <= 0.3 * larger.Height;
+    }
+
     /// <summary>Intersection over union, 0 to 1.</summary>
     public double IoU(FaceBox other)
     {

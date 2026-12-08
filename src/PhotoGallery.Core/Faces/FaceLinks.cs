@@ -21,22 +21,26 @@ public static class FaceLinks
     }
 
     /// <summary>
-    /// The people of a photo after naming one face: anyone already on that face is replaced, and a
-    /// box-less tag of the same person (Windows Live Photo Gallery) is dropped now that the face is known.
+    /// The people of a photo after naming one face: anyone already on that face is replaced, and any other tag of
+    /// the same person is dropped now that their face is known: a box-less one (Windows Live Photo Gallery) or a
+    /// second box around the same face drawn by another program, which would show them twice (Lasse, 2026-12-08).
     /// </summary>
     public static IReadOnlyList<PersonTag> Name(IReadOnlyList<PersonTag> people, FaceBox face, string name)
     {
         var result = people
             .Where(p => Match(p.Box, face) == 0)
-            .Where(p => !(p.Name.Equals(name, StringComparison.CurrentCultureIgnoreCase) && p.Box.Area > 0.9))
+            .Where(p => !p.Name.Equals(name.Trim(), StringComparison.CurrentCultureIgnoreCase))
             .ToList();
         result.Add(new PersonTag(name.Trim(), face));
         return result;
     }
 
-    /// <summary>The people of a photo after taking the name off one face.</summary>
-    public static IReadOnlyList<PersonTag> Unname(IReadOnlyList<PersonTag> people, FaceBox face) =>
-        people.Where(p => Match(p.Box, face) == 0).ToList();
+    /// <summary>The people of a photo after taking the name off one face, with any other tag of that person.</summary>
+    public static IReadOnlyList<PersonTag> Unname(IReadOnlyList<PersonTag> people, FaceBox face)
+    {
+        var names = people.Where(p => Match(p.Box, face) > 0).Select(p => p.Name).ToList();
+        return people.Where(p => Match(p.Box, face) == 0 && !names.Contains(p.Name, StringComparer.CurrentCultureIgnoreCase)).ToList();
+    }
 
     /// <summary>
     /// How well a person's box in the file fits a found face, 0 when it is not that face. Programs draw face
@@ -50,6 +54,10 @@ public static class FaceLinks
         if (iou > 0.3)
             return iou;
         var inside = face.Area <= 0 ? 0 : person.Overlap(face) * Math.Min(person.Area, face.Area) / face.Area;
-        return inside >= 0.7 && person.Area <= face.Area * 6 ? Math.Max(iou, 0.3) : 0;
+        if (inside >= 0.7 && person.Area <= face.Area * 6)
+            return Math.Max(iou, 0.3);
+        // A box centred on the face but drawn tighter (phones and Google mark only eyes to mouth) or a little
+        // shifted (hair above, chin below) is that face too, so one face does not show up twice (Lasse, 2026-12-08).
+        return person.Area <= 0.9 && person.CentredOn(face, 8) ? Math.Max(iou, 0.3) : 0;
     }
 }
