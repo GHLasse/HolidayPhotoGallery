@@ -34,7 +34,7 @@ public sealed partial class MainWindow
     // On until switched off; then 360° photos open flat for the rest of the session.
     private bool _lookAround = true;
     private int _panoPicture;
-    private double _panoYaw, _panoPitch, _panoFov = PanoStartFov, _panoStartYaw;
+    private double _panoYaw, _panoPitch, _panoFov = PanoStartFov, _panoStartYaw, _panoStartPitch, _panoStartFov = PanoStartFov;
     private Windows.Foundation.Point? _panoDrag;
 
     private bool PanoramaShown => ViewerPano.Visibility == Visibility.Visible;
@@ -84,7 +84,8 @@ public sealed partial class MainWindow
         }
     }
 
-    /// <summary>After a photo is shown: a 360° photo is wrapped around unless Look around is off or an edit runs.</summary>
+    /// <summary>After a photo is shown: a 360° photo is wrapped around unless Look around is off or an edit runs (a narrow
+    /// phone panorama stays flat until Look around is pressed).</summary>
     private void OfferPanorama(PhotoItemViewModel item, int version)
     {
         ViewerLookAroundButton.IsChecked = item.IsPanorama && _lookAround;
@@ -92,16 +93,26 @@ public sealed partial class MainWindow
             _ = ShowPanoramaAsync(item, version);
     }
 
-    private async Task ShowPanoramaAsync(PhotoItemViewModel item, int version)
+    /// <param name="asked">Look around was pressed for this photo: a narrow phone panorama is wrapped too.</param>
+    private async Task ShowPanoramaAsync(PhotoItemViewModel item, int version, bool asked = false)
     {
         try
         {
             ViewerProgress.IsActive = true;
+            var layout = await ViewModel.ReadPanoramaLayoutAsync(item.Path);
+            if (layout.OpensFlat && !asked)
+            {
+                // A wide phone panorama stays flat; Look around is there to wrap it.
+                if (version == _viewerLoadVersion)
+                {
+                    ViewerProgress.IsActive = false;
+                    ViewerLookAroundButton.IsChecked = false;
+                }
+                return;
+            }
             await StartPanoAsync();
-            var layoutTask = ViewModel.ReadPanoramaLayoutAsync(item.Path);
             var pixels = await ImageLoader.DecodePixelsAsync(item.Path, PanoMaxSize);
             var jpeg = await ImageEncoder.EncodeJpegAsync(pixels, (uint)pixels.Width, (uint)pixels.Height);
-            var layout = await layoutTask;
             if (version != _viewerLoadVersion || IsEditing || !_lookAround)
             {
                 if (version == _viewerLoadVersion)
@@ -119,8 +130,8 @@ public sealed partial class MainWindow
             if (version != _viewerLoadVersion)
                 return;
 
-            _panoStartYaw = layout.StartHeading;
-            (_panoYaw, _panoPitch, _panoFov) = (_panoStartYaw, 0, PanoStartFov);
+            (_panoStartYaw, _panoStartPitch, _panoStartFov) = (layout.StartYaw, layout.StartPitch, layout.StartFov(PanoStartFov, PanoMinFov));
+            (_panoYaw, _panoPitch, _panoFov) = (_panoStartYaw, _panoStartPitch, _panoStartFov);
             ViewerPano.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new
             {
                 type = "image",
@@ -192,7 +203,7 @@ public sealed partial class MainWindow
         if (!on)
             HidePanorama();
         else if (ViewerItem is { IsPanorama: true } item)
-            _ = ShowPanoramaAsync(item, _viewerLoadVersion);
+            _ = ShowPanoramaAsync(item, _viewerLoadVersion, asked: true);
     }
 
     /// <summary>Starting an edit shows the photo flat: the edit tools work on the flat picture.</summary>
@@ -241,7 +252,7 @@ public sealed partial class MainWindow
 
     private void ViewerPano_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
-        (_panoYaw, _panoPitch, _panoFov) = (_panoStartYaw, 0, PanoStartFov);
+        (_panoYaw, _panoPitch, _panoFov) = (_panoStartYaw, _panoStartPitch, _panoStartFov);
         SendPanoView();
         e.Handled = true;
     }

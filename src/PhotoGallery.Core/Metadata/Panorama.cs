@@ -16,6 +16,42 @@ public sealed record PanoramaLayout(double Left, double Top, double Width, doubl
 
     /// <summary>The picture goes all the way round, so its left and right edges meet.</summary>
     public bool WrapsAround => Width >= 0.999;
+
+    /// <summary>
+    /// A phone's wide panorama that covers less than half the way round (under 180°) opens flat: looking around
+    /// would show little more than the photo itself, with empty sphere on all sides. Look around still shows it.
+    /// </summary>
+    public bool OpensFlat => Width < 0.5;
+
+    /// <summary>
+    /// Which way to look first, in degrees from the middle of the whole sphere (turning right is positive). The
+    /// photo's own start view when it falls on the picture; otherwise the middle of the picture, so a partial
+    /// panorama never opens on empty sphere (a Pixel panorama counts its start view from the left edge instead).
+    /// </summary>
+    public double StartYaw
+    {
+        get
+        {
+            var heading = Normalize(StartHeading);
+            if (WrapsAround)
+                return heading;
+            var middle = (Left + Width / 2 - 0.5) * 360;
+            var offset = Normalize(heading - middle);
+            return Math.Abs(offset) <= Width * 180 ? heading : Normalize(middle);
+        }
+    }
+
+    /// <summary>How far up to look first, in degrees: the middle of the picture (level for a whole sphere).</summary>
+    public double StartPitch => Math.Clamp((0.5 - (Top + Height / 2)) * 180, -90, 90);
+
+    /// <summary>How much to see first (degrees, top to bottom): no more than the picture is high, so it fills the view.</summary>
+    public double StartFov(double usual, double smallest) => Math.Max(smallest, Math.Min(usual, Height * 180));
+
+    private static double Normalize(double degrees)
+    {
+        var d = degrees % 360;
+        return d > 180 ? d - 360 : d <= -180 ? d + 360 : d;
+    }
 }
 
 /// <summary>360° photos (L-9): photo spheres from phones (Google Camera, Samsung) and 360° cameras (Ricoh Theta, Insta360).</summary>
