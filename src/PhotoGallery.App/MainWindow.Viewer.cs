@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using PhotoGallery.App.Imaging;
 using PhotoGallery.App.ViewModels;
+using PhotoGallery.Core.Viewing;
 using Windows.Foundation;
 
 namespace PhotoGallery.App;
@@ -78,6 +79,17 @@ public sealed partial class MainWindow
     {
         ViewerTopBar.Opacity = ViewerPreviousButton.Opacity = ViewerNextButton.Opacity = opacity;
         ViewerStrip.Opacity = opacity;
+    }
+
+    /// <summary>
+    /// The arrows beside the photo show only where there is a photo to go to: none back at the first photo of the
+    /// folder or album, none on at the last (Lasse 2026-12-08: there it did nothing but confuse).
+    /// </summary>
+    private void UpdateViewerArrows()
+    {
+        var count = _viewerItems.Count;
+        ViewerPreviousButton.Visibility = Filmstrip.ShowsPrevious(count, _viewerIndex) ? Visibility.Visible : Visibility.Collapsed;
+        ViewerNextButton.Visibility = Filmstrip.ShowsNext(count, _viewerIndex) ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>Where the tile's thumbnail is on screen, relative to the window's content.</summary>
@@ -268,14 +280,38 @@ public sealed partial class MainWindow
     // The tile marked as the one on show: a ring in the accent colour, the others fade back.
     private PhotoItemViewModel? _stripCurrent;
 
+    // The stretch of photos the strip holds (Core Filmstrip): never the whole folder or library, which made the
+    // strip so long that Windows stopped clipping it and its tiles drew over the Edit pane (Lasse 2026-12-02/08).
+    private List<PhotoItemViewModel> _stripItems = [];
+    private List<PhotoItemViewModel>? _stripSource;
+    private int _stripStart;
+
+    // Where the photo on show sits in the strip.
+    private int StripIndex => _viewerIndex - _stripStart;
+
     private void SyncViewerStrip()
     {
         _syncingStrip = true;
         try
         {
-            if (!ReferenceEquals(ViewerStrip.ItemsSource, _viewerItems))
-                ViewerStrip.ItemsSource = _viewerItems;
-            ViewerStrip.SelectedIndex = _viewerIndex;
+            var count = _viewerItems.Count;
+            var start = Filmstrip.Start(count, _viewerIndex, ReferenceEquals(_stripSource, _viewerItems) ? _stripStart : -1);
+            var length = Filmstrip.Length(count, start);
+            var same = ReferenceEquals(_stripSource, _viewerItems) && start == _stripStart && length == _stripItems.Count
+                       && ReferenceEquals(ViewerStrip.ItemsSource, _stripItems)
+                       && (length == 0 || (ReferenceEquals(_stripItems[0], _viewerItems[start])
+                                           && ReferenceEquals(_stripItems[^1], _viewerItems[start + length - 1])
+                                           && (StripIndex is < 0 || StripIndex >= length
+                                               || ReferenceEquals(_stripItems[_viewerIndex - start], _viewerItems[_viewerIndex]))));
+            if (!same)
+            {
+                _stripSource = _viewerItems;
+                _stripStart = start;
+                _stripItems = _viewerItems.GetRange(start, length);
+                ViewerStrip.ItemsSource = _stripItems;
+            }
+            ViewerStrip.SelectedIndex = StripIndex;
+            UpdateViewerArrows();
             if (_stripCurrent is { } previous && !ReferenceEquals(previous, ViewerItem))
                 previous.IsViewerCurrent = false;
             _stripCurrent = ViewerItem;
@@ -342,9 +378,9 @@ public sealed partial class MainWindow
 
     private void ViewerStrip_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_syncingStrip || ViewerStrip.SelectedIndex < 0 || ViewerStrip.SelectedIndex == _viewerIndex)
+        if (_syncingStrip || ViewerStrip.SelectedIndex < 0 || ViewerStrip.SelectedIndex == StripIndex)
             return;
-        _ = GoToViewerPhotoAsync(ViewerStrip.SelectedIndex);
+        _ = GoToViewerPhotoAsync(_stripStart + ViewerStrip.SelectedIndex);
     }
 
     // ---- Details or map beside the viewer ----
@@ -412,9 +448,10 @@ public sealed partial class MainWindow
     }
 
     /// <summary>
-    /// Nothing in the viewer may draw past its own edges onto the pane beside it (Lasse 2026-12-02: the filmstrip lay
-    /// under the Edit pane's Save and Undo). WinUI doesn't clip a panel's children by itself, and the photo and the strip's
-    /// tiles also glide on the GPU from where they were before the pane came; so the viewer is cut off at its edges.
+    /// Nothing in the viewer may draw past its own edges onto the pane beside it: the photo and the strip's tiles glide
+    /// on the GPU from where they were before the pane came, so the viewer is cut off at its edges. (The filmstrip over
+    /// the Edit pane's Save and Undo, Lasse 2026-12-02/08, was something else: a strip of the whole library, too long
+    /// for Windows to clip at all; see Core Filmstrip.)
     /// </summary>
     private void ViewerLayer_SizeChanged(object sender, SizeChangedEventArgs e) => ClipViewerLayer();
 

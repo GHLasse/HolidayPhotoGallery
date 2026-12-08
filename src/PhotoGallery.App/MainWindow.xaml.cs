@@ -1632,7 +1632,7 @@ public sealed partial class MainWindow : Window
         {
             // The filmstrip goes back to the photo still being edited.
             _syncingStrip = true;
-            ViewerStrip.SelectedIndex = _viewerIndex;
+            ViewerStrip.SelectedIndex = StripIndex;
             _syncingStrip = false;
             return;
         }
