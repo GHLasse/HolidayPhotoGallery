@@ -37,6 +37,9 @@ public static class PhotoMover
 
     private static string TransferTo(string path, string target, bool copy)
     {
+        // Sidecar files (IMG_1.jpg.xmp, IMG_1.xmp, IMG_1.aae) go along, found before the photo leaves its folder.
+        var companion = SupportedFormats.CompanionVideoOf(path);
+        var sidecars = Sidecars(path).Where(s => !string.Equals(s.Path, companion, StringComparison.OrdinalIgnoreCase)).ToList();
         if (copy)
         {
             // A copy is a new file to Windows: it keeps the photo's creation date (D-4), as a move does.
@@ -46,16 +49,20 @@ public static class PhotoMover
         else
             File.Move(path, target);
         EditHistory.Transfer(path, target, copy);
-        // A video's details in its sidecar go along.
-        if (SupportedFormats.MetadataTarget(path) is var sidecar && sidecar != path && File.Exists(sidecar) && !File.Exists(target + ".xmp"))
+        // A video's details in its sidecar go along, and so do a photo's sidecars from other apps; one already
+        // there under the new name is never overwritten.
+        foreach (var (sidecar, final) in sidecars)
         {
+            var sidecarTarget = final(target);
+            if (!File.Exists(sidecar) || File.Exists(sidecarTarget))
+                continue;
             if (copy)
-                File.Copy(sidecar, target + ".xmp");
+                File.Copy(sidecar, sidecarTarget);
             else
-                File.Move(sidecar, target + ".xmp");
+                File.Move(sidecar, sidecarTarget);
         }
         // A Live Photo's video goes with its photo, under the photo's new name.
-        if (SupportedFormats.CompanionVideoOf(path) is { } video)
+        if (companion is { } video)
         {
             var videoTarget = Path.ChangeExtension(target, Path.GetExtension(video));
             if (!File.Exists(videoTarget))
