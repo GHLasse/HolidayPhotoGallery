@@ -5,6 +5,7 @@ using PhotoGallery.App.Controls;
 using PhotoGallery.App.Imaging;
 using PhotoGallery.App.ViewModels;
 using PhotoGallery.Core.Editing;
+using PhotoGallery.Core.Library;
 using static PhotoGallery.Core.Localization.Strings;
 
 namespace PhotoGallery.App;
@@ -229,7 +230,7 @@ public sealed partial class MainWindow
             {
                 if (cancel.IsCancellationRequested)
                     return;
-                RetouchHint.Text = Tr("Checking eye {0} of {1}…", k + 1, eyes.Count);
+                RetouchHint.Text = ProgressLabel.Of(Tr("Checking eyes"), k + 1, eyes.Count);
                 var eye = eyes[k];
                 if (await Task.Run(() => Retouch.Apply(picture.Pixels, picture.Width, picture.Height, [eye], null)) > 0)
                     fixedEyes.Add(eye);

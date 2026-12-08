@@ -1,5 +1,6 @@
 using PhotoGallery.Core.Editing;
 using PhotoGallery.Core.ExifTool;
+using PhotoGallery.Core.Library;
 using PhotoGallery.Core.Metadata;
 using static PhotoGallery.Core.Localization.Strings;
 
@@ -73,7 +74,7 @@ public sealed partial class MainViewModel
                 if (_stopRequested)
                     break; // Stop in the progress details: what is done stays done
                 var item = items[i];
-                StatusText = Tr("Moving {0:N0} of {1:N0} photos to the Recycle Bin…", i + 1, items.Count);
+                StatusText = ProgressLabel.Of(Tr("Moving photos to the Recycle Bin"), i + 1, items.Count);
                 try
                 {
                     await Task.Run(() =>

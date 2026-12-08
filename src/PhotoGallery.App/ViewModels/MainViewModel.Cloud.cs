@@ -254,7 +254,7 @@ public sealed partial class MainViewModel
             // The dates first ("Keep all dates in sync"), so the service sorts the photos by the date taken.
             UploadText = Tr("Checking the dates before the upload…");
             datesSynced = await SyncDatesBeforeSendingAsync(groups.SelectMany(g => g.Photos).Select(p => p.Path).ToList(), cancel.Token);
-            UploadText = Tr("Uploading to {0}: 0 of {1}…", name, total);
+            UploadText = ProgressLabel.Of(Tr("Uploading to {0}", name), 0, total);
             using (cloud as IDisposable)
             {
                 var roots = _settings.Folders.ToList();
@@ -264,7 +264,7 @@ public sealed partial class MainViewModel
                     var before = done;
                     var progress = new Progress<UploadProgress>(p =>
                     {
-                        UploadText = Tr("Uploading to {0}: {1} of {2}…", name, before + list.Count - p.Total + p.Done, total);
+                        UploadText = ProgressLabel.Of(Tr("Uploading to {0}", name), before + list.Count - p.Total + p.Done, total);
                         // Each batch shows its marks at once, not only when the whole upload is through.
                         if (p.NewlyUploaded is { Count: > 0 } newly)
                             MarkUploaded(service, newly, true);

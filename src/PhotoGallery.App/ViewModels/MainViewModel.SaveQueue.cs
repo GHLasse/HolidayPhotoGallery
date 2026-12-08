@@ -71,9 +71,11 @@ public sealed partial class MainViewModel
         try
         {
             var sideBySide = _exifTool is null ? 1 : BatchWriter.SideBySide(_exifTool);
+            var saved = 0;
             while (_saveQueue.TakeBatch(BatchWriter.GroupSize(sideBySide)) is { Count: > 0 } group)
             {
-                ShowBackground("saving", Tr("Saving details: {0:N0} to go", _saveQueue.Count + group.Count));
+                ShowBackground("saving", ProgressLabel.Of(Tr("Saving details"), JobProgress.FromLeft(saved, _saveQueue.Count + group.Count)));
+                saved += group.Count;
                 IReadOnlyList<WriteResult> results;
                 if (_metadata is not null && _indexer is not null)
                 {

@@ -61,7 +61,7 @@ public sealed partial class MainViewModel
                     Inform(Tr("Stopped looking for duplicates. The next search goes on where this one stopped."));
                     return null;
                 }
-                StatusText = Tr("Fingerprinting photos to find duplicates: {0:N0} of {1:N0}", taken + 1, todo.Count);
+                StatusText = ProgressLabel.Of(Tr("Fingerprinting photos to find duplicates"), taken + 1, todo.Count);
                 var (hash, look) = await Task.Run(() => HashOf(path));
                 known[path] = hash;
                 if (look is { } l)
@@ -221,8 +221,7 @@ public sealed partial class MainViewModel
                 var n = 0;
                 foreach (var path in todo)
                 {
-                    ShowBackground("hashes", Tr("Fingerprinting photos to find duplicates: {0:N0} of {1:N0}",
-                                                Math.Min(progress.Done + ++n, progress.Total), progress.Total));
+                    ShowBackground("hashes", ProgressLabel.Of(Tr("Fingerprinting photos to find duplicates"), progress.Done + ++n, progress.Total));
                     // One photo at a time among all the background jobs, and only while the user isn't busy (BackgroundTurnAsync).
                     using var turn = await BackgroundTurnAsync(() => _findingDuplicates);
                     if (!Fingerprinting)

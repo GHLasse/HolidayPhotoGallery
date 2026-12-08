@@ -53,7 +53,7 @@ public sealed partial class MainViewModel
                 if (_stopRequested)
                     break; // what is downloaded stays
                 var photo = photos[i];
-                StatusText = Tr("Downloading {0:N0} of {1:N0}…", i + 1, photos.Count);
+                StatusText = ProgressLabel.Of(Tr("Downloading photos"), i + 1, photos.Count);
                 // A photo page the scan didn't get to: its large photo is looked up first, not the preview taken.
                 if (photo.PhotoPage is not null)
                 {

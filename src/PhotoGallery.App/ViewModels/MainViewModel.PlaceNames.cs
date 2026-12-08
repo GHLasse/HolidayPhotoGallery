@@ -27,6 +27,7 @@ public sealed partial class MainViewModel
         _placesInBackground = true;
         var failed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var named = 0;
+        var done = 0;
         try
         {
             App.Trace($"Place names in the background: {await Task.Run(_index.CountLocatedWithoutPlace)} photo(s) with a position and no place");
@@ -41,7 +42,7 @@ public sealed partial class MainViewModel
                 var n = 0;
                 foreach (var (path, position) in todo)
                 {
-                    ShowBackground("places", Tr("Adding place names: {0:N0} to go", Math.Max(1, waiting - failed.Count - n++)));
+                    ShowBackground("places", ProgressLabel.Of(Tr("Adding place names"), JobProgress.FromLeft(done++, waiting - failed.Count - n++)));
                     // Waits while the user is busy; the turn isn't held, as this mostly waits for the internet (BackgroundTurnAsync).
                     (await BackgroundTurnAsync()).Dispose();
                     if (!_settings.AddPlaceNamesAutomatically)
@@ -193,7 +194,7 @@ public sealed partial class MainViewModel
             }
 
             var progress = new Progress<(int Done, int Total)>(p =>
-                StatusText = Tr("Looking up place {0:N0} of {1:N0}…", p.Done, p.Total));
+                StatusText = ProgressLabel.Of(Tr("Looking up places"), p.Done, p.Total));
             Dictionary<string, PlaceName> plan;
             try
             {
@@ -210,7 +211,7 @@ public sealed partial class MainViewModel
             {
                 if (_stopRequested)
                     break; // what is done stays done
-                StatusText = Tr("Writing place names into {0:N0} of {1:N0} photos…", ++i, plan.Count);
+                StatusText = ProgressLabel.Of(Tr("Writing place names"), ++i, plan.Count);
                 try
                 {
                     await _metadata.WriteAsync(path, new MetadataChanges { Place = place });
@@ -260,7 +261,7 @@ public sealed partial class MainViewModel
             for (var i = 0; i < changed.Count; i++)
             {
                 var (path, before, after) = changed[i];
-                StatusText = Tr("Putting the place names back in {0:N0} of {1:N0} photos…", i + 1, changed.Count);
+                StatusText = ProgressLabel.Of(Tr("Putting the place names back"), i + 1, changed.Count);
                 try
                 {
                     if ((await _metadata.ReadAsync(path)).Place != after)
