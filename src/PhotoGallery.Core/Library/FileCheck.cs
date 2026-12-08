@@ -25,6 +25,12 @@ public enum FileHealth
     /// but ExifTool goes by the name and refuses to save details into it.
     /// </summary>
     Misnamed = 4,
+
+    /// <summary>
+    /// The picture is fine, but the XMP details stored in it (tags, rating, people…) are broken, e.g. cut off by an
+    /// interrupted save: ExifTool reads none of them and refuses to save details (see <see cref="Metadata.XmpMend"/>).
+    /// </summary>
+    BrokenDetails = 5,
 }
 
 /// <summary>
@@ -36,9 +42,13 @@ public static class FileCheck
 {
     /// <summary>
     /// Raised when the check learns to find more: files checked at a lower level are checked again (2: JPEG
-    /// picture data, 3: names claiming the wrong format, 4: broken or turned thumbnails, see <see cref="PreviewCheck"/>).
+    /// picture data, 3: names claiming the wrong format, 4: broken or turned thumbnails, see <see cref="PreviewCheck"/>,
+    /// 5: broken XMP details in JPEGs).
     /// </summary>
-    public const int Level = 4;
+    public const int Level = 5;
+
+    /// <summary>Whether the picture itself is complete: nothing is wrong, or only the details stored beside it.</summary>
+    public static bool PictureIsWhole(FileHealth health) => health is FileHealth.Whole or FileHealth.BrokenDetails;
 
     public static FileHealth Check(string path)
     {
@@ -54,14 +64,18 @@ public static class FileCheck
         if (misnamed)
             extension = real!;
         stream.Position = 0;
-        var health = CheckStructure(stream, extension);
+        var health = CheckStructure(stream, extension, out var brokenDetails);
         if (health == FileHealth.Whole && extension is ".jpg" or ".jpeg" or ".jpe")
         {
             stream.Position = 0;
             if (JpegScan.Check(stream) is { Damaged: true })
                 health = FileHealth.Garbled;
         }
-        return health == FileHealth.Whole && misnamed ? FileHealth.Misnamed : health;
+        // Damage to the picture matters most, then a wrong name (which must be fixed before details can be saved).
+        return health != FileHealth.Whole ? health
+            : misnamed ? FileHealth.Misnamed
+            : brokenDetails ? FileHealth.BrokenDetails
+            : health;
     }
 
     /// <summary>Whether the file's name claims another format than its first bytes, damaged or not.</summary>
@@ -119,8 +133,9 @@ public static class FileCheck
         return Path.GetFileNameWithoutExtension(path) + real;
     }
 
-    private static FileHealth CheckStructure(Stream stream, string extension)
+    private static FileHealth CheckStructure(Stream stream, string extension, out bool brokenDetails)
     {
+        brokenDetails = false;
         var head = new byte[Math.Min(4096, stream.Length)];
         stream.ReadExactly(head);
         if (head.Length == 0 || head.All(b => b == 0) || head.All(b => b == 0xFF))
@@ -128,7 +143,7 @@ public static class FileCheck
         stream.Position = 0;
         return extension switch
         {
-            ".jpg" or ".jpeg" or ".jpe" => CheckJpeg(stream),
+            ".jpg" or ".jpeg" or ".jpe" => CheckJpeg(stream, out brokenDetails),
             ".png" => CheckPng(stream),
             ".webp" => CheckRiff(head, stream.Length),
             ".heic" or ".heif" or ".avif" => CheckBoxes(stream),
@@ -138,8 +153,9 @@ public static class FileCheck
 
     // Segments up to the picture data, then the data itself until the end marker (FF D9). Inside the data,
     // FF is followed by 00 (an escaped byte) or a restart marker; other markers end it.
-    private static FileHealth CheckJpeg(Stream s)
+    private static FileHealth CheckJpeg(Stream s, out bool brokenXmp)
     {
+        brokenXmp = false;
         if (s.ReadByte() != 0xFF || s.ReadByte() != 0xD8)
             return FileHealth.Unreadable;
         while (true)
@@ -168,11 +184,29 @@ public static class FileCheck
                 return FileHealth.Unreadable;
             if (s.Position + length - 2 > s.Length)
                 return FileHealth.CutOff;
+            if (marker == 0xE1 && length - 2 > XmpHeader.Length)
+            {
+                // APP1 holds EXIF or XMP; an XMP packet must be readable text.
+                var header = new byte[XmpHeader.Length];
+                s.ReadExactly(header);
+                var rest = length - 2 - header.Length;
+                if (!header.AsSpan().SequenceEqual(XmpHeader))
+                {
+                    s.Seek(rest, SeekOrigin.Current);
+                    continue;
+                }
+                var packet = new byte[rest];
+                s.ReadExactly(packet);
+                brokenXmp |= Metadata.XmpMend.IsBroken(packet);
+                continue;
+            }
             s.Seek(length - 2, SeekOrigin.Current);
             if (marker == 0xDA && !SkipScan(s))
                 return FileHealth.CutOff;
         }
     }
+
+    private static readonly byte[] XmpHeader = "http://ns.adobe.com/xap/1.0/\0"u8.ToArray();
 
     // Reads picture data up to the next marker and leaves the stream just before it; false at the file's end.
     private static bool SkipScan(Stream s)

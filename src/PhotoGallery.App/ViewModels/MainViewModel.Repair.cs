@@ -95,7 +95,7 @@ public sealed partial class MainViewModel
             {
                 try
                 {
-                    return File.Exists(path) && FileCheck.Check(path) == FileHealth.Whole;
+                    return File.Exists(path) && FileCheck.PictureIsWhole(FileCheck.Check(path));
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
@@ -113,7 +113,10 @@ public sealed partial class MainViewModel
         try
         {
             // Checked afresh, and kept in the index so the filters and the bottom bar agree with the wizard.
-            var health = await NoteHealthAsync(item.Path);
+            // Broken details found by a refused save (in any format) stay noted until ExifTool reads the file fine.
+            var before = await Task.Run(() => _index.GetHealth(item.Path));
+            var health = await NoteHealthAsync(item.Path, brokenDetails: before == FileHealth.BrokenDetails);
+            health = await ConfirmBrokenDetailsAsync(item.Path, health);
             DecodedImage? image = null;
             try
             {

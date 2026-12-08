@@ -82,6 +82,21 @@ public sealed partial class PhotoIndex
         }
     }
 
+    /// <summary>What the check last found in the photo's file (and the file not changed since); Whole when not checked.</summary>
+    public FileHealth GetHealth(string path)
+    {
+        lock (_lock)
+        {
+            using var cmd = _connection.CreateCommand();
+            cmd.CommandText = """
+                SELECT c.health FROM file_checks c JOIN main.photos p ON p.id = c.photo_id
+                WHERE p.path = $path AND c.file_mtime = p.file_mtime;
+                """;
+            cmd.Parameters.AddWithValue("$path", path);
+            return cmd.ExecuteScalar() is long value ? (FileHealth)value : FileHealth.Whole;
+        }
+    }
+
     /// <summary>What is wrong with the photo's thumbnail, as last found (and the file not changed since).</summary>
     public PreviewHealth GetPreviewHealth(string path)
     {

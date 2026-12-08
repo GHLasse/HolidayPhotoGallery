@@ -89,6 +89,8 @@ public sealed partial class MainWindow
                             ? Tr("The picture data of this file is damaged, but where it starts can't be seen for sure. Move the line to where the photo starts to look wrong.")
                             : damaged.Health == FileHealth.CutOff
                                 ? Tr("The end of this file is missing, but no lost area shows in the picture. If the photo looks fine, you can stop marking it as damaged; if it looks wrong, replace it with another copy.")
+                            : damaged.Health == FileHealth.BrokenDetails
+                                ? Tr("The picture is fine, but the details stored in this file (XMP: tags, rating, people, caption…) are damaged, for example by a save that was interrupted. Other programs can’t read them either, and changes can’t be saved. Mending keeps everything that can still be read; the picture stays exactly as it is.")
                             : damaged.Health != FileHealth.Whole
                                 ? Tr("The structure of this file is damaged, but no lost area shows in the picture. If the photo looks fine, you can stop marking it as damaged; if it looks wrong, replace it with another copy.")
                                 : Tr("No damage found in this file. If the photo looks wrong anyway, you can replace it with another copy.");
@@ -109,6 +111,8 @@ public sealed partial class MainWindow
         var rename = Way(Tr("Give the file the right extension: {0}", rightName ?? ""), rightName is not null);
         var renameChosen = false;
         var mend = Way(Tr("Mend the file without changing the picture"), damaged.CanMend);
+        var mendDetails = Way(Tr("Mend the details stored in the file"), damaged.Health == FileHealth.BrokenDetails);
+        var mendDetailsChosen = false;
         var fromPreview = Way(Tr("Fill the lost part from the small preview the camera stored in the file"),
                               canFill && damaged.Preview is not null);
         var fromCopy = Way(Tr("Fill the lost part from another copy of this photo"), canFill);
@@ -116,7 +120,7 @@ public sealed partial class MainWindow
         var crop = Way(Tr("Crop the photo to the part that is undamaged"), canFill);
         // The check can flag a file whose picture is fine to the eye; the user has the last word.
         var showFine = damaged.Image is not null && rightName is null &&
-                       (damaged.Health is not (FileHealth.Whole or FileHealth.Misnamed) || thumbnailText is not null);
+                       (damaged.Health is not (FileHealth.Whole or FileHealth.Misnamed or FileHealth.BrokenDetails) || thumbnailText is not null);
         var fine = Way(Tr("The photo looks fine: stop marking it as damaged"), showFine);
         var markFine = false;
 
@@ -169,7 +173,7 @@ public sealed partial class MainWindow
         };
         // The best way that needs no further choice: the preview, a copy found in the library, else cropping. A photo that
         // is fine but for its thumbnail gets the thumbnail renewed.
-        var first = new[] { rightName is null ? null : rename, pictureFine ? renew : null, mend, fromPreview, copyPath is null ? null : fromCopy, crop }.FirstOrDefault(r => r is { IsEnabled: true }) ?? replace;
+        var first = new[] { rightName is null ? null : rename, mendDetails, pictureFine ? renew : null, mend, fromPreview, copyPath is null ? null : fromCopy, crop }.FirstOrDefault(r => r is { IsEnabled: true }) ?? replace;
         first.IsChecked = true;
 
         // AI upscaling (Real-ESRGAN) for the two ways that fill from a smaller picture.
@@ -204,7 +208,7 @@ public sealed partial class MainWindow
                 : "";
             aiDownload.Visibility = aiDownload.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
-        foreach (var way in new[] { rename, renew, mend, fromPreview, fromCopy, replace, crop, fine })
+        foreach (var way in new[] { rename, mendDetails, renew, mend, fromPreview, fromCopy, replace, crop, fine })
             way.Checked += (_, _) => ShowAi();
         useAi.Checked += (_, _) => ShowAi();
         useAi.Unchecked += (_, _) => ShowAi();
@@ -215,6 +219,8 @@ public sealed partial class MainWindow
             choosePage.Children.Add(markRow);
         if (rightName is not null)
             choosePage.Children.Add(rename);
+        if (damaged.Health == FileHealth.BrokenDetails)
+            choosePage.Children.Add(mendDetails);
         if (thumbnailText is not null)
             choosePage.Children.Add(renew);
         if (damaged.CanMend)
@@ -271,14 +277,16 @@ public sealed partial class MainWindow
             DefaultButton = ContentDialogButton.Primary,
         };
         // Renaming and taking off the mark are done at once, so their button names the action instead of "Next".
-        string FirstButtonText() => rename.IsChecked == true ? Tr("Rename") : renew.IsChecked == true ? Tr("Renew")
+        string FirstButtonText() => rename.IsChecked == true ? Tr("Rename") : mendDetails.IsChecked == true ? Tr("Mend")
+                                    : renew.IsChecked == true ? Tr("Renew")
                                     : fine.IsChecked == true ? Tr("Mark as fine") : Tr("Next");
         void ShowAtOnce()
         {
             dialog.PrimaryButtonText = FirstButtonText();
-            saveNote.Visibility = rename.IsChecked == true || renew.IsChecked == true || fine.IsChecked == true ? Visibility.Collapsed : Visibility.Visible;
+            saveNote.Visibility = rename.IsChecked == true || mendDetails.IsChecked == true || renew.IsChecked == true || fine.IsChecked == true
+                ? Visibility.Collapsed : Visibility.Visible;
         }
-        foreach (var way in new[] { rename, renew, mend, fromPreview, fromCopy, replace, crop, fine })
+        foreach (var way in new[] { rename, mendDetails, renew, mend, fromPreview, fromCopy, replace, crop, fine })
             way.Checked += (_, _) => ShowAtOnce();
         ShowAtOnce();
         dialog.Resources["ContentDialogMaxWidth"] = 2.0 * CompareSize + 120;
@@ -292,6 +300,11 @@ public sealed partial class MainWindow
             if (rename.IsChecked == true)
             {
                 renameChosen = true; // the dialog closes and the file is renamed below
+                return;
+            }
+            if (mendDetails.IsChecked == true)
+            {
+                mendDetailsChosen = true; // the dialog closes and the details are mended below
                 return;
             }
             if (renew.IsChecked == true)
@@ -392,6 +405,17 @@ public sealed partial class MainWindow
             // From the grid, the other misnamed photos of the selection get their right extension too.
             var selected = SelectedPhotos;
             await ViewModel.FixMisnamedAsync(selected.Contains(item) ? selected : [item]);
+            await ShowRepairAsync();
+            return;
+        }
+        if (mendDetailsChosen)
+        {
+            // From the grid, the other photos of the selection with broken details are mended too.
+            var selected = SelectedPhotos;
+            var others = selected.Contains(item) ? await ViewModel.BrokenDetailsAmongAsync(selected) : [];
+            ViewerProgress.IsActive = true;
+            await ViewModel.MendDetailsAsync([.. (others.Contains(item) ? others : [item, .. others]).Select(p => p.Path)]);
+            ViewerProgress.IsActive = false;
             await ShowRepairAsync();
             return;
         }

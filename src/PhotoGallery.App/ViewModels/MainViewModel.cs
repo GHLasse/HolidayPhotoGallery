@@ -71,6 +71,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             _exifTool.Trouble += App.Trace;
             _metadata = new PhotoMetadataService(_exifTool);
             _metadata.WrongFormatFound += path => _uiContext?.Post(_ => _ = NoteHealthAsync(path), null);
+            // Noted at once, so the error banner that follows can offer Repair for it.
+            _metadata.BrokenXmpFound += path =>
+            {
+                NoteBrokenDetails(path);
+                _uiContext?.Post(_ => _ = NoteHealthAsync(path, brokenDetails: true), null);
+            };
             // M-6: a save first checks the file is as the index read it; another PC's change is merged in.
             _metadata.BasisFor = path => _index.GetPhoto(path);
             _metadata.ChangedElsewhere += (path, clashes) => _uiContext?.Post(_ => ChangedElsewhere(path, clashes), null);
@@ -213,8 +219,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         get => null;
         set
         {
-            if (!string.IsNullOrEmpty(value))
-                Notify(value, NoticeSeverity.Error);
+            if (string.IsNullOrEmpty(value))
+                return;
+            // Photos whose save failed for broken details get a Repair button on the banner that says so.
+            var broken = TakeBrokenDetails();
+            Notify(value, NoticeSeverity.Error, actions: broken.Count == 0 ? null : [new NoticeAction(Tr("Repair"), () => MendDetailsAsync(broken))]);
         }
     }
 
