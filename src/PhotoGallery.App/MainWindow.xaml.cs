@@ -32,6 +32,8 @@ public sealed partial class MainWindow : Window
     private DecodedImage? _viewerPixels;
     private byte[]? _autoCurve;
     private bool _cropping, _autoLight; // the crop frame and Enhance light, previewed until Save (Edit pane)
+    // The crop kept when the crop tool is put away with Done: fractions of the photo, saved with the edit (3.7).
+    private Rect? _appliedCrop;
 
     public MainWindow()
     {
@@ -1681,7 +1683,7 @@ public sealed partial class MainWindow : Window
 
     // ---- Editing in the viewer: crop and auto adjust, previewed until Save ----
 
-    private bool IsEditing => _cropping || _autoLight || HasPixelChanges;
+    private bool IsEditing => _cropping || _autoLight || _appliedCrop is not null || HasPixelChanges;
 
     private PhotoItemViewModel? ViewerItem => _viewerIndex < _viewerItems.Count ? _viewerItems[_viewerIndex] : null;
 
@@ -1696,6 +1698,14 @@ public sealed partial class MainWindow : Window
             return;
         }
         RecordEditStep("crop", coalesce: false);
+        // Putting the tool away keeps the frame as the crop to save; a new crop, or undoing one, replaces it.
+        if (!on && !_restoringEditStep)
+        {
+            var frame = ViewerCanvas.Crop;
+            _appliedCrop = frame is { Width: < 0.999 } or { Height: < 0.999 } ? frame : null;
+        }
+        else
+            _appliedCrop = null;
         if (on)
             ResetCropRatio(); // before cropping starts, so the new shape is no step of its own
         if (on && ViewerCanvas.IsSplit)
@@ -2396,6 +2406,7 @@ public sealed partial class MainWindow : Window
     private void EndEdit()
     {
         _cropping = false;
+        _appliedCrop = null;
         _autoLight = false;
         ViewerCanvas.IsCropping = false;
         _autoCurve = null;
@@ -2422,7 +2433,7 @@ public sealed partial class MainWindow : Window
             return true;
 
         // A crop that still covers (nearly) the whole photo is no crop.
-        Rect? crop = _cropping ? ViewerCanvas.Crop : null;
+        Rect? crop = _cropping ? ViewerCanvas.Crop : _appliedCrop;
         if (crop is { Width: > 0.999, Height: > 0.999 })
             crop = null;
         var curve = _autoLight ? _autoCurve : null;
