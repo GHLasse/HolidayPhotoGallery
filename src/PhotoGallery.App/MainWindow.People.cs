@@ -146,9 +146,14 @@ public sealed partial class MainWindow
             .OrderBy(f => f.Box.ToUpright(orientation).X)
             .ToList();
         var looked = faces.Count > 0 || await ViewModel.IsFaceScannedAsync(item.Path);
-        // People named in the file whose face was not found (e.g. tagged in Windows Live Photo Gallery).
+        // People named in the file whose face was not found (e.g. tagged in Windows Live Photo Gallery). A name
+        // already on one of the faces is not listed again: a second box of the same person (one program's tight box,
+        // another's loose one) would show their face twice (Lasse, 2026-12-08).
         var withoutFace = item.Photo.People
             .Where(p => !faces.Any(f => f.Person is not null && FaceLinks.PersonFor(f.Box, [p]) is not null))
+            .Where(p => !faces.Any(f => string.Equals(f.Person, p.Name, StringComparison.CurrentCultureIgnoreCase)))
+            .GroupBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
+            .Select(g => g.First())
             .ToList();
         var pictures = new List<byte[]?>();
         foreach (var person in withoutFace)

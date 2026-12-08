@@ -274,13 +274,16 @@ public sealed class FaceAnalyzer : IDisposable
         return nose > 0.1 && nose < 1;
     }
 
-    /// <summary>Keeps the surest of overlapping detections, including a part of a face found inside a whole one.</summary>
+    /// <summary>
+    /// Keeps the surest of the detections of each face: overlapping ones, a part of a face found inside a whole
+    /// one, and a tighter or looser box around the same face from another look (see <see cref="FaceDuplicates"/>).
+    /// </summary>
     internal static List<Candidate> Suppress(IEnumerable<Candidate> candidates)
     {
         var kept = new List<Candidate>();
         foreach (var c in candidates.OrderByDescending(c => c.Score))
         {
-            if (!kept.Any(k => k.Box.IoU(c.Box) > 0.3 || k.Box.Overlap(c.Box) > 0.6))
+            if (!kept.Any(k => FaceDuplicates.SameFace(k.Box, c.Box)))
                 kept.Add(c);
         }
         return kept;

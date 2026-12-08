@@ -51,6 +51,20 @@ public sealed class FaceAnalyzerTests
         Assert.Equal(300, kept[1].X);
     }
 
+    [Fact]
+    public void A_tighter_box_of_the_same_face_from_another_look_is_not_a_second_face()
+    {
+        // Lasse, 2026-12-08: a quarter's look draws a looser box around the same face; the face is kept once.
+        var kept = FaceAnalyzer.Suppress(
+        [
+            new(0.9f, 100, 100, 60, 70, new float[10]),
+            new(0.95f, 84, 70, 100, 120, new float[10], 3),
+            new(0.9f, 170, 100, 60, 70, new float[10]),
+        ]);
+        Assert.Equal([0.95f, 0.9f], kept.Select(k => k.Score));
+        Assert.Equal(170, kept[1].X);
+    }
+
     // Eyes, nose and mouth of an upright 100 px face at (0, 0).
     private static readonly float[] Upright = [30, 40, 70, 40, 50, 60, 35, 80, 65, 80];
 
