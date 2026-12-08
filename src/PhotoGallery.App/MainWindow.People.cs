@@ -245,12 +245,21 @@ public sealed partial class MainWindow
                 _focusNameBoxOf = face.Id;
                 await ViewModel.RejectSuggestionAsync(face, suggestion.Name);
             });
-            content = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 4,
-                Children = { Label(Tr("{0}?", suggestion.Name)), yes, no },
-            };
+            // A grid, not a horizontal StackPanel: a StackPanel offers its children endless width, so a long name
+            // pushed Yes and No past the pane's edge and they were cut off (Lasse, 2026-12-08). Here the name takes
+            // what is left and is shortened with …; the buttons always keep their full size.
+            var question = Label(Tr("{0}?", suggestion.Name));
+            var grid = new Grid { ColumnSpacing = 4, MinWidth = 0 };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            question.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(yes, 1);
+            Grid.SetColumn(no, 2);
+            grid.Children.Add(question);
+            grid.Children.Add(yes);
+            grid.Children.Add(no);
+            content = grid;
             action = FaceMenuButton(face);
         }
         else
@@ -514,7 +523,13 @@ public sealed partial class MainWindow
         return grid;
     }
 
-    private static TextBlock Label(string text) => new() { Text = text, TextTrimming = TextTrimming.CharacterEllipsis };
+    /// <summary>One line of text that is shortened with … when the row is narrow; the whole text then shows as its tooltip.</summary>
+    private static TextBlock Label(string text)
+    {
+        var label = new TextBlock { Text = text, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap };
+        label.IsTextTrimmedChanged += (_, _) => ToolTipService.SetToolTip(label, label.IsTextTrimmed ? text : null);
+        return label;
+    }
 
     private Button IconButton(string glyph, string tooltip, Func<Task> click)
     {
