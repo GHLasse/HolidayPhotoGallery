@@ -132,15 +132,12 @@ public sealed partial class PhotoIndex
     }
 
     /// <summary>
-    /// The SQL condition for photos with more unnamed faces (not hidden) than people named on them without a
-    /// face of their own: a person added to the whole photo, or a box from another program that matched no
-    /// face, is likely one of those faces, so the photo isn't counted as still to do because of them.
+    /// The SQL condition for photos with a face (not hidden) that has no name: the faces the info pane asks
+    /// "Who is this?" for. People named on the photo without a face of their own don't change that (Lasse,
+    /// 2026-12-08: they hid photos that still had a face to name).
     /// </summary>
-    internal const string UnnamedFacesCondition = """
-        ((SELECT COUNT(*) FROM faces f WHERE f.photo_id = p.id AND f.ignored = 0 AND f.person IS NULL)
-          > (SELECT COUNT(DISTINCT pp.name) FROM photo_people pp WHERE pp.photo_id = p.id
-             AND NOT EXISTS (SELECT 1 FROM faces nf WHERE nf.photo_id = p.id AND nf.person = pp.name)))
-        """;
+    internal const string UnnamedFacesCondition =
+        "EXISTS (SELECT 1 FROM faces f WHERE f.photo_id = p.id AND f.ignored = 0 AND f.person IS NULL)";
 
     public FoundFace? GetFace(long id) => QueryFaces("f.id = $face", ("$face", id)).FirstOrDefault();
 
