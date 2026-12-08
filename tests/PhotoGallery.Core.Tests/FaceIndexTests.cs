@@ -344,4 +344,57 @@ public sealed class FaceIndexTests : IAsyncLifetime
         Assert.Equal(["Opa"], FaceLinks.Unname(named, face).Select(p => p.Name));
         Assert.Null(FaceLinks.PersonFor(new FaceBox(0.3, 0.3, 0.1, 0.1), [new("Oma", new FaceBox(0, 0, 1, 1))]));
     }
+
+    [Fact]
+    public void Faces_found_twice_on_a_photo_become_one_when_the_index_opens()
+    {
+        // Lasse, 2026-12-08: a tight and a looser box around the same face were both kept by older scans.
+        var path = Path.Combine(_photos.Path, "a.jpg");
+        _index!.Upsert([new IndexedPhoto { Path = path, Folder = _photos.Path }]);
+        _index.SaveFaces(path, [new NewFace(new FaceBox(0.40, 0.30, 0.10, 0.12), 0.82f, Vector(1, 0), null),
+                                new NewFace(new FaceBox(0.37, 0.27, 0.17, 0.20), 0.93f, Vector(1, 0.1f), null),
+                                new NewFace(new FaceBox(0.55, 0.30, 0.10, 0.12), 0.90f, Vector(0, 1), null)]);
+        var tight = _index.GetFaces(path).Single(f => f.Score < 0.85f);
+        _index.RejectName(tight.Id, "Opa");
+        _index.Dispose();
+
+        _index = new PhotoIndex(Path.Combine(_data.Path, "index.db"));
+
+        var faces = _index.GetFaces(path);
+        Assert.Equal(2, faces.Count);
+        var kept = faces.Single(f => f.Box.X < 0.5);
+        Assert.Equal(0.93f, kept.Score, 3);
+        Assert.Equal(["Opa"], kept.Rejected);
+    }
+
+    [Fact]
+    public void A_hidden_copy_of_a_face_gives_way_to_the_one_shown()
+    {
+        var path = Path.Combine(_photos.Path, "a.jpg");
+        _index!.Upsert([new IndexedPhoto { Path = path, Folder = _photos.Path }]);
+        _index.SaveFaces(path, [new NewFace(new FaceBox(0.40, 0.30, 0.10, 0.12), 0.95f, Vector(1, 0), null),
+                                new NewFace(new FaceBox(0.38, 0.28, 0.15, 0.18), 0.85f, Vector(1, 0.1f), null)]);
+        _index.IgnoreFace(_index.GetFaces(path).Single(f => f.Score > 0.9f).Id);
+        _index.Dispose();
+
+        _index = new PhotoIndex(Path.Combine(_data.Path, "index.db"));
+
+        var face = Assert.Single(_index.GetFaces(path));
+        Assert.False(face.Ignored);
+        Assert.Equal(0.85f, face.Score, 3);
+    }
+
+    [Fact]
+    public void Naming_a_face_drops_the_persons_other_box_on_the_photo()
+    {
+        var face = new FaceBox(0.4, 0.3, 0.1, 0.12);
+        // Another program's box of Oma that does not cover this face well enough to be matched.
+        PersonTag[] people = [new("Oma", new FaceBox(0.2, 0.6, 0.1, 0.1)), new("Opa", new FaceBox(0.7, 0.3, 0.1, 0.12))];
+
+        var named = FaceLinks.Name(people, face, "oma ");
+        Assert.Equal(["Opa", "oma"], named.Select(p => p.Name));
+
+        PersonTag[] twice = [new("Oma", face), new("Oma", new FaceBox(0.2, 0.6, 0.1, 0.1)), new("Opa", new FaceBox(0.7, 0.3, 0.1, 0.12))];
+        Assert.Equal(["Opa"], FaceLinks.Unname(twice, face).Select(p => p.Name));
+    }
 }

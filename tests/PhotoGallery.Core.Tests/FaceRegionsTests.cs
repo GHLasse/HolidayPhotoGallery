@@ -82,6 +82,29 @@ public sealed class FaceRegionsTests : IAsyncLifetime
         Assert.Null(FaceLinks.PersonFor(face, [new("Group", new FaceBox(0.1, 0.1, 0.8, 0.8))]));
     }
 
+    [Fact]
+    public void A_tighter_or_shifted_box_centred_on_a_face_is_that_persons_face()
+    {
+        // Lasse, 2026-12-08: a phone's tight box (eyes to mouth) did not claim the face, so it was listed twice.
+        var face = new FaceBox(0.40, 0.30, 0.12, 0.15);
+        Assert.Equal("Anna", FaceLinks.PersonFor(face, [new("Anna", new FaceBox(0.43, 0.34, 0.06, 0.07))]));
+        // A very loose box with room for hair and shoulders.
+        Assert.Equal("Anna", FaceLinks.PersonFor(face, [new("Anna", new FaceBox(0.32, 0.15, 0.30, 0.38))]));
+        // The face next to it is someone else.
+        Assert.Null(FaceLinks.PersonFor(face, [new("Ben", new FaceBox(0.53, 0.30, 0.12, 0.15))]));
+        Assert.Null(FaceLinks.PersonFor(new FaceBox(0.45, 0.45, 0.3, 0.3), [new("Everyone", new FaceBox(0, 0, 1, 1))]));
+    }
+
+    [Fact]
+    public void Knows_when_two_boxes_frame_the_same_face()
+    {
+        var face = new FaceBox(0.40, 0.30, 0.12, 0.15);
+        Assert.True(FaceDuplicates.SameFace(face, new FaceBox(0.43, 0.34, 0.06, 0.07)));
+        Assert.True(FaceDuplicates.SameFace(face, new FaceBox(0.37, 0.24, 0.18, 0.22)));
+        Assert.False(FaceDuplicates.SameFace(face, new FaceBox(0.51, 0.30, 0.12, 0.15)));
+        Assert.False(FaceDuplicates.SameFace(face, new FaceBox(0.40, 0.46, 0.12, 0.15)));
+    }
+
     [ExifToolTheory]
     [InlineData(".jpg")]
     [InlineData(".heic")]
