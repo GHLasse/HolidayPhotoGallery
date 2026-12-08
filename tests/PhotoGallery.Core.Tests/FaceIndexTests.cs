@@ -107,7 +107,8 @@ public sealed class FaceIndexTests : IAsyncLifetime
         _index.SaveFaces(wholePhotoAndMore, [Face(0.2), Face(0.7)]);
 
         Assert.Equal(["Anna", null], _index.GetFaces(oneUnnamed).Select(f => f.Person));
-        Assert.Equal(["one-unnamed", "stranger", "whole-photo-and-more"], Find(new PhotoQuery { WithUnnamedFaces = true }));
+        // A person added to the whole photo doesn't name its faces: they still ask "Who is this?".
+        Assert.Equal(["one-unnamed", "stranger", "whole-photo", "whole-photo-and-more"], Find(new PhotoQuery { WithUnnamedFaces = true }));
         Assert.Equal(["stranger"], Find(new PhotoQuery { WithUnnamedFaces = true, WithoutPeople = true }));
         // The photos still to look at for faces (not videos), to offer finding them.
         Assert.Equal(["not-looked-at"], Find(new PhotoQuery { NotFaceScanned = true }));
