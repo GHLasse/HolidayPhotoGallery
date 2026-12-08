@@ -314,26 +314,18 @@ public sealed partial class MainWindow
         someoneElse.Click += (_, _) =>
         {
             var flyout = new Flyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Bottom };
+            // The people this face most likely is come first, as in the info pane; typing a name none of them
+            // has searches everyone named in the library (Lasse, 2026-12-08).
             var box = NameBox(name =>
             {
                 flyout.Hide();
                 named(name);
                 return Task.CompletedTask;
-            });
+            }, likelyLater: () => ViewModel.LikelyNamesAsync(face, []));
             box.Width = 260;
             box.Header = Tr("Who is this?");
             flyout.Content = box;
-            flyout.Opened += async (_, _) =>
-            {
-                box.Focus(FocusState.Programmatic);
-                // The people this face most likely is come first, as in the info pane.
-                var likely = await ViewModel.LikelyNamesAsync(face, []);
-                if (likely.Count > 0 && box.Text.Trim().Length == 0)
-                {
-                    ShowSuggestions(box, likely);
-                    box.IsSuggestionListOpen = true;
-                }
-            };
+            flyout.Opened += (_, _) => box.Focus(FocusState.Programmatic);
             flyout.ShowAt(target);
         };
         var hide = new MenuFlyoutItem { Text = Tr("Hide from all suggestions"), Icon = new FontIcon { Glyph = "\uED1A" } };
@@ -533,9 +525,14 @@ public sealed partial class MainWindow
     /// Our popup is always placed under the box (it may reach past the window) and floats over the pane, so it
     /// pushes nothing down (Lasse, 2026-11-27).
     /// </remarks>
-    private AutoSuggestBox NameBox(Func<string, Task> submit, IReadOnlyList<string>? likely = null)
+    private AutoSuggestBox NameBox(Func<string, Task> submit, IReadOnlyList<string>? likely = null,
+                                   Func<Task<IReadOnlyList<string>>>? likelyLater = null)
     {
         likely ??= [];
+        // Typing searches everyone named in the library, not only the people of the folder or search shown:
+        // the names shown until the full list is read as the box first gets the focus.
+        IReadOnlyList<string> everyone = ViewModel.KnownNames;
+        var namesRead = false;
         var box = new AutoSuggestBox { PlaceholderText = Tr("Who is this?"), HorizontalAlignment = HorizontalAlignment.Stretch };
         NoTextPrediction(box);
         // Built from XAML so its colours are theme resources: they follow the box's light or dark mode as the
@@ -603,11 +600,27 @@ public sealed partial class MainWindow
         var names = new List<string>();
         var highlighted = -1;
 
-        IReadOnlyList<string> Matching(string text) => text.Length == 0
-            ? likely
-            : likely.Concat(ViewModel.KnownNames)
-                .Where(n => n.Contains(text, StringComparison.CurrentCultureIgnoreCase))
-                .Distinct(StringComparer.CurrentCultureIgnoreCase).Take(8).ToList();
+        IReadOnlyList<string> Matching(string text) => NameChoices.Match(text, likely, everyone);
+
+        // The likely names (when they take a moment to work out) and everyone named, once per box.
+        async Task ReadNamesAsync()
+        {
+            if (namesRead)
+                return;
+            namesRead = true;
+            try
+            {
+                if (likelyLater is not null)
+                    likely = await likelyLater();
+                everyone = await ViewModel.AllPeopleNamesAsync();
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Trace.WriteLine($"name box: names not read: {ex.Message}");
+            }
+            if (FocusIsIn(box) && box.IsEnabled)
+                Show(Matching(box.Text.Trim()));
+        }
 
         void Highlight(int index)
         {
@@ -671,10 +684,11 @@ public sealed partial class MainWindow
             if (box.Text.Trim().Length == 0)
                 Show(likely);
         });
-        box.GotFocus += (_, _) =>
+        box.GotFocus += async (_, _) =>
         {
             if (box.Text.Trim().Length == 0)
                 Show(likely);
+            await ReadNamesAsync();
         };
         box.LostFocus += (_, _) =>
         {

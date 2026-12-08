@@ -476,6 +476,13 @@ public sealed partial class MainViewModel
     }
 
     /// <summary>
+    /// Everyone named anywhere in the library, most photos first, whatever folder or search is shown: the names
+    /// to search when typing who a face is. Each name box asks once, as it first gets the focus.
+    /// </summary>
+    public Task<IReadOnlyList<string>> AllPeopleNamesAsync() =>
+        Task.Run(() => (IReadOnlyList<string>)[.. _index.GetPeopleCounts().Select(p => p.Name)]);
+
+    /// <summary>
     /// The unnamed faces of the library in groups that look like the same person, biggest group first,
     /// each with a suggested name when it looks like someone already named.
     /// </summary>
