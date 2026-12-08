@@ -200,7 +200,7 @@ public sealed partial class MainViewModel
                 if (_stopRequested)
                     break; // Stop in the progress details: what is done stays done
                 var item = todo[i];
-                StatusText = Tr("Looking for people in {0} of {1}…", i + 1, todo.Count);
+                StatusText = ProgressLabel.Of(Tr("Looking for people"), i + 1, todo.Count);
                 try
                 {
                     found += await LookForFacesAsync(item.Path, item.Photo.Orientation);
@@ -307,7 +307,7 @@ public sealed partial class MainViewModel
                 var n = 0;
                 foreach (var (path, orientation) in todo)
                 {
-                    ShowBackground("faces", Tr("Looking for faces: {0:N0} of {1:N0}", Math.Min(progress.Done + n++, progress.Total), progress.Total));
+                    ShowBackground("faces", ProgressLabel.Of(Tr("Looking for faces"), progress.Done + ++n, progress.Total));
                     // What the user asked for goes first.
                     // One photo at a time among all the background jobs, and only while the user isn't busy (BackgroundTurnAsync).
                     using var turn = await BackgroundTurnAsync();
@@ -562,13 +562,13 @@ public sealed partial class MainViewModel
         if (string.IsNullOrEmpty(name))
             return 0;
         return await ChangePeopleAsync(faces, (people, face) => FaceLinks.Name(people, face.Box, name),
-            (n, total) => Tr("Naming {0} in {1} of {2} photo(s)…", name, n, total));
+            (n, total) => ProgressLabel.Of(Tr("Naming {0}", name), n, total));
     }
 
     /// <summary>Takes the name off a face, in the file too.</summary>
     public Task<int> UnnameFaceAsync(FoundFace face) =>
         ChangePeopleAsync([face], (people, f) => FaceLinks.Unname(people, f.Box),
-            (n, total) => Tr("Removing the name from {0} of {1} photo(s)…", n, total));
+            (n, total) => ProgressLabel.Of(Tr("Removing the name"), n, total));
 
     /// <summary>Removes a person named in the file of a photo, e.g. one tagged without a found face.</summary>
     public async Task RemovePersonAsync(PhotoItemViewModel item, PersonTag person)
@@ -612,7 +612,7 @@ public sealed partial class MainViewModel
                 (_, people) => people.Any(p => string.Equals(p.Name, name, StringComparison.CurrentCultureIgnoreCase))
                     ? people.Where(p => !string.Equals(p.Name, name, StringComparison.CurrentCultureIgnoreCase)).ToList()
                     : null,
-                (n, total) => Tr("Removing {0} from {1} of {2} photo(s)…", name, n, total));
+                (n, total) => ProgressLabel.Of(Tr("Removing {0}", name), n, total));
         }
         finally
         {
@@ -646,7 +646,7 @@ public sealed partial class MainViewModel
                             .DistinctBy(p => (p.Name.ToUpperInvariant(), p.Box))
                             .ToList()
                     : null,
-                (n, total) => Tr("Renaming {0} to {1} in {2} of {3} photo(s)…", from, to, n, total));
+                (n, total) => ProgressLabel.Of(Tr("Renaming {0} to {1}", from, to), n, total));
             await Task.Run(() => _index.RenameRejectedName(from, to));
         }
         finally
@@ -710,7 +710,7 @@ public sealed partial class MainViewModel
                 (_, people) => people.Any(p => p.Name.Equals(name, StringComparison.CurrentCultureIgnoreCase))
                     ? null
                     : [.. people, new PersonTag(name, new FaceBox(0, 0, 1, 1))],
-                (n, total) => Tr("Adding {0} to {1} of {2} photo(s)…", name, n, total));
+                (n, total) => ProgressLabel.Of(Tr("Adding {0}", name), n, total));
         }
         finally
         {

@@ -639,8 +639,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             var progress = new Progress<IndexProgress>(p =>
                 StatusText = p.Total == 0 ? Tr("Checking {0}…", p.Folder)
                     // Unchanged photos read again after an app update: they are not new, so the text must not say so.
-                    : p.Updating ? Tr("Updating the details of {0:N0} of {1:N0} photos in {2} for this app version…", p.Processed, p.Total, p.Folder)
-                    : Tr("Reading {0} of {1} new or changed photos in {2}…", p.Processed, p.Total, p.Folder));
+                    : p.Updating ? ProgressLabel.Of(Tr("Updating photo details in {0} for this app version", p.Folder), p.Processed, p.Total)
+                    : ProgressLabel.Of(Tr("Reading new or changed photos in {0}", p.Folder), p.Processed, p.Total));
 
             foreach (var folder in folders)
             {
@@ -917,7 +917,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var real = edits.Where(e => !e.Changes.IsEmpty).ToList();
         if (real.Count == 0)
             return failures;
-        progress ??= (n, total) => Tr("Saving {0} of {1}…", n, total);
+        progress ??= (n, total) => ProgressLabel.Of(Tr("Saving"), n, total);
         await WaitForSavesAsync(); // the info pane's edits are in the files first
         IsBusy = true;
         try
@@ -977,7 +977,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     break; // Stop in the progress details: what is done stays done
                 var item = rotatable[i];
                 if (rotatable.Count > 1)
-                    StatusText = Tr("Rotating {0} of {1}…", i + 1, rotatable.Count);
+                    StatusText = ProgressLabel.Of(Tr("Rotating photos"), i + 1, rotatable.Count);
                 try
                 {
                     if (item.IsVideo)
@@ -1172,7 +1172,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 ShiftCreateDateBy = delta,
                 SyncOtherDates = _settings.KeepDatesInSync,
             });
-        })], (n, total) => Tr("Shifting {0} of {1}…", n, total));
+        })], (n, total) => ProgressLabel.Of(Tr("Shifting dates"), n, total));
 
         ErrorMessage = failures.Count == 0 ? null : Tr("Some dates could not be changed.") + " " + string.Join(" ", failures);
         // Re-sort, since the photos' dates have moved.
@@ -1203,7 +1203,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             if (fromTracks.TryGetValue(p.Item.Path, out var track))
                 changes = changes with { Altitude = track.Elevation, GpsTimeUtc = track.Utc };
             return (p.Item, changes);
-        })], (n, total) => Tr("Saving the location of {0} of {1}…", n, total));
+        })], (n, total) => ProgressLabel.Of(Tr("Saving the location"), n, total));
 
         ErrorMessage = failures.Count == 0 ? null : Tr("Some locations could not be saved.") + " " + string.Join(" ", failures);
         var done = items.Count - failures.Count;
@@ -1281,7 +1281,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 if (_stopRequested)
                     break; // Stop in the progress details: what is done stays done
                 var item = located[i];
-                StatusText = Tr("Looking up the place of {0} of {1}…", i + 1, located.Count);
+                StatusText = ProgressLabel.Of(Tr("Looking up places"), i + 1, located.Count);
                 try
                 {
                     var place = await _geocoder.LookUpAsync(item.Photo.Location!.Value);
@@ -1449,7 +1449,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         var failures = await WriteChangesAsync([.. todo.Select(x => (x.Item, new MetadataChanges { Tags = x.New!.Value.Tags, AutoTags = x.New!.Value.AutoTags }))],
-            (n, total) => Tr("Removing auto tags from {0} of {1}…", n, total));
+            (n, total) => ProgressLabel.Of(Tr("Removing auto tags"), n, total));
         var done = todo.Count - failures.Count;
 
         ErrorMessage = failures.Count == 0 ? null : Tr("Some auto tags could not be removed.") + " " + string.Join(" ", failures);
@@ -1495,7 +1495,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 if (_stopRequested)
                     break; // Stop in the progress details: what is done stays done
                 var item = items[i];
-                StatusText = Tr("Tagging {0} of {1}…", i + 1, items.Count);
+                StatusText = ProgressLabel.Of(Tr("Auto-tagging photos"), i + 1, items.Count);
                 try
                 {
                     // The vector kept from an earlier look at the photo, so a new tag list needs no photo opened.
@@ -1551,7 +1551,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             var (tags, autoTags) = AutoTags.Replace(item.Photo.Tags, item.Photo.AutoTags, []);
             return (item, new MetadataChanges { Tags = tags, AutoTags = autoTags });
-        })], (n, total) => Tr("Removing auto tags from {0} of {1}…", n, total));
+        })], (n, total) => ProgressLabel.Of(Tr("Removing auto tags"), n, total));
 
         ErrorMessage = failures.Count == 0 ? null : Tr("Some auto tags could not be removed.") + " " + string.Join(" ", failures);
         Inform(Tr("Removed auto tags from {0}", PhotoCount(tagged.Count - failures.Count)));

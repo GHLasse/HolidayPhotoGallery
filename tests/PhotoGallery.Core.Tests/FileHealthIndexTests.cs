@@ -38,6 +38,22 @@ public sealed class FileHealthIndexTests : IDisposable
         Assert.Equal(["/photos/a.jpg"], _index.GetUnchecked(10).Select(p => p.Path));
     }
     [Fact]
+    public void Progress_of_the_file_checks_counts_photos_checked_for_the_file_as_it_is_now()
+    {
+        var then = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        _index.Upsert([Photo("a.jpg", then), Photo("b.jpg", then), Photo("c.jpg", then)]);
+        Assert.Equal(new JobProgress(0, 3), _index.GetFileCheckProgress());
+
+        _index.SaveCheck("/photos/a.jpg", FileHealth.Whole, then);
+        _index.SaveCheck("/photos/b.jpg", FileHealth.CutOff, then);
+        Assert.Equal(new JobProgress(2, 3), _index.GetFileCheckProgress());
+
+        // Changed since: to be checked again, so no longer done.
+        _index.Upsert([Photo("a.jpg", then.AddHours(1))]);
+        Assert.Equal(new JobProgress(1, 3), _index.GetFileCheckProgress());
+    }
+
+    [Fact]
     public void Misnamed_photos_count_as_damaged_and_are_checked_again_once_renamed()
     {
         var then = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);

@@ -103,7 +103,7 @@ public sealed partial class MainViewModel
             {
                 if (_stopRequested)
                     break; // Stop in the progress details: what is done stays done
-                StatusText = Tr("Copying {0:N0} of {1:N0} photos…", i + 1, todo.Count);
+                StatusText = ProgressLabel.Of(Tr("Copying photos"), i + 1, todo.Count);
                 try
                 {
                     var target = await Task.Run(() => PhotoMover.Transfer(todo[i], folder, copy: true));
@@ -145,7 +145,7 @@ public sealed partial class MainViewModel
                 if (_stopRequested)
                     break; // Stop in the progress details: what is done stays done
                 var photo = todo[i];
-                StatusText = copy ? Tr("Copying {0:N0} of {1:N0} photos…", i + 1, todo.Count) : Tr("Moving {0:N0} of {1:N0} photos…", i + 1, todo.Count);
+                StatusText = copy ? ProgressLabel.Of(Tr("Copying photos"), i + 1, todo.Count) : ProgressLabel.Of(Tr("Moving photos"), i + 1, todo.Count);
                 try
                 {
                     var newPath = await Task.Run(() =>

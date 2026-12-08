@@ -48,8 +48,8 @@ public sealed partial class MainViewModel
             // A renamed auto tag stays an auto tag.
             return new MetadataChanges { Tags = tags, AutoTags = TagList.Rename(read.AutoTags, tag, newName) };
         }, (n, total) => newName is null
-            ? Tr("Removing “{0}” from {1:N0} of {2:N0} photos…", tag, n, total)
-            : Tr("Renaming “{0}” in {1:N0} of {2:N0} photos…", tag, n, total), tagJob: true);
+            ? ProgressLabel.Of(Tr("Removing “{0}”", tag), n, total)
+            : ProgressLabel.Of(Tr("Renaming “{0}”", tag), n, total), tagJob: true);
         var changed = written.Select(p => planned[p]).ToList();
 
         if (failures.Count > 0)
@@ -93,7 +93,7 @@ public sealed partial class MainViewModel
                 return null;
             }
             return new MetadataChanges { Tags = file.Before, AutoTags = file.AutoBefore };
-        }, (n, total) => Tr("Undoing the tag change in {0:N0} of {1:N0} photos…", n, total), tagJob: true);
+        }, (n, total) => ProgressLabel.Of(Tr("Undoing the tag change"), n, total), tagJob: true);
         var restored = restoredFiles.Count;
 
         if (failures.Count > 0)

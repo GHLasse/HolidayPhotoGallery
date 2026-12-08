@@ -157,7 +157,7 @@ public sealed partial class MainViewModel
             var (item, target) = plan[i];
             if (item.Handle is not string file)
                 continue;
-            StatusText = Tr("Importing {0:N0} of {1:N0}…", i + 1, plan.Count);
+            StatusText = ProgressLabel.Of(Tr("Importing photos"), i + 1, plan.Count);
             var folder = Path.GetDirectoryName(target)!;
             var temp = Path.GetFileName(target) + ".importing";
             try
@@ -294,7 +294,7 @@ public sealed partial class MainViewModel
             if (_stopRequested)
                 break; // what is copied stays copied
             var (item, target) = plan[i];
-            StatusText = Tr("Importing {0:N0} of {1:N0}…", i + 1, plan.Count);
+            StatusText = ProgressLabel.Of(Tr("Importing photos"), i + 1, plan.Count);
             try
             {
                 await Task.Run(async () =>
@@ -351,7 +351,7 @@ public sealed partial class MainViewModel
             found.Session.SubfolderCreationMode = PhotoImportSubfolderCreationMode.DoNotCreateSubfolders;
 
             var operation = found.ImportItemsAsync();
-            operation.Progress = (_, p) => StatusText = Tr("Importing {0:N0} of {1:N0}…", (int)p.ItemsImported, plan.Count);
+            operation.Progress = (_, p) => StatusText = ProgressLabel.Of(Tr("Importing photos"), (int)p.ItemsImported, plan.Count);
             var result = await operation;
             foreach (var item in result.ImportedItems)
             {
@@ -427,7 +427,7 @@ public sealed partial class MainViewModel
         // Read, written side by side and read back a group at a time (Lasse 2026-12-07).
         var (_, failures) = await RewriteFilesAsync(photos,
             (_, current) => new MetadataChanges { Tags = TagList.Normalize(current.Tags.Concat(tags)) },
-            (n, total) => Tr("Adding tags to {0:N0} of {1:N0}…", n, total));
+            (n, total) => ProgressLabel.Of(Tr("Adding tags"), n, total));
         foreach (var failure in failures)
             App.Trace($"tagging imported photos: {failure}");
     }

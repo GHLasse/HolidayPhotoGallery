@@ -119,6 +119,7 @@ public sealed partial class MainViewModel
         _taggingInBackground = true;
         var failed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var tagged = 0;
+        var done = 0;
         try
         {
             // 1. Tags for the photos waiting for them.
@@ -133,9 +134,8 @@ public sealed partial class MainViewModel
                 var n = 0;
                 foreach (var path in todo)
                 {
-                    ShowBackground("tagging", tagging.Automatic == AutoTagSettings.AutomaticAll
-                        ? Tr("Auto-tagging photos: {0:N0} to go", Math.Max(1, waiting - n++))
-                        : Tr("Auto-tagging new photos: {0:N0} to go", Math.Max(1, waiting - n++)));
+                    ShowBackground("tagging", ProgressLabel.Of(tagging.Automatic == AutoTagSettings.AutomaticAll ? Tr("Auto-tagging photos") : Tr("Auto-tagging new photos"),
+                                                              JobProgress.FromLeft(done++, waiting - n++)));
                     // One photo at a time among all the background jobs, and only while the user isn't busy (BackgroundTurnAsync).
                     using var turn = await BackgroundTurnAsync();
                     if (tagging.Automatic == AutoTagSettings.AutomaticOff)
@@ -172,7 +172,7 @@ public sealed partial class MainViewModel
                 var n = 0;
                 foreach (var path in todo)
                 {
-                    ShowBackground("tagging", Tr("Preparing search by meaning: {0:N0} of {1:N0}", Math.Min(progress.Done + n++, progress.Total), progress.Total));
+                    ShowBackground("tagging", ProgressLabel.Of(Tr("Preparing search by meaning"), progress.Done + ++n, progress.Total));
                     // One photo at a time among all the background jobs, and only while the user isn't busy (BackgroundTurnAsync).
                     using var turn = await BackgroundTurnAsync();
                     if (!tagging.SearchByMeaning)

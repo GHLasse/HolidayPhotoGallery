@@ -140,9 +140,11 @@ public sealed partial class MainViewModel
                     .Where(p => !unreadable.Contains(p.Path)).Take(Batch).ToList();
                 if (todo.Count == 0)
                     break;
+                var progress = await Task.Run(_index.GetFileCheckProgress);
+                var n = 0;
                 foreach (var (path, modified) in todo)
                 {
-                    ShowBackground("files", Tr("Checking files for damage…"));
+                    ShowBackground("files", ProgressLabel.Of(Tr("Checking files for damage"), progress.Done + ++n, progress.Total));
                     // One photo at a time among all the background jobs, and only while the user isn't busy (BackgroundTurnAsync).
                     using var turn = await BackgroundTurnAsync();
                     try

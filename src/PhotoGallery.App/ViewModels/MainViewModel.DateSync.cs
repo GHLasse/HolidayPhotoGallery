@@ -1,4 +1,5 @@
 using PhotoGallery.Core.ExifTool;
+using PhotoGallery.Core.Library;
 using PhotoGallery.Core.Metadata;
 using static PhotoGallery.Core.Localization.Strings;
 
@@ -105,7 +106,7 @@ public sealed partial class MainViewModel
                 if (todo.Count == 0)
                     break;
                 var progress = await Task.Run(_index.GetDateCheckProgress);
-                ShowBackground("dates", Tr("Syncing dates: {0:N0} of {1:N0}", progress.Done, progress.Total));
+                ShowBackground("dates", ProgressLabel.Of(Tr("Syncing dates"), progress.Done, progress.Total));
                 // Its turn among the background jobs, for this batch (BackgroundTurnAsync).
                 using var turn = await BackgroundTurnAsync();
                 if (!_settings.SyncDatesInBackground)
