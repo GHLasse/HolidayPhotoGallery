@@ -36,6 +36,16 @@ public sealed record PhotoQuery
     /// <summary>Only photos with nobody named in them.</summary>
     public bool WithoutPeople { get; init; }
 
+    /// <summary>
+    /// Only photos with a face found on them that has no name yet, even when others on the photo are named.
+    /// Hidden faces don't count, nor photos not looked at for faces yet. A person named on the photo without
+    /// a face of their own (e.g. added to the whole photo) is taken to be one of its unnamed faces.
+    /// </summary>
+    public bool WithUnnamedFaces { get; init; }
+
+    /// <summary>Only photos (not videos) the face finder has not looked at yet.</summary>
+    public bool NotFaceScanned { get; init; }
+
     /// <summary>Only photos without a GPS position, to place on the map.</summary>
     public bool WithoutLocation { get; init; }
 

@@ -75,6 +75,46 @@ public sealed class FaceIndexTests : IAsyncLifetime
     }
 
     [Fact]
+    public void Photos_with_unnamed_faces_can_be_found()
+    {
+        string Add(string name, params PersonTag[] people)
+        {
+            var path = Path.Combine(_photos.Path, name + ".jpg");
+            _index!.Upsert([new IndexedPhoto { Path = path, Folder = _photos.Path, People = people }]);
+            return path;
+        }
+        NewFace Face(double x) => new(new FaceBox(x, 0.1, 0.1, 0.1), 0.9f, Vector(1, (float)x), null);
+        string[] Find(PhotoQuery query) => [.. _index!.Search(query).Select(p => Path.GetFileNameWithoutExtension(p.Path)).Order()];
+
+        var landscape = Add("landscape");                       // looked at, no faces
+        var notLooked = Add("not-looked-at");                    // never looked at for faces
+        var allNamed = Add("all-named", new PersonTag("Anna", new FaceBox(0.1, 0.1, 0.1, 0.1)));
+        var oneUnnamed = Add("one-unnamed", new PersonTag("Anna", new FaceBox(0.1, 0.1, 0.1, 0.1)));
+        var stranger = Add("stranger");
+        var hidden = Add("hidden");
+        var wholePhoto = Add("whole-photo", new PersonTag("Ben", new FaceBox(0, 0, 1, 1)));
+        var wholePhotoAndMore = Add("whole-photo-and-more", new PersonTag("Ben", new FaceBox(0, 0, 1, 1)));
+        var video = Path.Combine(_photos.Path, "clip.mp4");
+        _index!.Upsert([new IndexedPhoto { Path = video, Folder = _photos.Path }]);
+
+        _index.SaveFaces(landscape, []);
+        _index.SaveFaces(allNamed, [Face(0.1)]);
+        _index.SaveFaces(oneUnnamed, [Face(0.1), Face(0.6)]);
+        _index.SaveFaces(stranger, [Face(0.3)]);
+        _index.SaveFaces(hidden, [Face(0.3)]);
+        _index.IgnoreFace(_index.GetFaces(hidden)[0].Id);
+        _index.SaveFaces(wholePhoto, [Face(0.4)]);
+        _index.SaveFaces(wholePhotoAndMore, [Face(0.2), Face(0.7)]);
+
+        Assert.Equal(["Anna", null], _index.GetFaces(oneUnnamed).Select(f => f.Person));
+        Assert.Equal(["one-unnamed", "stranger", "whole-photo-and-more"], Find(new PhotoQuery { WithUnnamedFaces = true }));
+        Assert.Equal(["stranger"], Find(new PhotoQuery { WithUnnamedFaces = true, WithoutPeople = true }));
+        // The photos still to look at for faces (not videos), to offer finding them.
+        Assert.Equal(["not-looked-at"], Find(new PhotoQuery { NotFaceScanned = true }));
+        Assert.DoesNotContain(notLooked, _index.Search(new PhotoQuery { WithUnnamedFaces = true }).Select(p => p.Path));
+    }
+
+    [Fact]
     public void Hidden_faces_can_be_listed_and_brought_back()
     {
         var path = Path.Combine(_photos.Path, "a.jpg");

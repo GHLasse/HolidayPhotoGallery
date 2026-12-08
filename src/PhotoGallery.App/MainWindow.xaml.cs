@@ -151,6 +151,8 @@ public sealed partial class MainWindow : Window
                 SortCombo.SelectedIndex = ViewModel.SortIndex;
             else if (e.PropertyName is nameof(MainViewModel.FavouriteApps))
                 _ = ShowFavouriteAppsAsync();
+            else if (e.PropertyName is nameof(MainViewModel.UnnamedFacesOnly) && ViewModel.UnnamedFacesOnly)
+                _ = OfferFindingFacesAsync();
             else if (e.PropertyName is nameof(MainViewModel.PeopleByName))
             {
                 ApplyPeopleSearch();
@@ -447,7 +449,7 @@ public sealed partial class MainWindow : Window
         ViewModel.RejectedOnly = false;
         ViewModel.MediaIndex = 0;
         ViewModel.WithoutTags = false;
-        ViewModel.WithoutPeople = false;
+        ViewModel.UnnamedFacesOnly = false;
         ViewModel.WithoutLocation = false;
         ViewModel.WithoutDate = false;
         ViewModel.DamagedOnly = false;

@@ -56,6 +56,29 @@ public sealed partial class MainWindow
         await ViewModel.FindFacesAsync(photos, again);
     }
 
+    /// <summary>
+    /// With the unnamed faces filter on: says how many photos here haven't been looked at for faces yet, and
+    /// offers to look at them now unless that already happens by itself in the background.
+    /// </summary>
+    private async Task OfferFindingFacesAsync()
+    {
+        var todo = await ViewModel.NotFaceScannedPhotosAsync();
+        if (todo.Count == 0 || !ViewModel.UnnamedFacesOnly)
+            return;
+        if (ViewModel.FindPeopleAutomatically && MainViewModel.IsFaceModelInstalled)
+            ViewModel.Inform(Tr("{0:N0} photo(s) here haven't been looked at for faces yet. They show up here once they have been.", todo.Count));
+        else
+            ViewModel.Offer(Tr("{0:N0} photo(s) here haven't been looked at for faces yet, so their faces don't show up here.", todo.Count),
+                            [new NoticeAction(Tr("Find people"), async () =>
+                            {
+                                if (WaitsForBusyWork())
+                                    return;
+                                await FindPeopleAsync(todo);
+                                if (ViewModel.UnnamedFacesOnly)
+                                    await ViewModel.SearchAsync();
+                            })]);
+    }
+
     /// <summary>Asks to download the face models when they aren't there yet; false when they still aren't.</summary>
     private async Task<bool> EnsureFaceModelAsync()
     {
