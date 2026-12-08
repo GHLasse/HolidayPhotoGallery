@@ -16,6 +16,22 @@ public class ExifToolProcessTests
 public class ExifToolRecoveryTests
 {
     [Fact]
+    public async Task Raw_output_without_a_line_break_at_its_end_still_comes_back()
+    {
+        await using var exifTool = ExifToolProcess.TryStart();
+        if (exifTool is null)
+            return; // ExifTool isn't installed here
+        using var temp = new TempFolder();
+        var path = temp.CopySample(".jpg");
+        await exifTool.RunAsync(["-overwrite_original", "-Comment=no line break at the end", path]);
+
+        var output = await exifTool.RunAsync(["-b", "-Comment", path]).WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal("no line break at the end", output.Output);
+        Assert.Equal("{0}", (await exifTool.RunAsync(["-p", "{0}", path])).Output.Trim()); // the next command is fine too
+    }
+
+    [Fact]
     public async Task A_dead_ExifTool_is_started_again_by_the_next_command()
     {
         await using var exifTool = ExifToolProcess.TryStart();
