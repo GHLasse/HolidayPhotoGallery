@@ -8,7 +8,7 @@ namespace PhotoGallery.App;
 public sealed partial class MainWindow
 {
     private EditSection[] EditSections =>
-        [QuickFixSection, FineTuneSection, CropSection, LookSection, RetouchSection, OtherAppSection, MoreLooksExpander];
+        [QuickFixSection, FineTuneSection, CropSection, LookSection, RetouchSection, ScaleUpSection, OtherAppSection, MoreLooksExpander];
 
     /// <summary>Opens or folds each section as it was left, and remembers it when it changes.</summary>
     private void SetUpEditSections()
@@ -28,10 +28,10 @@ public sealed partial class MainWindow
         QuickFixSection.HasChanges = _autoLight || a.Vibrance != 0 || _noiseStrength > 0 || _sharpenStrength > 0;
         FineTuneSection.HasChanges = a.Brightness != 0 || a.Contrast != 0 || a.Highlights != 0 || a.Shadows != 0
                                      || a.Saturation != 0 || a.Warmth != 0;
-        CropSection.HasChanges = _cropping || _flipHorizontal || _flipVertical || Math.Abs(_straighten) >= 0.01
-                                 || _scaleUp != ScaleUpTarget.None;
+        CropSection.HasChanges = _cropping || _flipHorizontal || _flipVertical || Math.Abs(_straighten) >= 0.01;
         LookSection.HasChanges = _lookKey is not null;
         RetouchSection.HasChanges = _strokes.Count > 0;
+        ScaleUpSection.HasChanges = _scaleUp != ScaleUpTarget.None;
     }
 
     private static void OpenEditSection(EditSection section) => section.IsExpanded = true;

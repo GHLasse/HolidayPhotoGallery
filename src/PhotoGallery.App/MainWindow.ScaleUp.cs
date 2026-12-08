@@ -52,10 +52,13 @@ public sealed partial class MainWindow
             // A size the photo already has (or will have, cropped) is no step up.
             button.IsEnabled = _scaleUpDownload is null && (size is not { } s || ScaleUp.TargetSize(s.Width, s.Height, target) is not null || _scaleUp == target);
         }
+        // The line under the sizes only says what Save will make, or how the download goes; what Scale up does is
+        // in the sparkle's tooltip (Lasse, 2026-12-08), so with no size chosen there is no line.
+        ScaleUpStatus.Visibility = _scaleUpDownload is not null || _scaleUp != ScaleUpTarget.None ? Visibility.Visible : Visibility.Collapsed;
         if (_scaleUpDownload is not null)
             return; // the download shows its progress here
         if (_scaleUp == ScaleUpTarget.None)
-            ScaleUpInfo.Text = Tr("Makes the photo larger with AI and draws faces again, e.g. to print it or show it on a big screen.");
+            ScaleUpInfo.Text = "";
         else if (size is { } photo && ScaleUp.TargetSize(photo.Width, photo.Height, _scaleUp) is { } target)
             ScaleUpInfo.Text = Tr("Saves at {0:N0} × {1:N0} pixels. It runs when you save and can take a few minutes.", target.Width, target.Height);
         else
