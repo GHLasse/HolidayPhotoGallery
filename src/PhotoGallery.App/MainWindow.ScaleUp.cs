@@ -72,7 +72,7 @@ public sealed partial class MainWindow
             return null;
         if (item.Photo.Orientation is >= 5 and <= 8)
             (width, height) = (height, width);
-        if (_cropping && ViewerCanvas.Crop is { Width: > 0, Height: > 0 } crop)
+        if ((_cropping ? ViewerCanvas.Crop : _appliedCrop) is { Width: > 0, Height: > 0 } crop)
             (width, height) = ((int)Math.Round(width * crop.Width), (int)Math.Round(height * crop.Height));
         return (width, height);
     }
