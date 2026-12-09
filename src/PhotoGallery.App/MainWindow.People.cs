@@ -182,6 +182,10 @@ public sealed partial class MainWindow
                 focusBox = box;
         }
         _focusNameBoxOf = null;
+        // People named in the file whose face was not found (e.g. a face lying sideways) come straight after the
+        // faces, so the hide link stays below every face and person (Lasse, 2026-12-09).
+        for (var i = 0; i < withoutFace.Count; i++)
+            PeopleList.Children.Add(PersonRow(item, withoutFace[i], pictures[i]));
         // Faces that are not people (shop window dummies, posters) are hidden together, with an undo.
         var unnamed = faces.Where(f => f.Person is null).ToList();
         if (unnamed.Count > 1)
@@ -196,8 +200,6 @@ public sealed partial class MainWindow
             PeopleList.Children.Add(hideAll);
         }
 
-        for (var i = 0; i < withoutFace.Count; i++)
-            PeopleList.Children.Add(PersonRow(item, withoutFace[i], pictures[i]));
         // The search is offered right here when it can do something: the photo was not looked at yet, or
         // faces were hidden and looking again brings them back. Faces are not looked for in videos (Lasse, 2026-10-27).
         if (!item.IsVideo && (!looked || hidden))
