@@ -281,12 +281,13 @@ public sealed partial class MainViewModel
     public Task KeepAllAsync(DuplicateGroup group) => Task.Run(() => _index.KeepDuplicates(group.Key));
 
     /// <summary>
-    /// Keeps one photo of a group and moves the others to the Recycle Bin, with their earlier versions. With
-    /// <paramref name="copyDetails"/> the kept one first gets the others' tags, the highest rating, and a
-    /// caption, date and place where it has none.
+    /// Keeps the ticked photos of a group and moves the others to the Recycle Bin, with their earlier versions.
+    /// With <paramref name="copyDetails"/> each kept one first gets the removed ones' tags, the highest rating,
+    /// and a caption, date and place where it has none. Several kept photos are remembered as kept together.
     /// </summary>
-    public async Task<bool> KeepOneAsync(IndexedPhoto keep, IReadOnlyList<IndexedPhoto> others, bool copyDetails)
+    public async Task<bool> KeepAsync(DuplicateChoice choice, bool copyDetails)
     {
+        var others = choice.Remove;
         if (IsBusy)
         {
             Warn(Tr("The app is still busy. Try again when it has finished."));
@@ -298,20 +299,23 @@ public sealed partial class MainViewModel
         var recycled = new List<string>();
         try
         {
-            if (copyDetails && _metadata is not null && _indexer is not null && DetailsFrom(keep, others) is { IsEmpty: false } changes)
-            {
-                try
+            if (copyDetails && _metadata is not null && _indexer is not null)
+                foreach (var keep in choice.Keep)
                 {
-                    await _metadata.WriteAsync(keep.Path, changes);
-                    await _indexer.RefreshFileAsync(keep.Path);
+                    if (DetailsFrom(keep, others) is not { IsEmpty: false } changes)
+                        continue;
+                    try
+                    {
+                        await _metadata.WriteAsync(keep.Path, changes);
+                        await _indexer.RefreshFileAsync(keep.Path);
+                    }
+                    catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
+                    {
+                        // The others stay when their details couldn't be kept.
+                        ErrorMessage = ex.Message;
+                        return false;
+                    }
                 }
-                catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
-                {
-                    // The others stay when their details couldn't be kept.
-                    ErrorMessage = ex.Message;
-                    return false;
-                }
-            }
             foreach (var photo in others)
             {
                 try
@@ -329,7 +333,12 @@ public sealed partial class MainViewModel
                     failures.Add(FailureLine(photo.FileName, ex));
                 }
             }
-            await Task.Run(() => _index.Remove(recycled));
+            await Task.Run(() =>
+            {
+                _index.Remove(recycled);
+                if (choice.KeptTogetherKey is { } key)
+                    _index.KeepDuplicates(key);
+            });
         }
         finally
         {
