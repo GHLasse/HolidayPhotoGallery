@@ -1,4 +1,5 @@
 using PhotoGallery.App.Imaging;
+using PhotoGallery.Core.Housekeeping;
 using PhotoGallery.Core;
 using PhotoGallery.Core.Editing;
 using PhotoGallery.Core.ExifTool;
@@ -59,18 +60,19 @@ public sealed partial class MainViewModel
             await SearchAsync();
     }
 
-    private async Task<ImageTagger> LoadTaggerAsync() =>
-        _tagger ??= await Task.Run(() => ImageTagger.Load(TagModelFolder));
+    // The model stays loaded while it is used, and goes some minutes after its last use (MemoryPolicy).
+    private Task<KeptModel<ImageTagger>.Lease> UseTaggerAsync() =>
+        Task.Run(() => _tagger.Use(() => ImageTagger.Load(TagModelFolder)));
 
     // The tag list as the model reads it; worked out again after the list changes.
     private async Task<float[][]> LabelVectorsAsync()
     {
         if (_labelVectors is { } kept)
             return kept;
-        var tagger = await LoadTaggerAsync();
+        using var tagger = await UseTaggerAsync();
         var language = AutoTagLanguage;
         var prompts = AutoTagLabels.Select(l => AutoTags.Prompt(l, language)).ToList();
-        return _labelVectors = await Task.Run(() => tagger.EmbedTexts(prompts));
+        return _labelVectors = await Task.Run(() => tagger.Model.EmbedTexts(prompts));
     }
 
     private async Task<PictureVectors> VectorsAsync() =>
@@ -81,7 +83,7 @@ public sealed partial class MainViewModel
     {
         if (await Task.Run(() => _index.GetPictureVector(path)) is { } stored)
             return stored;
-        var tagger = await LoadTaggerAsync();
+        using var tagger = await UseTaggerAsync();
         // A small copy is plenty: the model looks at 224 × 224 pixels. A video is looked at by the frame
         // Windows shows as its thumbnail. Pooled, and handed back at the end of this photo: a batch of
         // thousands would otherwise pile up gigabytes of pixels waiting to be freed.
@@ -92,7 +94,7 @@ public sealed partial class MainViewModel
         await _taggerUse.WaitAsync();
         try
         {
-            vector = await Task.Run(() => tagger.EmbedImage(image.Pixels, image.Width, image.Height));
+            vector = await Task.Run(() => tagger.Model.EmbedImage(image.Pixels, image.Width, image.Height));
         }
         finally
         {
@@ -198,8 +200,7 @@ public sealed partial class MainViewModel
         {
             // The model could not be loaded; Auto-tag says why when the user asks.
             App.Trace($"Tagging in the background stopped: {ex.Message}");
-            _tagger?.Dispose();
-            _tagger = null;
+            _tagger.Drop();
             _labelVectors = null;
         }
         finally
@@ -341,8 +342,8 @@ public sealed partial class MainViewModel
             var picture = await PictureVectorAsync(item.Path, item.IsVideo);
             if (_lookSceneVectors is null)
             {
-                var tagger = await LoadTaggerAsync();
-                _lookSceneVectors = await Task.Run(() => tagger.EmbedTexts(LookSuggestions.Scenes.Select(s => s.Prompt).ToList()));
+                using var tagger = await UseTaggerAsync();
+                _lookSceneVectors = await Task.Run(() => tagger.Model.EmbedTexts(LookSuggestions.Scenes.Select(s => s.Prompt).ToList()));
             }
             return LookSuggestions.SceneShares(picture, _lookSceneVectors);
         }
@@ -359,10 +360,10 @@ public sealed partial class MainViewModel
         var prompt = MeaningSearch.Prompt(text, AutoTagLanguage);
         if (_lastQueryText == prompt && _lastQueryVector is { } kept)
             return kept;
-        if (_tagger is null)
+        if (!_tagger.IsLoaded)
             StatusText = Tr("Loading the tagging model…");
-        var tagger = await LoadTaggerAsync();
-        var vector = (await Task.Run(() => tagger.EmbedTexts([prompt])))[0];
+        using var tagger = await UseTaggerAsync();
+        var vector = (await Task.Run(() => tagger.Model.EmbedTexts([prompt])))[0];
         _lastQueryText = prompt;
         _lastQueryVector = vector;
         return vector;

@@ -1,17 +1,17 @@
 using PhotoGallery.App.Imaging;
+using PhotoGallery.Core.Housekeeping;
 using PhotoGallery.Core.Editing;
 using PhotoGallery.Core.Faces;
 using static PhotoGallery.Core.Localization.Strings;
 
 namespace PhotoGallery.App.ViewModels;
 
-// The magic eraser's model (E-11): downloaded once when the eraser is first chosen, loaded once and kept while the
-// app runs, on the graphics card unless Settings › Editing says the processor only.
+// The magic eraser's model (E-11): downloaded once when the eraser is first chosen, loaded when needed and kept until
+// it has gone unused for some minutes (MemoryPolicy), on the graphics card unless Settings › Editing says the processor only.
 public sealed partial class MainViewModel
 {
     private static readonly string EraseModelFolder = EraseModel.DefaultFolder(DataFolder);
-    private readonly Lock _eraserGate = new();
-    private Eraser? _eraser;
+    private readonly KeptModel<Eraser> _eraser = new("magic eraser");
 
     public static bool IsEraseModelInstalled => EraseModel.IsInstalled(EraseModelFolder);
 
@@ -39,17 +39,17 @@ public sealed partial class MainViewModel
         }
     }
 
-    /// <summary>The eraser, loaded the first time it is needed (call it off the UI thread: loading takes a moment).</summary>
-    public Eraser LoadEraser()
-    {
-        lock (_eraserGate)
-            return _eraser ??= Eraser.Load(EraseModel.ModelPath(EraseModelFolder), UpscaleOnProcessorOnly);
-    }
+    /// <summary>
+    /// The eraser, loaded if it isn't (call it off the UI thread: loading takes a moment). It stays loaded until the
+    /// lease is disposed.
+    /// </summary>
+    public KeptModel<Eraser>.Lease UseEraser() =>
+        _eraser.Use(() => Eraser.Load(EraseModel.ModelPath(EraseModelFolder), UpscaleOnProcessorOnly));
 
     // ---- Beauty look (E-10) ----
 
     private readonly Lock _beautyGate = new();
-    private FaceAnalyzer? _beautyAnalyzer;
+    private readonly KeptModel<FaceAnalyzer> _beautyAnalyzer = new("faces for edits");
 
     public BeautyParts BeautyParts => _settings.BeautyParts;
 
@@ -96,8 +96,8 @@ public sealed partial class MainViewModel
                     {
                         lock (_beautyGate)
                         {
-                            _beautyAnalyzer ??= FaceAnalyzer.Load(FaceModelFolder);
-                            var located = _beautyAnalyzer.Locate(pixels.Pixels, pixels.Width, pixels.Height, known.Select(f => f.Box.ToUpright(orientation)));
+                            using var analyzer = _beautyAnalyzer.Use(() => FaceAnalyzer.Load(FaceModelFolder));
+                            var located = analyzer.Model.Locate(pixels.Pixels, pixels.Width, pixels.Height, known.Select(f => f.Box.ToUpright(orientation)));
                             if (located.Count > 0)
                                 return (IReadOnlyList<BeautyFace>)located.Select(f => new BeautyFace(f.Box, f.Points)).ToList();
                         }
@@ -107,8 +107,8 @@ public sealed partial class MainViewModel
                     var small = scale < 1 ? ImageMath.Resize(pixels.Pixels, pixels.Width, pixels.Height, w, h) : pixels.Pixels;
                     lock (_beautyGate)
                     {
-                        _beautyAnalyzer ??= FaceAnalyzer.Load(FaceModelFolder);
-                        return (IReadOnlyList<BeautyFace>)_beautyAnalyzer.Analyze(small, w, h)
+                        using var analyzer = _beautyAnalyzer.Use(() => FaceAnalyzer.Load(FaceModelFolder));
+                        return (IReadOnlyList<BeautyFace>)analyzer.Model.Analyze(small, w, h)
                             .Select(f => f.Points.Count == 5 ? new BeautyFace(f.Box, f.Points) : BeautyFace.FromBox(f.Box)).ToList();
                     }
                 });

@@ -27,6 +27,8 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(BackgroundText));
         OnPropertyChanged(nameof(BackgroundDetails));
         OnPropertyChanged(nameof(IsWorkingInBackground));
+        if (_backgroundJobs.Count == 0)
+            App.Trace($"memory: background jobs done; {Core.Housekeeping.MemoryUse.Now()}");
     }
 
     // ---- Keeping the background jobs going during a long session ----
