@@ -12,6 +12,9 @@ public partial class App : Application
 
     public App()
     {
+        // A helper run that only renews one Windows thumbnail, apart from the app (see ThumbnailCache): no log, no window.
+        if (ThumbnailCache.RunAsHelper() is { } helperExitCode)
+            Environment.Exit(helperExitCode);
         // The log comes first, so that even a crash while the app is being set up leaves a trace.
         StartActivityLog();
         InitializeComponent();
