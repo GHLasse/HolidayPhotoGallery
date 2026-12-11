@@ -113,6 +113,14 @@ public sealed class FaceIndexTests : IAsyncLifetime
         // The photos still to look at for faces (not videos), to offer finding them.
         Assert.Equal(["not-looked-at"], Find(new PhotoQuery { NotFaceScanned = true }));
         Assert.DoesNotContain(notLooked, _index.Search(new PhotoQuery { WithUnnamedFaces = true }).Select(p => p.Path));
+
+        // The faces choice under Still to do follows Find people automatically (Lasse, 2026-12-11): with it on,
+        // faces still to name; with it off, the photos still to look at for faces.
+        var all = new PhotoQuery { Folder = _photos.Path };
+        Assert.Equal(["one-unnamed", "stranger", "whole-photo", "whole-photo-and-more"], Find(FacesToDoFilter.Apply(all, on: true, findPeopleAutomatically: true)));
+        Assert.Equal(["not-looked-at"], Find(FacesToDoFilter.Apply(all, on: true, findPeopleAutomatically: false)));
+        Assert.Equal(Find(all), Find(FacesToDoFilter.Apply(all, on: false, findPeopleAutomatically: false)));
+        Assert.NotEqual(FacesToDoFilter.Label(true), FacesToDoFilter.Label(false));
     }
 
     [Fact]
