@@ -19,6 +19,9 @@ public sealed partial class MainWindow
     // with the next most likely people to pick, instead of one wrong suggestion after another (Lasse, 2026-11-21).
     private readonly HashSet<long> _typingFaces = [];
     private long? _focusNameBoxOf;
+    // The name boxes of the faces now shown, so a rebuild of the rows can hand the focus (and what was typed)
+    // on to the new box of the same face.
+    private readonly Dictionary<long, AutoSuggestBox> _faceNameBoxes = [];
 
     private async void FindPeople_Click(object sender, RoutedEventArgs e)
     {
@@ -173,13 +176,26 @@ public sealed partial class MainWindow
         // Rebuilding the rows takes away the box or button that had the focus, and WinUI then hands it to the
         // next control down: the Date taken box, where a rating key typed a digit into the date (Lasse, 2026-11-07).
         var hadFocus = FocusIsIn(PeopleSection);
+        // Someone typing a name keeps their box: another change (a save finishing, a second refresh) must not
+        // take the focus away from it.
+        var typing = _faceNameBoxes.FirstOrDefault(pair => FocusIsIn(pair.Value));
+        var focusFace = _focusNameBoxOf ?? (typing.Value is null ? null : (long?)typing.Key);
+        var typed = typing.Value?.Text ?? "";
         PeopleList.Children.Clear();
+        _faceNameBoxes.Clear();
         AutoSuggestBox? focusBox = null;
         foreach (var face in faces)
         {
             PeopleList.Children.Add(FaceRow(face, suggestions.GetValueOrDefault(face.Id), likely.GetValueOrDefault(face.Id) ?? [], out var box));
-            if (box is not null && face.Id == _focusNameBoxOf)
+            if (box is null)
+                continue;
+            _faceNameBoxes[face.Id] = box;
+            if (face.Id == focusFace)
+            {
                 focusBox = box;
+                if (_focusNameBoxOf is null)
+                    box.Text = typed;
+            }
         }
         _focusNameBoxOf = null;
         // People named in the file whose face was not found (e.g. a face lying sideways) come straight after the
@@ -225,9 +241,9 @@ public sealed partial class MainWindow
         PeopleSection.Visibility = Visibility.Visible;
         if (focusBox is not null)
         {
-            // Straight on to the name after "No": the most likely other people are listed to pick.
-            focusBox.Focus(FocusState.Programmatic);
-            OpenNameList(focusBox);
+            // Straight on to the name after "No" or "Someone else…", so typing can start at once (Lasse,
+            // 2026-12-11): the most likely other people are listed to pick.
+            FocusNameBoxWhenShown(focusBox);
         }
         else if (hadFocus)
             FocusPhoto();
@@ -368,7 +384,7 @@ public sealed partial class MainWindow
             box.Width = 260;
             box.Header = Tr("Who is this?");
             flyout.Content = box;
-            flyout.Opened += (_, _) => box.Focus(FocusState.Programmatic);
+            flyout.Opened += (_, _) => FocusNameBoxWhenShown(box);
             flyout.ShowAt(target);
         };
         menu.Items.Add(someoneElse);
@@ -809,6 +825,35 @@ public sealed partial class MainWindow
     {
         if (_openNameList.TryGetValue(box, out var open))
             open();
+    }
+
+    /// <summary>
+    /// Puts the keyboard focus in a name box that was just added, and opens its list of likely names.
+    /// </summary>
+    /// <remarks>
+    /// Focus() on a box that is not loaded yet does nothing, and the button or menu that was clicked hands the
+    /// focus back to the photo after its click, so the focus is set once the box is loaded and that is done.
+    /// </remarks>
+    private void FocusNameBoxWhenShown(AutoSuggestBox box)
+    {
+        void FocusSoon() => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (!box.IsLoaded || !box.IsEnabled)
+                return; // Rebuilt again meanwhile, or another photo was selected.
+            if (box.Focus(FocusState.Programmatic))
+                OpenNameList(box);
+        });
+        if (box.IsLoaded)
+        {
+            FocusSoon();
+            return;
+        }
+        void OnLoaded(object sender, RoutedEventArgs e)
+        {
+            box.Loaded -= OnLoaded;
+            FocusSoon();
+        }
+        box.Loaded += OnLoaded;
     }
 
     /// <summary>A box to tag someone whose face was not found (e.g. seen from behind) on the photos.</summary>
