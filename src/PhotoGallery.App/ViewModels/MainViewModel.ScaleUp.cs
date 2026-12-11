@@ -1,4 +1,5 @@
 using PhotoGallery.App.Imaging;
+using PhotoGallery.Core.Housekeeping;
 using PhotoGallery.Core.Editing;
 using PhotoGallery.Core.Faces;
 using static PhotoGallery.Core.Localization.Strings;
@@ -144,9 +145,8 @@ public sealed partial class MainViewModel
                 {
                     lock (_beautyGate)
                     {
-                        _beautyAnalyzer ??= FaceAnalyzer.Load(FaceModelFolder);
-                        var analyzer = _beautyAnalyzer;
-                        float[] Describe(FaceRestore.FacePatch patch) => analyzer.Describe(patch.Pixels, patch.Width, patch.Height, patch.Points);
+                        using var analyzer = _beautyAnalyzer.Use(() => FaceAnalyzer.Load(FaceModelFolder));
+                        float[] Describe(FaceRestore.FacePatch patch) => analyzer.Model.Describe(patch.Pixels, patch.Width, patch.Height, patch.Points);
                         var before = Describe(preview(0));
                         return IdentityCheck.Choose(before, mix => Describe(preview(mix)), IdentityCheck.ReferencesFor(before, named));
                     }
@@ -168,8 +168,8 @@ public sealed partial class MainViewModel
             var small = scale < 1 ? ImageMath.Resize(image.Pixels, image.Width, image.Height, w, h) : image.Pixels;
             lock (_beautyGate)
             {
-                _beautyAnalyzer ??= FaceAnalyzer.Load(FaceModelFolder);
-                return _beautyAnalyzer.Analyze(small, w, h).Where(f => f.Points.Count == 5).Select(f => f.Points).ToList();
+                using var analyzer = _beautyAnalyzer.Use(() => FaceAnalyzer.Load(FaceModelFolder));
+                return analyzer.Model.Analyze(small, w, h).Where(f => f.Points.Count == 5).Select(f => f.Points).ToList();
             }
         }
         catch (Exception ex) when (ex is Microsoft.ML.OnnxRuntime.OnnxRuntimeException or IOException)

@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using System.Globalization;
 using PhotoGallery.App.Imaging;
+using PhotoGallery.Core.Housekeeping;
 using PhotoGallery.Core;
 using PhotoGallery.Core.Appearance;
 using PhotoGallery.Core.Editing;
@@ -55,7 +56,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private List<CameraFilterViewModel> _cameras = [AllCameras, NoCamera];
     private ReverseGeocoder? _geocoder;
     private readonly PhotoEditService? _photoEditor;
-    private ImageTagger? _tagger;
+    private readonly KeptModel<ImageTagger> _tagger = new("tagging");
     private float[][]? _labelVectors;
 
     public MainViewModel()
@@ -579,6 +580,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         await RescanAsync();
         _ = KeepBackgroundJobsGoingAsync();
+        _ = KeepMemoryTidyAsync();
     }
 
     public async Task AddFolderAsync(string path)
@@ -1478,17 +1480,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         IsBusy = true;
         try
         {
-            if (_tagger is null)
+            if (!_tagger.IsLoaded)
                 StatusText = Tr("Loading the tagging model…");
             float[][] vectors;
             if (otherLabels is null)
                 vectors = await LabelVectorsAsync();
             else
             {
-                var tagger = await LoadTaggerAsync();
+                using var tagger = await UseTaggerAsync();
                 var language = AutoTagLanguage;
                 var prompts = otherLabels.Select(l => AutoTags.Prompt(l, language)).ToList();
-                vectors = await Task.Run(() => tagger.EmbedTexts(prompts));
+                vectors = await Task.Run(() => tagger.Model.EmbedTexts(prompts));
             }
 
             for (var i = 0; i < items.Count; i++)
@@ -1521,8 +1523,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         catch (Exception ex) when (ex is Microsoft.ML.OnnxRuntime.OnnxRuntimeException or IOException or InvalidDataException)
         {
             // Downloads are checked for completeness, so the files are kept; the next attempt loads them again.
-            _tagger?.Dispose();
-            _tagger = null;
+            _tagger.Drop();
             _labelVectors = null;
             failures.Add(Tr("The tagging model could not be loaded ({0}).", ex.Message));
         }
@@ -1612,7 +1613,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     deblurred = null;
             }
             FaceBox? kept = null;
-            var eraser = strokes.Any(k => k.Tool == RetouchTool.Erase) ? await Task.Run(() => LoadEraser()) : null;
+            using var eraser = strokes.Any(k => k.Tool == RetouchTool.Erase) ? await Task.Run(() => UseEraser()) : null;
             image = await Task.Run(() =>
             {
                 // The fast noise reduction, or the AI model's (one or the other), first (E-12).
@@ -1622,7 +1623,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 if (deblurred is not null)
                     BlurRemoval.Apply(image.Pixels, deblurred.Blurry.Pixels, deblurred.Sharp, deblurStrength);
                 // Retouching first, on the photo as it was, where the strokes were placed (E-11).
-                Retouch.Apply(image.Pixels, image.Width, image.Height, strokes, eraser);
+                Retouch.Apply(image.Pixels, image.Width, image.Height, strokes, eraser?.Model);
                 // Beauty too, on the faces where they were found (E-10).
                 if (look is { Beauty: true })
                     Beauty.Apply(image.Pixels, image.Width, image.Height, faces, lookStrength, beautyParts);
@@ -1818,9 +1819,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _index.Dispose();
         _geocoder?.Dispose();
         _elevation?.Dispose();
-        _tagger?.Dispose();
-        _eraser?.Dispose();
-        _beautyAnalyzer?.Dispose();
-        _faceAnalyzer?.Dispose();
+        _tagger.Dispose();
+        _eraser.Dispose();
+        _beautyAnalyzer.Dispose();
+        _faceAnalyzer.Dispose();
+        _denoiser.Dispose();
+        _deblurrer.Dispose();
     }
 }

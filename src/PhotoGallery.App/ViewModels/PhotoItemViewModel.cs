@@ -397,16 +397,24 @@ public sealed class PhotoItemViewModel(IndexedPhoto photo) : ObservableObject
             EnsureThumbnail();
     }
 
-    /// <summary>Memory ran short: lets go of every thumbnail no tile shows now (they load again when scrolled to).</summary>
-    public static void ForgetHidden()
+    /// <summary>
+    /// Memory ran short, or the app has been left alone a while: lets go of every thumbnail no tile shows now (they
+    /// load again when scrolled to). Returns how many.
+    /// </summary>
+    public static int ForgetHidden()
     {
+        var forgotten = 0;
         for (var node = Loaded.First; node is not null;)
         {
             var next = node.Next;
             if (node.Value._shown == 0)
+            {
                 node.Value.Forget();
+                forgotten++;
+            }
             node = next;
         }
+        return forgotten;
     }
 
     // Notes the thumbnail as the newest, and lets go of the oldest ones no tile shows.

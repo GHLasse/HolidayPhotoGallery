@@ -190,7 +190,10 @@ public sealed partial class MainViewModel
         if (on)
             _ = FindDuplicatesInBackgroundAsync();
         else
+        {
             ShowDuplicateCounts([]);
+            _duplicatesCounted = false; // counted again when turned back on
+        }
     }
 
     /// <summary>
@@ -241,7 +244,14 @@ public sealed partial class MainViewModel
             // come back here, or with the next search).
             if (taken > 0 && StackSimilarShots && AllShown.Count > 1)
                 _ = RestackAsync(_searchVersion, AllShown.ToList());
+            // Every photo has its fingerprint now: the progress goes (it used to stay at "x of x" while the
+            // duplicates were counted, which looked like a job with nothing left that never ended).
+            ShowBackground("hashes", null);
             if (!_settings.FindDuplicatesAutomatically)
+                return;
+            // Counting reads the whole library and compares every photo with every other, so only when there are new
+            // fingerprints (or no count yet), not on every 15-minute round with nothing new.
+            if (taken == 0 && _duplicatesCounted)
                 return;
 
             (await BackgroundTurnAsync(() => _findingDuplicates)).Dispose();
@@ -272,7 +282,10 @@ public sealed partial class MainViewModel
         var groups = await Task.Run(() => DuplicateFinder.Find(photos, p => known.GetValueOrDefault(p.Path),
                                                                 look: p => looks.TryGetValue(p.Path, out var l) ? l : null));
         ShowDuplicateCounts(groups.Where(g => !kept.Contains(g.Key)).ToList());
+        _duplicatesCounted = true;
     }
+
+    private bool _duplicatesCounted;
 
     /// <summary>The banner's "Go through them": the window opens the review of the whole library.</summary>
     public event Action? ReviewDuplicatesRequested;

@@ -298,8 +298,8 @@ public sealed partial class MainWindow
                 var changes = 0;
                 try
                 {
-                    var eraser = stroke.Tool == RetouchTool.Erase ? await Task.Run(() => ViewModel.LoadEraser()) : null;
-                    changes = await Task.Run(() => Retouch.Apply(picture.Pixels, picture.Width, picture.Height, [stroke], eraser));
+                    using var eraser = stroke.Tool == RetouchTool.Erase ? await Task.Run(() => ViewModel.UseEraser()) : null;
+                    changes = await Task.Run(() => Retouch.Apply(picture.Pixels, picture.Width, picture.Height, [stroke], eraser?.Model));
                 }
                 catch (Exception ex) when (ex is Microsoft.ML.OnnxRuntime.OnnxRuntimeException or IOException or InvalidOperationException)
                 {

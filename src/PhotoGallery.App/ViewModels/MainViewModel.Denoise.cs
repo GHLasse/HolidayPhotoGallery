@@ -1,4 +1,5 @@
 using PhotoGallery.App.Imaging;
+using PhotoGallery.Core.Housekeeping;
 using PhotoGallery.Core.Editing;
 using static PhotoGallery.Core.Localization.Strings;
 
@@ -7,14 +8,15 @@ namespace PhotoGallery.App.ViewModels;
 /// <summary>A photo at full size as Save reads it, and the same photo with the model's grain taken out (E-12).</summary>
 public sealed record DenoisedPhoto(DecodedImage Noisy, byte[] Clean);
 
-// Noise reduction (E-12): the model is downloaded once when "Reduce noise" is first moved, loaded once and kept while
-// the app runs, on the graphics card unless Settings › Editing says the processor only. The model's work on a photo is
-// kept until the edit ends, so the slider, the preview and Save all use the one run.
+// Noise reduction (E-12): the model is downloaded once when "Reduce noise" is first moved, loaded when needed and kept
+// until it has gone unused for some minutes (MemoryPolicy), on the graphics card unless Settings › Editing says the
+// processor only. The model's work on a photo is kept until the edit ends, so the slider, the preview and Save all
+// use the one run.
 public sealed partial class MainViewModel
 {
     private static readonly string DenoiseModelFolder = DenoiseModel.DefaultFolder(DataFolder);
     private readonly Lock _denoiserGate = new();
-    private Denoiser? _denoiser;
+    private readonly KeptModel<Denoiser> _denoiser = new("noise reduction");
     // A graphics driver can end the app inside DirectML; then the processor does the work from the next start on.
     private static GraphicsCardGuard DenoiseGuard => new(Path.Combine(DataFolder, "Models"), DenoiseModel.Name);
     private (string Path, DateTime Written, Task<DenoisedPhoto> Work, CancellationTokenSource Cancel)? _denoising;
@@ -50,18 +52,13 @@ public sealed partial class MainViewModel
         }
     }
 
-    private Denoiser LoadDenoiser()
+    // Loaded if it isn't, and kept until the lease is disposed (then some minutes more, MemoryPolicy).
+    private KeptModel<Denoiser>.Lease UseDenoiser() => _denoiser.Use(() =>
     {
-        lock (_denoiserGate)
-        {
-            if (_denoiser is not null)
-                return _denoiser;
-            var processorOnly = UpscaleOnProcessorOnly || DenoiseGuard.EndedTheAppBefore;
-            using (processorOnly ? null : DenoiseGuard.Running())
-                _denoiser = Denoiser.Load(DenoiseModel.ModelPath(DenoiseModelFolder), processorOnly);
-            return _denoiser;
-        }
-    }
+        var processorOnly = UpscaleOnProcessorOnly || DenoiseGuard.EndedTheAppBefore;
+        using (processorOnly ? null : DenoiseGuard.Running())
+            return Denoiser.Load(DenoiseModel.ModelPath(DenoiseModelFolder), processorOnly);
+    });
 
     /// <summary>True when noise reduction ended the app last time on the graphics card, so it now uses the processor.</summary>
     public static bool DenoiseFellBackToProcessor => DenoiseGuard.EndedTheAppBefore;
@@ -83,13 +80,13 @@ public sealed partial class MainViewModel
                 : (await _photoEditor.InspectAsync(path, Path.GetExtension(path), cancel.Token)).ColourProfile;
             var noisy = await ImageLoader.DecodePixelsAsync(path, uint.MaxValue, keepColours: colourProfile);
             cancel.Token.ThrowIfCancellationRequested();
-            var denoiser = LoadDenoiser();
+            using var denoiser = UseDenoiser();
             byte[] clean;
             // One run at a time: DirectML can't take two at once on one model (a run being stopped ends at its next tile).
             lock (_denoiserGate)
             {
-                using (denoiser.OnGraphicsCard ? DenoiseGuard.Running() : null)
-                    clean = denoiser.Denoise(noisy.Pixels, noisy.Width, noisy.Height, progress, cancel.Token);
+                using (denoiser.Model.OnGraphicsCard ? DenoiseGuard.Running() : null)
+                    clean = denoiser.Model.Denoise(noisy.Pixels, noisy.Width, noisy.Height, progress, cancel.Token);
             }
             return new DenoisedPhoto(noisy, clean);
         });
