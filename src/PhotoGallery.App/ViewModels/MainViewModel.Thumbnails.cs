@@ -86,16 +86,23 @@ public sealed partial class MainViewModel
                 var path = item.Path;
                 try
                 {
+                    // Each step goes into activity.log, so a crash shows where it happened.
                     var stored = await Task.Run(() => PreviewCheck.Check(path));
+                    App.Trace($"thumbnail: stored preview of {path} is {stored}");
                     if (stored is PreviewHealth.Broken or PreviewHealth.Turned)
+                    {
                         await WriteNewPreviewAsync(path);
+                        App.Trace("thumbnail: wrote a new stored preview");
+                    }
                     bool windows;
                     try
                     {
                         windows = await ImageLoader.HasWindowsThumbnailAsync(path, renew: true);
                     }
-                    catch (Exception ex) when (ex is TimeoutException or System.Runtime.InteropServices.COMException or ArgumentException)
+                    catch (Exception ex)
                     {
+                        // Whatever Windows does with this file, the app carries on and says Windows still can't.
+                        App.Trace($"thumbnail: asking Windows failed: {ex.GetType().Name}: {ex.Message}");
                         windows = false;
                     }
                     if (_indexer is not null && await _indexer.RefreshFileAsync(path) is { } updated)
@@ -107,6 +114,7 @@ public sealed partial class MainViewModel
                 }
                 catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
                 {
+                    App.Trace($"thumbnail: could not renew {path}: {ex.GetType().Name}: {ex.Message}");
                     error ??= Tr("Could not renew the thumbnail of {0}: {1}", item.FileName, ex.Message);
                 }
             }
