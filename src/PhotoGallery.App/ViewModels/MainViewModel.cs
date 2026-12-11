@@ -485,8 +485,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Shows only photos with a face that has no name yet, even when others on them are named. Photos without
-    /// faces (landscapes) and hidden faces don't count, so what is left is still to do.
+    /// The faces choice under Still to do. With Find people automatically on, shows only photos with a face
+    /// that has no name yet, even when others on them are named; photos without faces (landscapes) and hidden
+    /// faces don't count. With it off, shows the photos not looked at for faces yet (see <see cref="FacesToDoFilter"/>).
     /// </summary>
     public bool UnnamedFacesOnly
     {
@@ -714,7 +715,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             RejectedOnly = RejectedOnly,
             Media = _media,
             WithoutTags = WithoutTags,
-            WithUnnamedFaces = UnnamedFacesOnly,
             WithoutLocation = WithoutLocation,
             WithoutDate = WithoutDate,
             DamagedOnly = DamagedOnly,
@@ -727,6 +727,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             TakenFrom = TakenFrom?.Date,
             TakenTo = TakenTo?.Date,
         };
+        query = FacesToDoFilter.Apply(query, UnnamedFacesOnly, FindPeopleAutomatically);
 
         var (photos, counts) = await Task.Run(() => (_index.Search(query), LibraryCounts(query.Folder)));
         if (version != _searchVersion)

@@ -269,12 +269,25 @@ public sealed partial class MainViewModel
     /// <summary>Whether new photos are looked at for faces without being asked (Settings › App).</summary>
     public bool FindPeopleAutomatically => _settings.FindPeopleAutomatically;
 
+    /// <summary>The Still to do faces choice's name: it follows <see cref="FindPeopleAutomatically"/>.</summary>
+    public string FacesToDoLabel => FacesToDoFilter.Label(FindPeopleAutomatically);
+
+    public string FacesToDoTip => FacesToDoFilter.Tip(FindPeopleAutomatically);
+
     public void SaveFindPeopleAutomatically(bool on)
     {
         if (on != _settings.FindPeopleAutomatically)
         {
             _settings.FindPeopleAutomatically = on;
             _settings.Save(SettingsPath);
+            // The faces choice under Still to do means something else now.
+            OnPropertyChanged(nameof(FacesToDoLabel));
+            OnPropertyChanged(nameof(FacesToDoTip));
+            if (UnnamedFacesOnly)
+            {
+                _ = SearchAsync();
+                OnPropertyChanged(nameof(UnnamedFacesOnly));
+            }
         }
         // Also when it was on already but the face models only came just now.
         if (on)
@@ -397,8 +410,9 @@ public sealed partial class MainViewModel
     public Task<IReadOnlyList<FoundFace>> GetFacesAsync(string path) => Task.Run(() => _index.GetFaces(path));
 
     /// <summary>
-    /// The photos in the folder shown (or the whole library) that haven't been looked at for faces yet, so
-    /// their faces can't count for the unnamed faces filter.
+    /// The photos in the folder shown (or the whole library) that haven't been looked at for faces yet: their
+    /// faces can't count for the unnamed faces filter, and with Find people automatically off they are what
+    /// the faces filter lists.
     /// </summary>
     public async Task<IReadOnlyList<PhotoItemViewModel>> NotFaceScannedPhotosAsync()
     {

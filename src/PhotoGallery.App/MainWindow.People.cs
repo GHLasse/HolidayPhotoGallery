@@ -60,8 +60,9 @@ public sealed partial class MainWindow
     }
 
     /// <summary>
-    /// With the unnamed faces filter on: says how many photos here haven't been looked at for faces yet, and
-    /// offers to look at them now unless that already happens by itself in the background.
+    /// With the faces filter under Still to do on: says how many photos here haven't been looked at for faces
+    /// yet, and offers to look at them now unless that already happens by itself in the background. With Find
+    /// people automatically off, those photos are what the filter lists, and they leave it once looked at.
     /// </summary>
     private async Task OfferFindingFacesAsync()
     {
@@ -71,7 +72,9 @@ public sealed partial class MainWindow
         if (ViewModel.FindPeopleAutomatically && MainViewModel.IsFaceModelInstalled)
             ViewModel.Inform(Tr("{0:N0} photo(s) here haven't been looked at for faces yet. They show up here once they have been.", todo.Count));
         else
-            ViewModel.Offer(Tr("{0:N0} photo(s) here haven't been looked at for faces yet, so their faces don't show up here.", todo.Count),
+            ViewModel.Offer(ViewModel.FindPeopleAutomatically
+                                ? Tr("{0:N0} photo(s) here haven't been looked at for faces yet, so their faces don't show up here.", todo.Count)
+                                : Tr("{0:N0} photo(s) here haven't been looked at for faces yet.", todo.Count),
                             [new NoticeAction(Tr("Find people"), async () =>
                             {
                                 if (WaitsForBusyWork())
