@@ -12,6 +12,7 @@ using PhotoGallery.Core.Library;
 using PhotoGallery.Core.Localization;
 using PhotoGallery.Core.Tagging;
 using PhotoGallery.Core.Updates;
+using PhotoGallery.Core.Viewing;
 using Windows.Foundation;
 using Windows.Graphics;
 using Windows.Storage.Pickers;
@@ -28,6 +29,7 @@ public sealed partial class MainWindow : Window
     private int _viewerIndex;
     private int _viewerLoadVersion;
     private bool _handlingSelection;
+    private bool _selectionChangedAgain;
     private bool _selectingFromMap;
     private DecodedImage? _viewerPixels;
     private byte[]? _autoCurve;
@@ -513,6 +515,10 @@ public sealed partial class MainWindow : Window
 
         if (IsViewerOpen)
         {
+            // A rating, flag or edit right after a held arrow key goes to the photo the steps ended on, with the
+            // details showing it, even if the viewer hasn't caught up with it yet.
+            if (e.Key is not (VirtualKey.Left or VirtualKey.Right or VirtualKey.A or VirtualKey.D))
+                CatchUpViewerStep();
             if (e.Key == VirtualKey.E)
             {
                 e.Handled = true;
@@ -984,13 +990,19 @@ public sealed partial class MainWindow : Window
     {
         OnSelectionChromeChanged();
         if (_handlingSelection)
+        {
+            // Followed once more when the one under way ends: dropping it left the details showing an earlier
+            // photo than the viewer after quick steps through photos (Lasse 2026-12-11, test 15.6).
+            _selectionChangedAgain = true;
             return;
+        }
         _handlingSelection = true;
         try
         {
             // Like Windows Live Photo Gallery, edits are kept when moving on to other photos.
             if (ViewModel.Editor.IsDirty && !await ViewModel.SaveEditsAsync())
                 return; // Leave the panel showing the edit that needs fixing.
+            _selectionChangedAgain = false;
             // The grid's selection is read once: with thousands selected, each read walks all of them.
             var selected = SelectedPhotos;
             ViewModel.Editor.Load(selected);
@@ -1005,6 +1017,11 @@ public sealed partial class MainWindow : Window
         finally
         {
             _handlingSelection = false;
+        }
+        if (_selectionChangedAgain)
+        {
+            _selectionChangedAgain = false;
+            await FollowSelectionAsync();
         }
     }
 
@@ -1465,6 +1482,7 @@ public sealed partial class MainWindow : Window
         var tile = TileImageBounds(item); // before the viewer covers it
         _viewerItems = items ?? ViewModel.Photos.ToList();
         _viewerIndex = Math.Max(0, _viewerItems.IndexOf(item));
+        _viewerStepRapid = false;
         ViewerLayer.Visibility = Visibility.Visible;
         ApplyChrome(animate: false); // the details or the map stay beside the photo
         _ = StartViewerMapAsync();
@@ -1509,8 +1527,10 @@ public sealed partial class MainWindow : Window
             return;
 
         EndEdit();
-        var version = ++_viewerLoadVersion;
+        ++_viewerLoadVersion;
         var item = _viewerItems[_viewerIndex];
+        _viewerShownItem = item;
+        _lastViewerShownMs = _viewerClock.Elapsed.TotalMilliseconds;
         // The details beside the viewer show the photo being looked at.
         if (PhotoGrid.SelectedItems.Count != 1 || !ReferenceEquals(PhotoGrid.SelectedItem, item))
             PhotoGrid.SelectedItem = item;
@@ -1525,17 +1545,46 @@ public sealed partial class MainWindow : Window
         UpdateEditPane();
         if (item.IsVideo)
         {
-            await PlayVideoAsync(item, version);
+            await PlayVideoAsync(item, _viewerLoadVersion);
             return;
         }
         StopVideo();
 
+        // One photo is decoded at a time. A step taken meanwhile doesn't start another decode: the one under way goes
+        // on to the newest photo when it ends, and the photos stepped past are never decoded at all. Decoding each of
+        // them, as before, queued up work that kept the viewer behind long after a held arrow key was let go (15.6).
+        if (_viewerDecoding is { IsCompleted: false } running)
+        {
+            await running;
+            return;
+        }
+        _viewerDecoding = DecodeNewestViewerPhotoAsync();
+        await _viewerDecoding;
+    }
+
+    private Task? _viewerDecoding;
+
+    private async Task DecodeNewestViewerPhotoAsync()
+    {
+        while (IsViewerOpen && _viewerShownItem is { IsVideo: false } item)
+        {
+            var version = _viewerLoadVersion;
+            await DecodeViewerPhotoAsync(item, version);
+            if (version == _viewerLoadVersion)
+                return;
+        }
+    }
+
+    private async Task DecodeViewerPhotoAsync(PhotoItemViewModel item, int version)
+    {
         try
         {
             // Decode at screen resolution, not at the camera's full size.
             var scale = Root.XamlRoot?.RasterizationScale ?? 1.0;
             var maxSize = (uint)Math.Clamp(Math.Max(Root.ActualWidth, Root.ActualHeight) * scale, 800, 4096);
             var pixels = await ImageLoader.DecodePixelsAsync(item.Path, maxSize);
+            if (version != _viewerLoadVersion)
+                return; // stepped on meanwhile: no bitmap is made for a photo no longer on show
             var source = await ImageLoader.ToImageSourceAsync(pixels);
             if (version == _viewerLoadVersion)
             {
@@ -1641,7 +1690,52 @@ public sealed partial class MainWindow : Window
             return;
         }
         _viewerIndex = index;
-        await ShowViewerImageAsync();
+        await ShowSteppedPhotoAsync();
+    }
+
+    // When the last step and the last photo shown were (ViewerPace), so a held arrow key doesn't queue up work.
+    private readonly System.Diagnostics.Stopwatch _viewerClock = System.Diagnostics.Stopwatch.StartNew();
+    private double? _lastViewerStepMs;
+    private double? _lastViewerShownMs;
+    private bool _viewerStepRapid;
+    private bool _viewerShowQueued;
+
+    /// <summary>
+    /// Shows the photo a step went to. With steps faster than the viewer can follow (a held arrow key), only the title
+    /// and the arrows follow each step; the photo, the filmstrip and the details catch up at most every
+    /// ViewerPace.MaxLag and once more at the next quiet moment, always for the newest photo, so nothing lags behind
+    /// once the key is let go (Lasse 2026-12-11, test 15.6).
+    /// </summary>
+    private Task ShowSteppedPhotoAsync()
+    {
+        var now = _viewerClock.Elapsed.TotalMilliseconds;
+        _viewerStepRapid = ViewerPace.IsRapid(now - _lastViewerStepMs);
+        _lastViewerStepMs = now;
+        if (ViewerPace.ShowsAtOnce(_viewerStepRapid, now - _lastViewerShownMs))
+            return ShowViewerImageAsync();
+        UpdateViewerTitle();
+        UpdateViewerArrows();
+        if (!_viewerShowQueued)
+        {
+            _viewerShowQueued = true;
+            // Low: key presses waiting to be handled go first, so this runs once they are, for the photo they end on.
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                _viewerShowQueued = false;
+                CatchUpViewerStep();
+            });
+        }
+        return Task.CompletedTask;
+    }
+
+    // The photo ShowViewerImageAsync last went to: behind ViewerItem while a held arrow key steps faster than that.
+    private PhotoItemViewModel? _viewerShownItem;
+
+    /// <summary>Shows the photo the steps went to, if the viewer, filmstrip and details are still behind it.</summary>
+    private void CatchUpViewerStep()
+    {
+        if (IsViewerOpen && _viewerItems.Count > 0 && !ReferenceEquals(_viewerShownItem, ViewerItem))
+            _ = ShowViewerImageAsync();
     }
 
     private void ViewerPrevious_Click(object sender, RoutedEventArgs e) => _ = GoToViewerPhotoAsync(_viewerIndex - 1);
