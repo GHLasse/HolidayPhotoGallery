@@ -12,7 +12,7 @@ namespace PhotoGallery.App;
 
 /// <summary>
 /// Finding duplicates (F-3): each group side by side with size, resolution, date and folder, the best copy
-/// picked to keep, and the others moved to the Recycle Bin on request.
+/// ticked to keep, any others the user ticks kept too, and the rest moved to the Recycle Bin on request.
 /// </summary>
 public sealed partial class MainWindow
 {
@@ -46,13 +46,15 @@ public sealed partial class MainWindow
         for (var index = 0; index < groups.Count; index++)
         {
             var group = groups[index];
-            var copyDetails = new CheckBox { Content = Tr("First copy tags, rating, caption and place onto the photo kept"), IsChecked = copy };
-            IndexedPhoto keep = group.Best;
+            var copyDetails = new CheckBox { Content = Tr("First copy tags, rating, caption and place onto the photos kept"), IsChecked = copy };
+            var keep = new HashSet<IndexedPhoto> { group.Best };
+            ContentDialog? dialog = null;
             var cards = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
             foreach (var photo in group.Photos)
             {
-                var radio = new RadioButton { Content = Tr("Keep this one"), GroupName = "keep" + index, IsChecked = photo == keep };
-                radio.Checked += (_, _) => keep = photo;
+                var tick = new CheckBox { Content = Tr("Keep this one"), IsChecked = keep.Contains(photo) };
+                tick.Checked += (_, _) => { keep.Add(photo); ShowChoice(); };
+                tick.Unchecked += (_, _) => { keep.Remove(photo); ShowChoice(); };
                 var image = new Image { Width = 200, Height = 150, Stretch = Stretch.Uniform };
                 _ = LoadInto(image, photo.Path);
                 cards.Children.Add(new StackPanel
@@ -62,7 +64,7 @@ public sealed partial class MainWindow
                     Children =
                     {
                         image,
-                        radio,
+                        tick,
                         Line(photo.FileName, strong: true),
                         Line(Path.GetDirectoryName(photo.Path) ?? ""),
                         Line(string.Join(" · ", new[]
@@ -78,7 +80,7 @@ public sealed partial class MainWindow
 
             var keepAll = false;
             var notDuplicates = new HyperlinkButton { Content = Tr("These are not duplicates: keep them all and don’t show them again") };
-            var dialog = new ContentDialog
+            dialog = new ContentDialog
             {
                 XamlRoot = Root.XamlRoot,
                 Title = Tr("Duplicates {0} of {1}", index + 1, groups.Count),
@@ -96,7 +98,7 @@ public sealed partial class MainWindow
                         },
                         new TextBlock
                         {
-                            Text = Tr("“Keep one” keeps the photo chosen below and moves the others to the Recycle Bin."),
+                            Text = Tr("Tick the photos to keep. The others are moved to the Recycle Bin."),
                             TextWrapping = TextWrapping.Wrap,
                             Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
                         },
@@ -105,17 +107,18 @@ public sealed partial class MainWindow
                         notDuplicates,
                     },
                 },
-                PrimaryButtonText = Tr("Keep one"),
+                PrimaryButtonText = KeepText(),
                 SecondaryButtonText = Tr("Skip"),
                 CloseButtonText = Tr("Stop"),
                 DefaultButton = ContentDialogButton.Primary,
             };
             // Wide enough for four photos side by side.
             dialog.Resources["ContentDialogMaxWidth"] = 960.0;
+            ShowChoice();
             notDuplicates.Click += (_, _) =>
             {
                 keepAll = true;
-                dialog.Hide();
+                dialog?.Hide();
             };
             var answer = await dialog.ShowThemedAsync();
             copy = copyDetails.IsChecked == true;
@@ -128,9 +131,27 @@ public sealed partial class MainWindow
                 break;
             if (answer == ContentDialogResult.Secondary)
                 continue;
-            var others = group.Photos.Where(p => p != keep).ToList();
-            if (await ViewModel.KeepOneAsync(keep, others, copy))
-                recycled += others.Count;
+            var choice = group.Choose(keep);
+            if (!choice.CanApply)
+                continue;
+            if (choice.KeepsAll)
+            {
+                await ViewModel.KeepAllAsync(group);
+                continue;
+            }
+            if (await ViewModel.KeepAsync(choice, copy))
+                recycled += choice.Remove.Count;
+
+            // The primary button names what it does, and stays off with nothing ticked: at least one photo stays.
+            string KeepText() => keep.Count == group.Photos.Count ? Tr("Keep all") : Tr("Keep {0}", keep.Count);
+
+            void ShowChoice()
+            {
+                if (dialog is null)
+                    return;
+                dialog.PrimaryButtonText = KeepText();
+                dialog.IsPrimaryButtonEnabled = keep.Count > 0;
+            }
         }
         await ViewModel.DuplicatesHandledAsync(recycled);
 

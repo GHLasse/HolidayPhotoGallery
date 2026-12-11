@@ -8,7 +8,18 @@ namespace PhotoGallery.Core.Duplicates;
 public sealed record DuplicateGroup(IReadOnlyList<IndexedPhoto> Photos, bool Exact)
 {
     /// <summary>The group's paths, sorted, to remember that the user kept them all.</summary>
-    public string Key => string.Join("\n", Photos.Select(p => p.Path.ToUpperInvariant()).Order(StringComparer.Ordinal));
+    public string Key => KeyOf(Photos);
+
+    /// <summary>The key of these photos as a group: their paths, sorted.</summary>
+    public static string KeyOf(IEnumerable<IndexedPhoto> photos) =>
+        string.Join("\n", photos.Select(p => p.Path.ToUpperInvariant()).Order(StringComparer.Ordinal));
+
+    /// <summary>Splits the group into the photos ticked to keep and the others, in the group's order.</summary>
+    public DuplicateChoice Choose(IEnumerable<IndexedPhoto> keep)
+    {
+        var ticked = keep.ToHashSet();
+        return new DuplicateChoice(Photos.Where(ticked.Contains).ToList(), Photos.Where(p => !ticked.Contains(p)).ToList());
+    }
 
     /// <summary>The copy to keep: the most pixels, then the most details written into it, then the largest file.</summary>
     public IndexedPhoto Best => Photos.OrderByDescending(p => (long)(p.Width ?? 0) * (p.Height ?? 0))
@@ -16,6 +27,24 @@ public sealed record DuplicateGroup(IReadOnlyList<IndexedPhoto> Photos, bool Exa
         .ThenByDescending(p => p.FileSize)
         .ThenBy(p => p.Path, StringComparer.OrdinalIgnoreCase)
         .First();
+}
+
+/// <summary>
+/// The review's choice for one group: any number of photos kept, the others moved to the Recycle Bin.
+/// </summary>
+public sealed record DuplicateChoice(IReadOnlyList<IndexedPhoto> Keep, IReadOnlyList<IndexedPhoto> Remove)
+{
+    /// <summary>At least one photo stays: with none ticked there is nothing to apply.</summary>
+    public bool CanApply => Keep.Count > 0;
+
+    /// <summary>Every photo ticked: nothing goes, the group is kept as a whole and not offered again.</summary>
+    public bool KeepsAll => Remove.Count == 0;
+
+    /// <summary>
+    /// When several photos stay, the key that remembers them as kept together, so the next search doesn't
+    /// offer the same photos again (until another copy joins them).
+    /// </summary>
+    public string? KeptTogetherKey => Keep.Count > 1 ? DuplicateGroup.KeyOf(Keep) : null;
 }
 
 /// <summary>

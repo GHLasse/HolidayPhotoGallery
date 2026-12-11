@@ -296,4 +296,41 @@ public sealed class DuplicateFinderTests : IDisposable
         }
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
     }
+
+    private static IndexedPhoto Plain(string path) => new() { Path = path, Folder = Path.GetDirectoryName(path)!, FileSize = 1 };
+
+    [Fact]
+    public void Several_photos_of_a_group_can_be_kept_and_the_rest_go()
+    {
+        var photos = Enumerable.Range(1, 8).Select(i => Plain(Path.Combine(_temp.Path, $"copy{i}.jpg"))).ToList();
+        var group = new DuplicateGroup(photos, Exact: true);
+
+        var choice = group.Choose([photos[5], photos[1], photos[6]]);
+
+        Assert.True(choice.CanApply);
+        Assert.False(choice.KeepsAll);
+        Assert.Equal([photos[1], photos[5], photos[6]], choice.Keep); // in the group's order
+        Assert.Equal(5, choice.Remove.Count);
+        Assert.DoesNotContain(choice.Remove, choice.Keep.Contains);
+        // The kept three are remembered together, so the next search doesn't offer them again.
+        Assert.Equal(new DuplicateGroup([photos[6], photos[5], photos[1]], Exact: true).Key, choice.KeptTogetherKey);
+    }
+
+    [Fact]
+    public void A_choice_keeps_at_least_one_photo()
+    {
+        var photos = Enumerable.Range(1, 3).Select(i => Plain(Path.Combine(_temp.Path, $"copy{i}.jpg"))).ToList();
+        var group = new DuplicateGroup(photos, Exact: false);
+
+        Assert.False(group.Choose([]).CanApply);
+
+        var one = group.Choose([photos[2]]);
+        Assert.True(one.CanApply);
+        Assert.Null(one.KeptTogetherKey); // a single photo is no group to remember
+        Assert.Equal(2, one.Remove.Count);
+
+        var all = group.Choose(photos);
+        Assert.True(all.KeepsAll);
+        Assert.Equal(group.Key, all.KeptTogetherKey);
+    }
 }
