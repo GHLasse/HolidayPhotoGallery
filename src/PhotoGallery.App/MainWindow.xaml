@@ -92,6 +92,8 @@
                                      ToolTipService.ToolTip="{local:Loc Text='All photos shown on a big map'}" />
                     <SelectorBarItem x:Name="PeopleTab" Text="{local:Loc Text='People'}"
                                      ToolTipService.ToolTip="{local:Loc Text='Everyone named in your photos'}" />
+                    <SelectorBarItem x:Name="DiscoverTab" Text="{local:Loc Text='Discover'}"
+                                     ToolTipService.ToolTip="{local:Loc Text='Highlights of your photos: on this day, trips, people and places'}" />
                 </SelectorBar>
                 <AutoSuggestBox x:Name="SearchBox" Grid.Column="2" MaxWidth="320" HorizontalAlignment="Stretch" VerticalAlignment="Center"
                                 PlaceholderText="{local:Loc Text='Search names, tags or what is in the photo (Ctrl+E)'}"
@@ -1143,6 +1145,29 @@
                         IsHitTestVisible="False" Visibility="Collapsed">
                 <controls:BusyPlane x:Name="PeopleLoadingRing" ShowsStillLabel="False" />
                 <TextBlock Text="{local:Loc Text='Loading the people…'}" HorizontalAlignment="Center"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+        </Grid>
+
+        <!-- Discover (DS-1): highlights to enjoy, shelf by shelf, filled from code (MainWindow.Discover.cs). -->
+        <Grid x:Name="DiscoverPage" Grid.Row="3" Grid.Column="2" Visibility="Collapsed" Padding="16,12,8,0" RowSpacing="12"
+              Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}"
+              BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1,1,1,0" CornerRadius="8,8,0,0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <controls:WrapPanel>
+                <TextBlock Text="{local:Loc Text='Discover'}" Style="{ThemeResource SubtitleTextBlockStyle}" VerticalAlignment="Center" Margin="0,0,16,0" />
+                <TextBlock x:Name="DiscoverSummary" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </controls:WrapPanel>
+            <ScrollViewer x:Name="DiscoverScroll" Grid.Row="1">
+                <StackPanel x:Name="DiscoverShelves" Spacing="20" Padding="0,0,8,24" />
+            </ScrollViewer>
+            <StackPanel x:Name="DiscoverLoading" Grid.Row="1" Spacing="12" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        IsHitTestVisible="False" Visibility="Collapsed">
+                <controls:BusyPlane x:Name="DiscoverLoadingRing" ShowsStillLabel="False" />
+                <TextBlock Text="{local:Loc Text='Finding your highlights…'}" HorizontalAlignment="Center"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </StackPanel>
         </Grid>

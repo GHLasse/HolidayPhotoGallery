@@ -13,7 +13,7 @@ namespace PhotoGallery.App;
 /// </summary>
 public sealed partial class MainWindow
 {
-    private enum Workspace { Library, Map, People, Albums }
+    private enum Workspace { Library, Map, People, Albums, Discover }
 
     private const double PersonFace = 112;
 
@@ -28,6 +28,7 @@ public sealed partial class MainWindow
         var item = sender.SelectedItem;
         var workspace = item == MapTab ? Workspace.Map
                       : item == PeopleTab ? Workspace.People
+                      : item == DiscoverTab ? Workspace.Discover
                       : Workspace.Library;
         // The open photo would cover the Map or People page: it closes first, asking about an unsaved edit
         // (Lasse 2026-11-07). Cancel stays with the photo and puts the tab back.
@@ -56,7 +57,7 @@ public sealed partial class MainWindow
             _syncingWorkspace = true;
             try
             {
-                ModeBar.SelectedItem = _workspace switch { Workspace.Map => MapTab, Workspace.People => PeopleTab, _ => LibraryTab };
+                ModeBar.SelectedItem = _workspace switch { Workspace.Map => MapTab, Workspace.People => PeopleTab, Workspace.Discover => DiscoverTab, _ => LibraryTab };
             }
             finally
             {
@@ -108,6 +109,7 @@ public sealed partial class MainWindow
             {
                 Workspace.Map => MapTab,
                 Workspace.People => PeopleTab,
+                Workspace.Discover => DiscoverTab,
                 _ => LibraryTab, // the albums are part of the Library, picked in the left pane
             };
         }
@@ -126,8 +128,12 @@ public sealed partial class MainWindow
             ViewModel.IsAlbumView = false;
         }
         var people = workspace == Workspace.People;
+        var discover = workspace == Workspace.Discover;
         PeoplePage.Visibility = people ? Visibility.Visible : Visibility.Collapsed;
-        PhotoArea.Visibility = people ? Visibility.Collapsed : Visibility.Visible;
+        DiscoverPage.Visibility = discover ? Visibility.Visible : Visibility.Collapsed;
+        PhotoArea.Visibility = people || discover ? Visibility.Collapsed : Visibility.Visible;
+        if (!discover)
+            StopDiscoverHero();
         SyncSearchBox();
         TipForWorkspace(workspace);
         ApplyChrome(); // the People page has no use for the filter bar
@@ -139,6 +145,8 @@ public sealed partial class MainWindow
         await mapLayout;
         if (people)
             await ShowPeoplePageAsync();
+        else if (discover)
+            await ShowDiscoverPageAsync();
     }
 
     /// <summary>Albums sits in the left pane, between All photos and Folders.</summary>
@@ -192,7 +200,7 @@ public sealed partial class MainWindow
         MapView.CanPlacePhotos = !full;
         if (full)
             PhotoArea.Visibility = Visibility.Collapsed;
-        else if (_workspace != Workspace.People)
+        else if (_workspace is not (Workspace.People or Workspace.Discover))
             PhotoArea.Visibility = Visibility.Visible;
         _infoForced = null;
         ApplyChrome(); // the map takes the info pane's place
@@ -379,6 +387,9 @@ public sealed partial class MainWindow
                     SuggestPlaces(sender.Text);
                 break;
             default:
+                // Searching from Discover searches the photos in the Library.
+                if (_workspace == Workspace.Discover && e.Reason == AutoSuggestionBoxTextChangeReason.UserInput)
+                    ShowWorkspace(Workspace.Library);
                 ViewModel.SearchText = sender.Text;
                 break;
         }

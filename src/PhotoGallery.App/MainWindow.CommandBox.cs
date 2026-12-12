@@ -74,6 +74,7 @@ public sealed partial class MainWindow
         list.Add(new(Tr("Go to the Library"), "\uE71D", Tr("Go to"), () => GoTo(Workspace.Library), "Ctrl+1"));
         list.Add(new(Tr("Go to the Map"), "\uE909", Tr("Go to"), () => GoTo(Workspace.Map), "Ctrl+2"));
         list.Add(new(Tr("Go to People"), "\uE716", Tr("Go to"), () => GoTo(Workspace.People), "Ctrl+3"));
+        list.Add(new(Tr("Go to Discover"), "\uE734", Tr("Go to"), () => GoTo(Workspace.Discover), "Ctrl+4"));
         list.Add(new(Tr("Go to the Albums"), "\uE8F1", Tr("Go to"), () => { LeaveViewer(); AlbumsNav_Click(this, new RoutedEventArgs()); }));
         if (viewer)
         {

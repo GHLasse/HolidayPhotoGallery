@@ -416,7 +416,7 @@ public sealed partial class MainWindow
 
     /// <summary>
     /// The keys of the command list that are not single letters (those are in Root_KeyDown): Ctrl+C, Ctrl+V,
-    /// Ctrl+D, Ctrl+Z, Ctrl+Shift+D, Ctrl+Shift+F, Ctrl+Shift+A, Ctrl+I, Ctrl+K, Ctrl+1–3, Del and F5, and in the viewer R, Y,
+    /// Ctrl+D, Ctrl+Z, Ctrl+Shift+D, Ctrl+Shift+F, Ctrl+Shift+A, Ctrl+I, Ctrl+K, Ctrl+1–4, Del and F5, and in the viewer R, Y,
     /// Ctrl+U, Ctrl+Shift+U, Ctrl+S, Ctrl+Shift+S and the rotate keys.
     /// True when the key was used. Typing in a box keeps its own Ctrl+C and Ctrl+V.
     /// </summary>
@@ -452,6 +452,7 @@ public sealed partial class MainWindow
             (true, false, VirtualKey.Number1 or VirtualKey.NumberPad1) when !viewer => () => ShowWorkspace(Workspace.Library),
             (true, false, VirtualKey.Number2 or VirtualKey.NumberPad2) when !viewer => () => ShowWorkspace(Workspace.Map),
             (true, false, VirtualKey.Number3 or VirtualKey.NumberPad3) when !viewer => () => ShowWorkspace(Workspace.People),
+            (true, false, VirtualKey.Number4 or VirtualKey.NumberPad4) when !viewer => () => ShowWorkspace(Workspace.Discover),
             // The edit keys open the Edit pane and use the tool there (Lasse, 2026-11-07), also while editing.
             (true, false, VirtualKey.U) when editTools => () =>
             {
