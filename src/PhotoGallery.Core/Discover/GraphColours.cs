@@ -1,8 +1,8 @@
 namespace PhotoGallery.Core.Discover;
 
 /// <summary>
-/// The colours of the people graph's friend groups (the "Constellation" look): one hue per group, spread around the
-/// colour wheel starting from the app's accent hue, light enough to glow on a dark window and dark enough to read
+/// The colours of the people graph's friend groups (the "Constellation" look): one hue per group, spread to either side
+/// of the app's accent hue, light enough to glow on a dark window and dark enough to read
 /// on a light one.
 /// </summary>
 public static class GraphColours
@@ -34,8 +34,24 @@ public static class GraphColours
         return hue < 0 ? hue + 360 : hue;
     }
 
-    /// <summary>The hue of the <paramref name="index"/>-th group colour (twelve steps of 30° around the wheel).</summary>
-    public static double GroupHue(int index, double baseHue) => (baseHue + 30.0 * (index % Palette) + 360) % 360;
+    /// <summary>The saturation (0-1, HSL) of a colour.</summary>
+    public static double SaturationOf(byte r, byte g, byte b)
+    {
+        double max = Math.Max(r, Math.Max(g, b)) / 255.0, min = Math.Min(r, Math.Min(g, b)) / 255.0;
+        var lightness = (max + min) / 2;
+        return max == min ? 0 : (max - min) / (1 - Math.Abs(2 * lightness - 1));
+    }
+
+    /// <summary>
+    /// The hue of the <paramref name="index"/>-th group colour: the accent hue first, then alternately to either side
+    /// of it in steps of 15° (up to about 90° away), so the groups stay within the colours of the app's palette.
+    /// </summary>
+    public static double GroupHue(int index, double baseHue)
+    {
+        var step = (index % Palette + 1) / 2;
+        var offset = step * 15.0 * (index % 2 == 1 ? 1 : -1);
+        return (baseHue + offset + 720) % 360;
+    }
 
     /// <summary>A colour from hue (0-360), saturation and lightness (0-1).</summary>
     public static (byte R, byte G, byte B) FromHsl(double hue, double saturation, double lightness)
@@ -57,9 +73,15 @@ public static class GraphColours
         return (To(r), To(g), To(b));
     }
 
-    /// <summary>The colour of group colour number <paramref name="index"/> for a dark or a light window.</summary>
-    public static (byte R, byte G, byte B) Group(int index, double baseHue, bool dark) =>
-        FromHsl(GroupHue(index, baseHue), Saturation, dark ? DarkLightness : LightLightness);
+    /// <summary>
+    /// The colour of group colour number <paramref name="index"/> for a dark or a light window. Neighbouring hues
+    /// alternate in lightness so they can be told apart; the saturation follows the accent colour (kept lively).
+    /// </summary>
+    public static (byte R, byte G, byte B) Group(int index, double baseHue, bool dark, double saturation = Saturation)
+    {
+        var lightness = (dark ? DarkLightness : LightLightness) + (index % 3 - 1) * 0.06;
+        return FromHsl(GroupHue(index, baseHue), Math.Clamp(saturation, 0.4, 0.85), lightness);
+    }
 
     /// <summary>
     /// Which colour each person gets: groups of two or more by size (biggest first) take colours 0, 1, 2…; everyone

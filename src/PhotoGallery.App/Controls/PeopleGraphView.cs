@@ -69,6 +69,8 @@ public sealed class PeopleGraphView : Grid
     private SolidColorBrush[] _ringBrushes = [];
     private double _curve, _typicalFace = 40;
     private const double GroupLabelWidth = 260;
+    private const int LooseGroup = -2; // the block of people who are in no photo with anyone else
+    private readonly List<int> _loose = [];
     private List<int>[] _neighbours = [];
     private Dictionary<string, int> _index = new(StringComparer.CurrentCultureIgnoreCase);
 
@@ -166,6 +168,7 @@ public sealed class PeopleGraphView : Grid
         _groupNames.Clear();
         _groupAt.Clear();
         _members.Clear();
+        _loose.Clear();
         _hoverNode = _hoverTie = _pressedNode = -1;
         _tieTip.Visibility = Visibility.Collapsed;
 
@@ -312,6 +315,24 @@ public sealed class PeopleGraphView : Grid
             _groupNames[group] = label;
             _labels.Children.Add(label);
         }
+        for (var i = 0; i < layout.Count; i++)
+        {
+            if (layout.Loose[i])
+                _loose.Add(i);
+        }
+        if (_loose.Count > 0)
+        {
+            var label = new TextBlock
+            {
+                Text = Tr("On their own"),
+                Width = GroupLabelWidth,
+                TextAlignment = TextAlignment.Center,
+                FontSize = 14,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            };
+            _groupNames[LooseGroup] = label;
+            _labels.Children.Add(label);
+        }
         var sizes = Enumerable.Range(0, layout.Count).Where(i => !layout.Excluded[i]).Select(i => layout.Radius[i] * 2).OrderBy(d => d).ToList();
         _typicalFace = sizes.Count == 0 ? 40 : sizes[sizes.Count / 2];
     }
@@ -325,11 +346,15 @@ public sealed class PeopleGraphView : Grid
             return;
         var dark = ActualTheme == ElementTheme.Dark;
         _curve = dark ? 0.14 : 0;
-        var baseHue = MainWindow.ThemeBrush("AccentFillColorDefaultBrush") is SolidColorBrush { Color: var accent }
-            ? GraphColours.HueOf(accent.R, accent.G, accent.B) : 210;
+        double baseHue = 210, saturation = GraphColours.Saturation;
+        if (MainWindow.ThemeBrush("AccentFillColorDefaultBrush") is SolidColorBrush { Color: var accent })
+        {
+            baseHue = GraphColours.HueOf(accent.R, accent.G, accent.B);
+            saturation = GraphColours.SaturationOf(accent.R, accent.G, accent.B);
+        }
         var colours = Enumerable.Range(0, GraphColours.Palette).Select(i =>
         {
-            var (r, g, b) = GraphColours.Group(i, baseHue, dark);
+            var (r, g, b) = GraphColours.Group(i, baseHue, dark, saturation);
             return Windows.UI.Color.FromArgb(255, r, g, b);
         }).ToArray();
         _ringBrushes = colours.Select(c => new SolidColorBrush(c)).ToArray();
@@ -350,7 +375,7 @@ public sealed class PeopleGraphView : Grid
             {
                 if (dark)
                 {
-                    rings[r].Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(15, colour.R, colour.G, colour.B));
+                    rings[r].Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(11, colour.R, colour.G, colour.B));
                     rings[r].Stroke = null;
                     rings[r].Visibility = Visibility.Visible;
                 }
@@ -365,6 +390,8 @@ public sealed class PeopleGraphView : Grid
             if (_groupNames.TryGetValue(group, out var label))
                 label.Foreground = new SolidColorBrush(colour);
         }
+        if (_groupNames.TryGetValue(LooseGroup, out var loose))
+            loose.Foreground = MainWindow.ThemeBrush("TextFillColorSecondaryBrush");
     }
 
     // Each group's middle and the radius around its members; the halo or area follows when faces are dragged.
@@ -373,6 +400,18 @@ public sealed class PeopleGraphView : Grid
         if (_layout is null)
             return;
         var dark = _curve > 0;
+        if (_loose.Count > 0)
+        {
+            double l = double.MaxValue, t = double.MaxValue, r = double.MinValue, b = double.MinValue;
+            foreach (var i in _loose)
+            {
+                l = Math.Min(l, _layout.X[i] - _layout.Radius[i]);
+                r = Math.Max(r, _layout.X[i] + _layout.Radius[i]);
+                t = Math.Min(t, _layout.Y[i] - _layout.Radius[i]);
+                b = Math.Max(b, _layout.Y[i] + _layout.Radius[i]);
+            }
+            _groupAt[LooseGroup] = ((l + r) / 2, (t + b) / 2, (b - t) / 2 + 8);
+        }
         foreach (var (group, list) in _members)
         {
             double cx = 0, cy = 0;
@@ -391,7 +430,7 @@ public sealed class PeopleGraphView : Grid
             var rings = _glows[group];
             for (var r = 0; r < rings.Length; r++)
             {
-                var radius = dark ? (reach * 1.35 + 10) * (1 - r * 0.18) : reach;
+                var radius = dark ? (reach * 1.15 + 6) * (1 - r * 0.16) : reach;
                 rings[r].Width = rings[r].Height = radius * 2;
                 Canvas.SetLeft(rings[r], cx - radius);
                 Canvas.SetTop(rings[r], cy - radius);
@@ -425,13 +464,35 @@ public sealed class PeopleGraphView : Grid
         _fitPending = false;
         _userMoved = false;
         var (left, top, right, bottom) = _layout.Bounds();
+        var areas = new List<(double X, double Y, double R)>();
+        foreach (var at in _groupAt.Values)
+        {
+            areas.Add(at);
+            left = Math.Min(left, at.X - at.R);
+            right = Math.Max(right, at.X + at.R);
+            top = Math.Min(top, at.Y - at.R);
+            bottom = Math.Max(bottom, at.Y + at.R);
+        }
         var margin = 0.04 * Math.Min(ActualWidth, ActualHeight);
-        var width = Math.Max(1, right - left);
-        var height = Math.Max(1, bottom - top + 24); // the name under the lowest face
-        _scale = Math.Clamp(Math.Min((ActualWidth - 2 * margin) / width, (ActualHeight - 2 * margin) / height), MinZoom, 1.5);
+        double l = left, t = top, r = right, b = bottom;
+        var scale = 1.0;
+        // The names of the groups and of the lowest faces are a fixed size on screen, so how much room they need in
+        // the picture depends on the zoom: a few rounds settle it.
+        for (var pass = 0; pass < 4; pass++)
+        {
+            (l, t, r, b) = (left, top, right, bottom + 24 / scale); // the name under the lowest face
+            foreach (var (x, y, reach) in areas)
+            {
+                t = Math.Min(t, y - reach - 26 / scale); // the group's name above it
+                l = Math.Min(l, x - 110 / scale);
+                r = Math.Max(r, x + 110 / scale);
+            }
+            scale = Math.Clamp(Math.Min((ActualWidth - 2 * margin) / Math.Max(1, r - l), (ActualHeight - 2 * margin) / Math.Max(1, b - t)), MinZoom, 1.5);
+        }
+        _scale = scale;
         _transform.ScaleX = _transform.ScaleY = _scale;
-        _transform.TranslateX = ActualWidth / 2 - (left + right) / 2 * _scale;
-        _transform.TranslateY = ActualHeight / 2 - (top + bottom + 24 / _scale) / 2 * _scale;
+        _transform.TranslateX = ActualWidth / 2 - (l + r) / 2 * _scale;
+        _transform.TranslateY = ActualHeight / 2 - (t + b) / 2 * _scale;
         UpdateFaceSizes();
         UpdateLabels();
     }
@@ -528,7 +589,7 @@ public sealed class PeopleGraphView : Grid
         var named = _typicalFace * _scale >= NameFaceSize;
         foreach (var (group, label) in _groupNames)
         {
-            label.Visibility = named || !_groupAt.ContainsKey(group) ? Visibility.Collapsed : Visibility.Visible;
+            label.Visibility = (named && group != LooseGroup) || !_groupAt.ContainsKey(group) ? Visibility.Collapsed : Visibility.Visible;
             if (label.Visibility == Visibility.Collapsed)
                 continue;
             var (cx, cy, reach) = _groupAt[group];

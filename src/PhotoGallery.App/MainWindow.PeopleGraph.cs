@@ -209,7 +209,7 @@ public sealed partial class MainWindow
             return; // nothing changed: the layout stays as it is, dragged faces included
         }
 
-        var shown = graph.Limit(everyone ? int.MaxValue : PeopleGraph.DefaultPeopleShown, min);
+        var shown = graph.Limit(everyone ? int.MaxValue : PeopleGraph.DefaultPeopleShown, min, maxUnlinked: everyone ? int.MaxValue : 60);
         ViewModel.KeepGraphPositions(view.Positions());
         var layout = await ViewModel.LayOutAsync(shown, view.ActualHeight > 0 ? view.ActualWidth / view.ActualHeight : 1.6);
         if (version != _peopleGraphVersion)
