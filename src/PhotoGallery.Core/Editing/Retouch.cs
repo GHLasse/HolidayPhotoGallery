@@ -20,15 +20,23 @@ public enum RetouchTool
 /// One brush stroke: the points it went through as fractions (0-1) of the upright photo's width and height, and
 /// the brush radius as a fraction of the photo's longer side, so it applies to the preview and the full-size photo
 /// alike. <paramref name="Iris"/> is for the eye tools: the colour given back to an iris the flash turned red.
+/// <paramref name="Radii"/>, when given, holds the radius at each point (same units as <paramref name="Radius"/>),
+/// for a brush whose size was changed in the middle of the stroke.
 /// </summary>
 public sealed record RetouchStroke(RetouchTool Tool, IReadOnlyList<(double X, double Y)> Points, double Radius,
-                                   EyeColour Iris = EyeColour.Auto)
+                                   EyeColour Iris = EyeColour.Auto, IReadOnlyList<double>? Radii = null)
 {
     /// <summary>One of the eye tools, which fix the eye under the click instead of painting.</summary>
     public bool ForEyes => Tool is RetouchTool.RedEye or RetouchTool.Eyeshine;
 
     /// <summary>The brush radius in pixels on a picture of this size.</summary>
     public double RadiusIn(int width, int height) => Math.Max(1, Radius * Math.Max(width, height));
+
+    /// <summary>The brush radius in pixels at point <paramref name="index"/> on a picture of this size.</summary>
+    public double RadiusAt(int index, int width, int height) =>
+        Radii is { } radii && radii.Count == Points.Count
+            ? Math.Max(1, radii[index] * Math.Max(width, height))
+            : RadiusIn(width, height);
 }
 
 /// <summary>Turns strokes into masks and heals spots (E-11). Pixels are 8-bit BGRA, changed in place.</summary>
@@ -52,33 +60,39 @@ public static class Retouch
     public static byte[] Mask(RetouchStroke stroke, int width, int height, double grow = 0)
     {
         var mask = new byte[width * height];
-        var r = stroke.RadiusIn(width, height) + grow;
         var points = stroke.Points.Select(p => (X: p.X * width, Y: p.Y * height)).ToList();
         if (points.Count == 0)
             return mask;
+        var radii = Enumerable.Range(0, points.Count).Select(i => stroke.RadiusAt(i, width, height) + grow).ToList();
         if (points.Count == 1)
+        {
             points.Add(points[0]);
+            radii.Add(radii[0]);
+        }
         for (var i = 1; i < points.Count; i++)
-            Capsule(mask, width, height, points[i - 1], points[i], r);
+            Capsule(mask, width, height, points[i - 1], points[i], radii[i - 1], radii[i]);
         return mask;
     }
 
-    // Every pixel whose centre is within r of the line from a to b.
-    private static void Capsule(byte[] mask, int width, int height, (double X, double Y) a, (double X, double Y) b, double r)
+    // Every pixel whose centre is within the brush of the line from a to b; the brush grows evenly from ra at a to
+    // rb at b (the same at both ends unless the size was changed while painting).
+    private static void Capsule(byte[] mask, int width, int height, (double X, double Y) a, (double X, double Y) b,
+                                double ra, double rb)
     {
+        var r = Math.Max(ra, rb);
         var left = Math.Max(0, (int)Math.Floor(Math.Min(a.X, b.X) - r));
         var right = Math.Min(width - 1, (int)Math.Ceiling(Math.Max(a.X, b.X) + r));
         var top = Math.Max(0, (int)Math.Floor(Math.Min(a.Y, b.Y) - r));
         var bottom = Math.Min(height - 1, (int)Math.Ceiling(Math.Max(a.Y, b.Y) + r));
-        double dx = b.X - a.X, dy = b.Y - a.Y, length = dx * dx + dy * dy, r2 = r * r;
+        double dx = b.X - a.X, dy = b.Y - a.Y, length = dx * dx + dy * dy;
         for (var y = top; y <= bottom; y++)
         {
             for (var x = left; x <= right; x++)
             {
                 double px = x + 0.5 - a.X, py = y + 0.5 - a.Y;
                 var t = length > 0 ? Math.Clamp((px * dx + py * dy) / length, 0, 1) : 0;
-                double ex = px - t * dx, ey = py - t * dy;
-                if (ex * ex + ey * ey <= r2)
+                double ex = px - t * dx, ey = py - t * dy, rt = length > 0 ? ra + t * (rb - ra) : r;
+                if (ex * ex + ey * ey <= rt * rt)
                     mask[y * width + x] = 255;
             }
         }
