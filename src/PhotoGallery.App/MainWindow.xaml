@@ -1126,10 +1126,11 @@
                     </StackPanel>
                 </Button>
                 <ComboBox x:Name="PeopleSortCombo" MinWidth="170" SelectionChanged="PeopleSortCombo_SelectionChanged"
-                          AutomationProperties.Name="{local:Loc Text='Order of the people'}"
-                          ToolTipService.ToolTip="{local:Loc Text='Order of the people'}">
+                          AutomationProperties.Name="{local:Loc Text='How the people are shown'}"
+                          ToolTipService.ToolTip="{local:Loc Text='How the people are shown'}">
                     <ComboBoxItem Content="{local:Loc Text='Most photos first'}" />
                     <ComboBoxItem Content="{local:Loc Text='By name'}" />
+                    <ComboBoxItem Content="{local:Loc Text='Who appears together'}" />
                 </ComboBox>
             </controls:WrapPanel>
             <ScrollViewer x:Name="PeopleScroll" Grid.Row="1">
@@ -1140,6 +1141,8 @@
                     <controls:WrapPanel x:Name="PeopleCards" />
                 </StackPanel>
             </ScrollViewer>
+            <!-- The people graph (DS-3), the third way to show the people; filled from code (MainWindow.PeopleGraph.cs). -->
+            <Grid x:Name="PeopleGraphHost" Grid.Row="1" Visibility="Collapsed" Margin="0,0,8,12" />
             <!-- While the library is still loading, instead of an empty page (U-9). -->
             <StackPanel x:Name="PeopleLoading" Grid.Row="1" Spacing="12" HorizontalAlignment="Center" VerticalAlignment="Center"
                         IsHitTestVisible="False" Visibility="Collapsed">

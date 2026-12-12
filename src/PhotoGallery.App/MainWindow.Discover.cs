@@ -77,11 +77,14 @@ public sealed partial class MainWindow
         var people = PeopleShelf(set);
         if (people is not null)
             DiscoverShelves.Children.Add(people);
+        // Who appears together (DS-3) goes here once worked out, so the other shelves don't wait for it.
+        var graphAt = DiscoverShelves.Children.Count;
         if (set.BestOfYear.Count > 0)
             DiscoverShelves.Children.Add(BestOfYearShelf(set.BestOfYear));
         if (set.Countries.Count > 0)
             DiscoverShelves.Children.Add(DestinationsShelf(set));
         ResumeDiscoverHero();
+        await AddDiscoverGraphAsync(version, graphAt);
     }
 
     private UIElement EmptyDiscoverCard(int min) => new Border

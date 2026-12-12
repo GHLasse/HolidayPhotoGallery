@@ -155,8 +155,17 @@ public sealed class LibrarySettings
     /// <summary>Pasting a date keeps the time between the photos (moves them together) instead of giving all the same date.</summary>
     public bool PasteKeepsGaps { get; set; } = true;
 
-    /// <summary>How the People view is sorted: "count" (most photos first) or "name" (A–Z).</summary>
+    /// <summary>How the People view is shown: "count" (most photos first), "name" (A–Z) or "graph" (who appears together, DS-3).</summary>
     public string PeopleSort { get; set; } = "count";
+
+    /// <summary>The people graph (DS-3) draws only ties of at least this many shared photos (1: all).</summary>
+    public int PeopleGraphMinShared { get; set; } = 1;
+
+    /// <summary>The people graph draws everyone, not only the people on the most photos.</summary>
+    public bool PeopleGraphEveryone { get; set; }
+
+    /// <summary>People hidden from Discover and the people graph (e.g. an ex-partner); their photos are not changed.</summary>
+    public List<string> DiscoverHiddenPeople { get; set; } = [];
 
     /// <summary>How the album view is sorted (an <see cref="Albums.Album"/> Sort… key).</summary>
     public string AlbumSort { get; set; } = Albums.Album.SortNewest;

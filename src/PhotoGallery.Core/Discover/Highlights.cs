@@ -91,9 +91,10 @@ public static class Highlights
 
     public static HighlightSet Build(IReadOnlyList<IndexedPhoto> photos, DateTime today, int minRating = DefaultMinRating,
                                      Func<IndexedPhoto, string?>? stackOf = null, IReadOnlyList<AlbumSpan>? albums = null,
-                                     IReadOnlyList<GeoPosition>? homes = null)
+                                     IReadOnlyList<GeoPosition>? homes = null, IEnumerable<string>? hiddenPeople = null)
     {
         stackOf ??= _ => null;
+        var hidden = new HashSet<string>((hiddenPeople ?? []).Select(n => n.Trim()), StringComparer.CurrentCultureIgnoreCase);
         var highlights = BestFirst(photos.Where(p => IsHighlight(p, minRating)));
         highlights = OncePerStack(highlights, stackOf);
         var kept = new HashSet<IndexedPhoto>(highlights, ReferenceEqualityComparer.Instance);
@@ -104,8 +105,8 @@ public static class Highlights
             OnThisDay(highlights, today),
             trips.WithHighlights,
             BestOfYear(highlights),
-            FavouritePeople(highlights),
-            FavouritePeople(highlights, since: today.Date.AddYears(-1)),
+            FavouritePeople(highlights, hidden: hidden),
+            FavouritePeople(highlights, since: today.Date.AddYears(-1), hidden: hidden),
             countries,
             cities,
             homes,
@@ -471,14 +472,15 @@ public static class Highlights
     /// The people named in most highlights (since a date, or all time), most first; each with their highlights,
     /// best first.
     /// </summary>
-    public static IReadOnlyList<FavouritePerson> FavouritePeople(IReadOnlyList<IndexedPhoto> bestFirst, DateTime? since = null, int max = 24)
+    public static IReadOnlyList<FavouritePerson> FavouritePeople(IReadOnlyList<IndexedPhoto> bestFirst, DateTime? since = null, int max = 24,
+                                                                IReadOnlySet<string>? hidden = null)
     {
         var byName = new Dictionary<string, List<IndexedPhoto>>(StringComparer.CurrentCultureIgnoreCase);
         foreach (var photo in bestFirst)
         {
             if (since is { } from && photo.DateTaken!.Value.Local < from)
                 continue;
-            foreach (var name in photo.People.Select(p => p.Name.Trim()).Where(n => n.Length > 0).Distinct(StringComparer.CurrentCultureIgnoreCase))
+            foreach (var name in photo.People.Select(p => p.Name.Trim()).Where(n => n.Length > 0 && hidden?.Contains(n) != true).Distinct(StringComparer.CurrentCultureIgnoreCase))
             {
                 if (!byName.TryGetValue(name, out var list))
                     byName[name] = list = [];
