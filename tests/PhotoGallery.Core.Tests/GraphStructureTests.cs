@@ -157,4 +157,22 @@ public sealed class GraphStructureTests
         Assert.True(strongest.Ties.Count < graph.Ties.Count);
         Assert.Equal(count - 1, strongest.Ties.Count(t => t.Joins("P0"))); // the hub's, to be counted not drawn
     }
+
+    [Fact]
+    public void GroupColours_FollowTheAccentHue_AndBiggestGroupsComeFirst()
+    {
+        Assert.InRange(GraphColours.HueOf(255, 0, 0), -0.1, 0.1);
+        Assert.InRange(GraphColours.HueOf(0, 0, 255), 239.9, 240.1);
+        Assert.Equal(210, GraphColours.HueOf(128, 128, 128));
+        Assert.Equal((255, 0, 0), GraphColours.FromHsl(0, 1, 0.5));
+        Assert.Equal((0, 0, 255), GraphColours.FromHsl(240, 1, 0.5));
+        Assert.Equal(GraphColours.GroupHue(0, 200) + 30, GraphColours.GroupHue(1, 200));
+        var (rd, gd, bd) = GraphColours.Group(0, 200, dark: true);
+        var (rl, gl, bl) = GraphColours.Group(0, 200, dark: false);
+        Assert.True(rd + gd + bd > rl + gl + bl); // lighter on a dark window
+
+        // Groups: 7 has three people, 2 has two, 5 has one, 3 is nobody's.
+        var colours = GraphColours.ColourOf([7, 2, 7, -1, 5, 7, 2]);
+        Assert.Equal([0, 1, 0, -1, -1, 0, 1], colours);
+    }
 }

@@ -34,9 +34,10 @@ public sealed class PeopleGraphView : Grid
     /// <summary>From this face size on screen, a person's name is written under the face.</summary>
     public const double NameFaceSize = 36;
 
-    private const int LineSteps = 5; // links are drawn in this many strength steps, one path per step
+    private const int LineSteps = 4; // links are drawn in this many strength steps, one path per step
 
     private readonly Canvas _world = new() { IsHitTestVisible = false };
+    private readonly Canvas _areas = new() { IsHitTestVisible = false };
     private readonly Canvas _lines = new();
     private readonly Canvas _faces = new();
     private readonly Path _focus = new() { IsHitTestVisible = false, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
@@ -50,13 +51,24 @@ public sealed class PeopleGraphView : Grid
     private Grid[] _nodes = [];
     private Ellipse[] _rings = [];
     private TextBlock[] _names = [];
-    private Path[] _buckets = [];
     private PathFigure[] _figures = [];
     private QuadraticBezierSegment[] _segments = [];
     private double[] _share = [];
     private (int A, int B)[] _ends = [];
     private ScaleTransform[] _faceScale = [];
     private int[] _hubPeople = [];
+
+    // Friend groups (the Constellation look): halos on a dark window, flat tinted areas ("islands") on a light one.
+    private int[] _colourOf = [];
+    private int[] _edgeColour = [];
+    private readonly Dictionary<int, List<int>> _members = [];
+    private readonly Dictionary<int, Ellipse[]> _glows = [];
+    private readonly Dictionary<int, TextBlock> _groupNames = [];
+    private readonly Dictionary<int, (double X, double Y, double R)> _groupAt = [];
+    private readonly Dictionary<int, Path> _bucketPaths = [];
+    private SolidColorBrush[] _ringBrushes = [];
+    private double _curve, _typicalFace = 40;
+    private const double GroupLabelWidth = 260;
     private List<int>[] _neighbours = [];
     private Dictionary<string, int> _index = new(StringComparer.CurrentCultureIgnoreCase);
 
@@ -72,6 +84,7 @@ public sealed class PeopleGraphView : Grid
     {
         Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent); // hit-tested everywhere
         _world.RenderTransform = _transform;
+        _world.Children.Add(_areas);
         _world.Children.Add(_lines);
         _world.Children.Add(_focus);
         _world.Children.Add(_faces);
@@ -97,6 +110,14 @@ public sealed class PeopleGraphView : Grid
                 Fit(); // stays in step with the window until the person zooms or pans
         };
         Unloaded += (_, _) => StopLoop();
+        ActualThemeChanged += (_, _) =>
+        {
+            if (_layout is null)
+                return;
+            ApplyStyle();
+            UpdatePositions();
+            ApplyLook();
+        };
         PointerPressed += OnPointerPressed;
         PointerMoved += OnPointerMoved;
         PointerReleased += OnPointerReleased;
@@ -139,7 +160,12 @@ public sealed class PeopleGraphView : Grid
         _layout = layout;
         _faces.Children.Clear();
         _lines.Children.Clear();
+        _areas.Children.Clear();
         _labels.Children.Clear();
+        _glows.Clear();
+        _groupNames.Clear();
+        _groupAt.Clear();
+        _members.Clear();
         _hoverNode = _hoverTie = _pressedNode = -1;
         _tieTip.Visibility = Visibility.Collapsed;
 
@@ -166,7 +192,9 @@ public sealed class PeopleGraphView : Grid
             _neighbours[b].Add(a);
             drawn.Add((tie, a, b));
         }
+        _colourOf = GraphColours.ColourOf(layout.Groups);
         var strongest = drawn.Count == 0 ? 1 : drawn.Max(t => t.Tie.Strength);
+        _edgeColour = drawn.Select(t => _colourOf[t.A] >= 0 && layout.Groups[t.A] == layout.Groups[t.B] ? _colourOf[t.A] : -1).ToArray();
         DrawnLinks = drawn.Count;
         _ends = drawn.Select(t => (t.A, t.B)).ToArray();
         _share = drawn.Select(t => Math.Sqrt(t.Tie.Strength / strongest)).ToArray();
@@ -204,7 +232,9 @@ public sealed class PeopleGraphView : Grid
 
         _tieTip.Background = MainWindow.ThemeBrush("AcrylicInAppFillColorDefaultBrush") ?? MainWindow.ThemeBrush("SolidBackgroundFillColorBaseBrush");
         _tieTip.BorderBrush = MainWindow.ThemeBrush("SurfaceStrokeColorFlyoutBrush") ?? ring;
+        BuildGroups(graph, layout);
         _userMoved = false;
+        ApplyStyle();
         UpdatePositions();
         ApplyLook();
         Fit();
@@ -213,35 +243,159 @@ public sealed class PeopleGraphView : Grid
     /// <summary>How many links are drawn (a hub's are not).</summary>
     public int DrawnLinks { get; private set; }
 
-    // One path per strength step holds all the links of that step: a few elements for thousands of links.
+    // One path per colour and strength step holds all the links of that kind: about fifty elements for thousands of
+    // links. Their look (colour, width, opacity) is set in ApplyStyle.
     private void BuildLinks(int count)
     {
-        var brush = MainWindow.ThemeBrush("TextFillColorTertiaryBrush");
-        _buckets = new Path[LineSteps];
-        var geometries = new PathGeometry[LineSteps];
-        for (var step = 0; step < LineSteps; step++)
-        {
-            var share = (double)step / (LineSteps - 1);
-            geometries[step] = new PathGeometry();
-            _buckets[step] = new Path
-            {
-                Data = geometries[step],
-                Stroke = brush,
-                StrokeThickness = 0.6 + 2.4 * share,
-                Opacity = 0.08 + 0.45 * share,
-                StrokeStartLineCap = PenLineCap.Round,
-                StrokeEndLineCap = PenLineCap.Round,
-                IsHitTestVisible = false,
-            };
-            _lines.Children.Add(_buckets[step]);
-        }
+        _bucketPaths.Clear();
+        var geometries = new Dictionary<int, PathGeometry>();
         _figures = new PathFigure[count];
         _segments = new QuadraticBezierSegment[count];
         for (var k = 0; k < count; k++)
         {
             _segments[k] = new QuadraticBezierSegment();
             _figures[k] = new PathFigure { Segments = { _segments[k] }, IsClosed = false, IsFilled = false };
-            geometries[LineStep(k)].Figures.Add(_figures[k]);
+            var key = (_edgeColour[k] + 1) * LineSteps + LineStep(k);
+            if (!geometries.TryGetValue(key, out var geometry))
+            {
+                geometry = new PathGeometry();
+                geometries[key] = geometry;
+                var path = new Path
+                {
+                    Data = geometry,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round,
+                    IsHitTestVisible = false,
+                };
+                _bucketPaths[key] = path;
+                _lines.Children.Add(path);
+            }
+            geometry.Figures.Add(_figures[k]);
+        }
+    }
+
+    // The groups of two or more people: who is in them, a halo or area for each, and a label named after the two
+    // people on the most photos.
+    private void BuildGroups(PeopleGraphData graph, ForceLayout layout)
+    {
+        for (var i = 0; i < layout.Count; i++)
+        {
+            if (_colourOf[i] >= 0)
+            {
+                if (!_members.TryGetValue(layout.Groups[i], out var list))
+                    _members[layout.Groups[i]] = list = [];
+                list.Add(i);
+            }
+        }
+        foreach (var (group, list) in _members.OrderBy(m => m.Key))
+        {
+            var rings = new Ellipse[5];
+            for (var r = 0; r < rings.Length; r++)
+            {
+                rings[r] = new Ellipse { IsHitTestVisible = false };
+                _areas.Children.Add(rings[r]);
+            }
+            _glows[group] = rings;
+            if (list.Count < 3)
+                continue;
+            var byPhotos = list.OrderByDescending(i => graph.People[i].Photos).ThenBy(i => graph.People[i].Name, StringComparer.CurrentCultureIgnoreCase)
+                               .Select(i => graph.People[i].Name).ToList();
+            var label = new TextBlock
+            {
+                Text = Tr("{0}, {1} and {2} more", byPhotos[0], byPhotos[1], list.Count - 2),
+                Width = GroupLabelWidth,
+                TextAlignment = TextAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                FontSize = 14,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            };
+            _groupNames[group] = label;
+            _labels.Children.Add(label);
+        }
+        var sizes = Enumerable.Range(0, layout.Count).Where(i => !layout.Excluded[i]).Select(i => layout.Radius[i] * 2).OrderBy(d => d).ToList();
+        _typicalFace = sizes.Count == 0 ? 40 : sizes[sizes.Count / 2];
+    }
+
+    // Colours follow the app's accent hue, light for a dark window and darker for a light one. On a dark window the
+    // groups glow and the links between members curve ("Constellation"); on a light one the groups are flat tinted
+    // areas and the links straight ("islands").
+    private void ApplyStyle()
+    {
+        if (_layout is null)
+            return;
+        var dark = ActualTheme == ElementTheme.Dark;
+        _curve = dark ? 0.14 : 0;
+        var baseHue = MainWindow.ThemeBrush("AccentFillColorDefaultBrush") is SolidColorBrush { Color: var accent }
+            ? GraphColours.HueOf(accent.R, accent.G, accent.B) : 210;
+        var colours = Enumerable.Range(0, GraphColours.Palette).Select(i =>
+        {
+            var (r, g, b) = GraphColours.Group(i, baseHue, dark);
+            return Windows.UI.Color.FromArgb(255, r, g, b);
+        }).ToArray();
+        _ringBrushes = colours.Select(c => new SolidColorBrush(c)).ToArray();
+        var grey = MainWindow.ThemeBrush("TextFillColorTertiaryBrush");
+
+        foreach (var (key, path) in _bucketPaths)
+        {
+            var colour = key / LineSteps - 1;
+            var share = (double)(key % LineSteps) / (LineSteps - 1);
+            path.Stroke = colour < 0 ? grey : _ringBrushes[colour];
+            path.StrokeThickness = 0.6 + 2.4 * share;
+            path.Opacity = colour < 0 ? 0.08 + 0.4 * share : (dark ? 0.2 : 0.16) + 0.45 * share;
+        }
+        foreach (var (group, rings) in _glows)
+        {
+            var colour = colours[_colourOf[_members[group][0]]];
+            for (var r = 0; r < rings.Length; r++)
+            {
+                if (dark)
+                {
+                    rings[r].Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(15, colour.R, colour.G, colour.B));
+                    rings[r].Stroke = null;
+                    rings[r].Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    rings[r].Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(34, colour.R, colour.G, colour.B));
+                    rings[r].Stroke = r == 0 ? new SolidColorBrush(Windows.UI.Color.FromArgb(120, colour.R, colour.G, colour.B)) : null;
+                    rings[r].StrokeThickness = 1.2;
+                    rings[r].Visibility = r == 0 ? Visibility.Visible : Visibility.Collapsed;
+                }
+            }
+            if (_groupNames.TryGetValue(group, out var label))
+                label.Foreground = new SolidColorBrush(colour);
+        }
+    }
+
+    // Each group's middle and the radius around its members; the halo or area follows when faces are dragged.
+    private void UpdateAreas()
+    {
+        if (_layout is null)
+            return;
+        var dark = _curve > 0;
+        foreach (var (group, list) in _members)
+        {
+            double cx = 0, cy = 0;
+            foreach (var i in list)
+            {
+                cx += _layout.X[i];
+                cy += _layout.Y[i];
+            }
+            cx /= list.Count;
+            cy /= list.Count;
+            double reach = 0;
+            foreach (var i in list)
+                reach = Math.Max(reach, Math.Sqrt(Math.Pow(_layout.X[i] - cx, 2) + Math.Pow(_layout.Y[i] - cy, 2)) + _layout.Radius[i]);
+            reach += 14;
+            _groupAt[group] = (cx, cy, reach);
+            var rings = _glows[group];
+            for (var r = 0; r < rings.Length; r++)
+            {
+                var radius = dark ? (reach * 1.35 + 10) * (1 - r * 0.18) : reach;
+                rings[r].Width = rings[r].Height = radius * 2;
+                Canvas.SetLeft(rings[r], cx - radius);
+                Canvas.SetTop(rings[r], cy - radius);
+            }
         }
     }
 
@@ -319,12 +473,20 @@ public sealed class PeopleGraphView : Grid
         {
             var (a, b) = _ends[k];
             _figures[k].StartPoint = new Point(_layout.X[a], _layout.Y[a]);
-            _segments[k].Point1 = new Point((_layout.X[a] + _layout.X[b]) / 2, (_layout.Y[a] + _layout.Y[b]) / 2);
+            _segments[k].Point1 = CurvePoint(a, b);
             _segments[k].Point2 = new Point(_layout.X[b], _layout.Y[b]);
         }
+        UpdateAreas();
         if (_hoverNode >= 0 || _hoverTie >= 0)
             UpdateFocus();
         UpdateLabels();
+    }
+
+    // The control point of a link: its middle, pushed sideways a little on a dark window so the links curve.
+    private Point CurvePoint(int a, int b)
+    {
+        var (ax, ay, bx, by) = (_layout!.X[a], _layout.Y[a], _layout.X[b], _layout.Y[b]);
+        return new Point((ax + bx) / 2 - (by - ay) * _curve, (ay + by) / 2 + (bx - ax) * _curve);
     }
 
     // A face keeps at least MinFaceSize on screen however far out the graph is zoomed.
@@ -362,6 +524,18 @@ public sealed class PeopleGraphView : Grid
             Canvas.SetLeft(_names[i], x - LabelWidth / 2);
             Canvas.SetTop(_names[i], y + ScreenRadius(i) + 2);
         }
+        // Group names stand in for the people's names while those are too small to read.
+        var named = _typicalFace * _scale >= NameFaceSize;
+        foreach (var (group, label) in _groupNames)
+        {
+            label.Visibility = named || !_groupAt.ContainsKey(group) ? Visibility.Collapsed : Visibility.Visible;
+            if (label.Visibility == Visibility.Collapsed)
+                continue;
+            var (cx, cy, reach) = _groupAt[group];
+            var (x, y) = ToScreen(cx, cy - reach);
+            Canvas.SetLeft(label, x - GroupLabelWidth / 2);
+            Canvas.SetTop(label, y - 22);
+        }
     }
 
     // Pointing at a person fades everyone outside their circle; pointing at a line picks out its two ends.
@@ -381,8 +555,8 @@ public sealed class PeopleGraphView : Grid
         {
             _nodes[i].Opacity = lit is null || lit.Contains(i) || _layout?.Excluded[i] == true ? 1 : 0.2;
             var picked = i == _hoverNode || (_matches?.Contains(i) == true && _hoverNode < 0);
-            _rings[i].Stroke = picked ? accent : ring;
-            _rings[i].StrokeThickness = picked ? 3 : 2;
+            _rings[i].Stroke = picked ? accent : _colourOf[i] >= 0 && _colourOf[i] < _ringBrushes.Length ? _ringBrushes[_colourOf[i]] : ring;
+            _rings[i].StrokeThickness = picked ? 3.5 : 2.5;
         }
         // Everything outside the focus fades; the links of the focus are drawn again on top, in the accent colour.
         _lines.Opacity = lit is null ? 1 : 0.3;
@@ -405,7 +579,7 @@ public sealed class PeopleGraphView : Grid
             if (!touching)
                 continue;
             var figure = new PathFigure { StartPoint = new Point(_layout.X[a], _layout.Y[a]), IsClosed = false, IsFilled = false };
-            figure.Segments.Add(new LineSegment { Point = new Point(_layout.X[b], _layout.Y[b]) });
+            figure.Segments.Add(new QuadraticBezierSegment { Point1 = CurvePoint(a, b), Point2 = new Point(_layout.X[b], _layout.Y[b]) });
             geometry.Figures.Add(figure);
         }
         _focus.Data = geometry;
@@ -446,13 +620,19 @@ public sealed class PeopleGraphView : Grid
         if (_layout is null || _ends.Length == 0)
             return -1;
         var (x, y) = ToWorld(at);
-        var lines = new (double, double, double, double)[_ends.Length];
+        // Each link is two straight pieces through the top of its curve, which follows the curve closely enough to point at.
+        var lines = new (double, double, double, double)[_ends.Length * 2];
         for (var k = 0; k < _ends.Length; k++)
         {
             var (a, b) = _ends[k];
-            lines[k] = (_layout.X[a], _layout.Y[a], _layout.X[b], _layout.Y[b]);
+            var control = CurvePoint(a, b);
+            var apexX = (_layout.X[a] + _layout.X[b] + 2 * control.X) / 4;
+            var apexY = (_layout.Y[a] + _layout.Y[b] + 2 * control.Y) / 4;
+            lines[2 * k] = (_layout.X[a], _layout.Y[a], apexX, apexY);
+            lines[2 * k + 1] = (apexX, apexY, _layout.X[b], _layout.Y[b]);
         }
-        return ForceLayout.LinkAt(x, y, lines, LineReach / _scale);
+        var found = ForceLayout.LinkAt(x, y, lines, LineReach / _scale);
+        return found < 0 ? -1 : found / 2;
     }
 
     private void ShowTieTip(int tie, Point at)
