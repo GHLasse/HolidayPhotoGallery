@@ -81,4 +81,9 @@
     <None Include="..\..\tools\exiftool\**\*" Link="exiftool\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The garbage collector compacts the heap sooner instead of growing it (0-9, 5 = moderate): the app decodes many
+         large pictures, which otherwise leave a big, fragmented heap behind (idle RAM use, Lasse 2026-12-11). -->
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
+  </ItemGroup>
 </Project>

@@ -58,6 +58,8 @@ public sealed partial class MainViewModel
             else
                 Inform(Tr("Renamed {0}.", PhotoCount(done.Count)), () => RenamePhotosAsync(back, undoing: true));
         }
+        // The viewer and the selection follow the photos to their new names.
+        NoteRenamed(done.Select(d => (d.Photo.Path, d.NewPath)));
         await AfterTransferAsync();
     }
 }

@@ -318,10 +318,12 @@ public sealed partial class MainWindow
             if (ViewerItem is { } item)
             {
                 item.IsViewerCurrent = true;
-                // A tile not built yet (far away) is brought in first; then the strip glides it to the middle.
+                // A tile not built yet (far away) is brought in first; then the strip glides it to the middle. While
+                // an arrow key is held it jumps there instead: glides that never finish fell behind the photo (15.6).
                 if (ViewerStrip.ContainerFromItem(item) is null)
                     ViewerStrip.ScrollIntoView(item);
-                DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => CenterStripOn(item));
+                var glide = ViewerPace.StripGlides(_viewerStepRapid, s_animations);
+                DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => CenterStripOn(item, glide));
             }
         }
         finally
@@ -334,12 +336,12 @@ public sealed partial class MainWindow
 
     // Keeps the photo on show in the middle of the filmstrip, so the photos before and after it are both in view;
     // at the start and end of the folder the strip simply stops (the scroll viewer clamps the offset).
-    private void CenterStripOn(PhotoItemViewModel item)
+    private void CenterStripOn(PhotoItemViewModel item, bool glide = true)
     {
         if (!ReferenceEquals(ViewerItem, item))
             return;
         if (StripCentreOffset() is { } offset && _stripScroller is { } scroller && Math.Abs(offset - scroller.HorizontalOffset) > 0.5)
-            scroller.ChangeView(offset, null, null, false);
+            scroller.ChangeView(offset, null, null, disableAnimation: !glide || !s_animations);
     }
 
     // Where the strip would scroll to have the photo on show in the middle (null: it can't tell yet).

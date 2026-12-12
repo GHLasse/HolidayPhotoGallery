@@ -475,6 +475,9 @@ public sealed partial class MainWindow
                 ShowEditPane();
                 SetCropping(!_cropping);
             },
+            // Enter applies the crop, like Apply in the crop card (test 3.7); a focused button keeps its own Enter.
+            (false, false, VirtualKey.Enter) when viewer && _cropping
+                && FocusManager.GetFocusedElement(Root.XamlRoot) is not (Microsoft.UI.Xaml.Controls.Primitives.ButtonBase or ComboBox) => () => SetCropping(false),
             (false, false, VirtualKey.Delete) when !viewer || !IsEditing => () => _ = RecycleSelectedAsync(),
             (false, false, VirtualKey.F5) when !viewer => () => Rescan_Click(this, new RoutedEventArgs()),
             _ => null,

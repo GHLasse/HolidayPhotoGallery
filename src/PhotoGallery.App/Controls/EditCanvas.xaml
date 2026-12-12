@@ -4,6 +4,12 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
+    <UserControl.Resources>
+        <!-- The brush stroke: a light, see-through line with a dark edge under it. -->
+        <SolidColorBrush x:Key="StrokeEdgeBrush" Color="#B3000000" />
+        <SolidColorBrush x:Key="StrokeLineBrush" Color="#80FFFFFF" />
+    </UserControl.Resources>
+
     <!-- The photo, fitted into the space, with the crop frame drawn over it while cropping. The mouse wheel
          zooms it, and zoomed in it is dragged around (EditCanvas.xaml.cs). -->
     <Grid x:Name="Host" SizeChanged="Host_SizeChanged" Background="Transparent"
@@ -18,6 +24,14 @@
             <Image x:Name="BeforePicture" Stretch="Fill" Visibility="Collapsed" IsHitTestVisible="False" />
             <!-- A fine grid to line the horizon up with while straightening (E-14), built in code. -->
             <Grid x:Name="FineGrid" IsHitTestVisible="False" Visibility="Collapsed" />
+            <!-- An applied crop (Apply in the crop card, test 3.7): the part that Save cuts away is all but hidden, so the
+                 crop can be seen while other edits are made. The photo keeps its place and size. -->
+            <Canvas x:Name="KeptMask" IsHitTestVisible="False" Visibility="Collapsed" Opacity="0.88">
+                <Rectangle x:Name="KeptTop" Fill="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
+                <Rectangle x:Name="KeptBottom" Fill="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
+                <Rectangle x:Name="KeptLeft" Fill="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
+                <Rectangle x:Name="KeptRight" Fill="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
+            </Canvas>
             <Canvas x:Name="Overlay" Visibility="Collapsed" Background="Transparent"
                     PointerPressed="Overlay_PointerPressed" PointerMoved="Overlay_PointerMoved"
                     PointerReleased="Overlay_PointerReleased" PointerCaptureLost="Overlay_PointerCaptureLost">
@@ -44,11 +58,10 @@
                     PointerPressed="PaintLayer_PointerPressed" PointerMoved="PaintLayer_PointerMoved"
                     PointerReleased="PaintLayer_PointerReleased" PointerCaptureLost="PaintLayer_PointerCaptureLost"
                     PointerExited="PaintLayer_PointerExited">
-                <!-- A light, see-through stroke with a dark edge, so it shows on red, dark and bright parts alike. -->
-                <Polyline x:Name="StrokeEdge" Stroke="#B3000000" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                          StrokeLineJoin="Round" IsHitTestVisible="False" />
-                <Polyline x:Name="StrokeLine" Stroke="#80FFFFFF" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                          StrokeLineJoin="Round" IsHitTestVisible="False" />
+                <!-- A light, see-through stroke with a dark edge, so it shows on red, dark and bright parts alike.
+                     The stroke is drawn in pieces, a new one each time the brush size changes; all edges lie under all lines. -->
+                <Canvas x:Name="StrokeEdges" IsHitTestVisible="False" />
+                <Canvas x:Name="StrokeLines" IsHitTestVisible="False" />
                 <Ellipse x:Name="BrushRing" Stroke="White" IsHitTestVisible="False" Visibility="Collapsed" />
                 <Ellipse x:Name="BrushRingShade" Stroke="#99000000" IsHitTestVisible="False" Visibility="Collapsed" />
             </Canvas>

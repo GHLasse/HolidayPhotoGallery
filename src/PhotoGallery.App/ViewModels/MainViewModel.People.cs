@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using PhotoGallery.App.Imaging;
+using PhotoGallery.Core.Housekeeping;
 using PhotoGallery.Core.Editing;
 using PhotoGallery.Core.ExifTool;
 using PhotoGallery.Core.Faces;
@@ -33,7 +34,7 @@ public sealed partial class MainViewModel
     private static readonly string FaceModelFolder = FaceModel.DefaultFolder(DataFolder);
     private const uint FaceThumbnailSize = 96;
 
-    private FaceAnalyzer? _faceAnalyzer;
+    private readonly KeptModel<FaceAnalyzer> _faceAnalyzer = new("faces");
     private FaceMatcher? _matcher;
     private readonly SemaphoreSlim _faceFinding = new(1, 1);
     private readonly HashSet<string> _facesNotFound = new(StringComparer.OrdinalIgnoreCase);
@@ -189,10 +190,10 @@ public sealed partial class MainViewModel
                 todo = todo.Where(i => !done.Contains(i.Path)).ToList();
             }
 
-            if (todo.Count > 0 && _faceAnalyzer is null)
+            if (todo.Count > 0 && !_faceAnalyzer.IsLoaded)
             {
                 StatusText = Tr("Loading the face models…");
-                await LoadFaceAnalyzerAsync();
+                (await UseFaceAnalyzerAsync()).Dispose(); // loaded now, so a broken model shows before the first photo
             }
 
             for (var i = 0; i < todo.Count; i++)
@@ -214,8 +215,7 @@ public sealed partial class MainViewModel
         }
         catch (Exception ex) when (ex is Microsoft.ML.OnnxRuntime.OnnxRuntimeException or IOException or InvalidDataException)
         {
-            _faceAnalyzer?.Dispose();
-            _faceAnalyzer = null;
+            _faceAnalyzer.Drop();
             failures.Add(Tr("The face models could not be loaded ({0}).", ex.Message));
         }
         finally
@@ -243,9 +243,9 @@ public sealed partial class MainViewModel
         await _faceFinding.WaitAsync();
         try
         {
-            var analyzer = await LoadFaceAnalyzerAsync();
+            using var analyzer = await UseFaceAnalyzerAsync();
             var image = await ImageLoader.DecodePixelsAsync(path, FaceAnalyzer.ImageSize);
-            var faces = await Task.Run(() => analyzer.Analyze(image.Pixels, image.Width, image.Height));
+            var faces = await Task.Run(() => analyzer.Model.Analyze(image.Pixels, image.Width, image.Height));
             var newFaces = new List<NewFace>();
             foreach (var face in faces)
             {
@@ -263,11 +263,17 @@ public sealed partial class MainViewModel
         }
     }
 
-    private async Task<FaceAnalyzer> LoadFaceAnalyzerAsync() =>
-        _faceAnalyzer ??= await Task.Run(() => FaceAnalyzer.Load(FaceModelFolder));
+    // The models stay loaded while they are used, and go some minutes after their last use (MemoryPolicy).
+    private Task<KeptModel<FaceAnalyzer>.Lease> UseFaceAnalyzerAsync() =>
+        Task.Run(() => _faceAnalyzer.Use(() => FaceAnalyzer.Load(FaceModelFolder)));
 
     /// <summary>Whether new photos are looked at for faces without being asked (Settings › App).</summary>
     public bool FindPeopleAutomatically => _settings.FindPeopleAutomatically;
+
+    /// <summary>The Still to do faces choice's name: it follows <see cref="FindPeopleAutomatically"/>.</summary>
+    public string FacesToDoLabel => FacesToDoFilter.Label(FindPeopleAutomatically);
+
+    public string FacesToDoTip => FacesToDoFilter.Tip(FindPeopleAutomatically);
 
     public void SaveFindPeopleAutomatically(bool on)
     {
@@ -275,6 +281,14 @@ public sealed partial class MainViewModel
         {
             _settings.FindPeopleAutomatically = on;
             _settings.Save(SettingsPath);
+            // The faces choice under Still to do means something else now.
+            OnPropertyChanged(nameof(FacesToDoLabel));
+            OnPropertyChanged(nameof(FacesToDoTip));
+            if (UnnamedFacesOnly)
+            {
+                _ = SearchAsync();
+                OnPropertyChanged(nameof(UnnamedFacesOnly));
+            }
         }
         // Also when it was on already but the face models only came just now.
         if (on)
@@ -294,7 +308,7 @@ public sealed partial class MainViewModel
         _findingNewFaces = true;
         try
         {
-            await LoadFaceAnalyzerAsync();
+            (await UseFaceAnalyzerAsync()).Dispose();
             while (true)
             {
                 const int Batch = 50;
@@ -332,8 +346,7 @@ public sealed partial class MainViewModel
         catch (Exception ex) when (ex is Microsoft.ML.OnnxRuntime.OnnxRuntimeException or IOException or InvalidDataException)
         {
             // The models could not be loaded; Find people says why when the user asks.
-            _faceAnalyzer?.Dispose();
-            _faceAnalyzer = null;
+            _faceAnalyzer.Drop();
         }
         finally
         {
@@ -397,8 +410,9 @@ public sealed partial class MainViewModel
     public Task<IReadOnlyList<FoundFace>> GetFacesAsync(string path) => Task.Run(() => _index.GetFaces(path));
 
     /// <summary>
-    /// The photos in the folder shown (or the whole library) that haven't been looked at for faces yet, so
-    /// their faces can't count for the unnamed faces filter.
+    /// The photos in the folder shown (or the whole library) that haven't been looked at for faces yet: their
+    /// faces can't count for the unnamed faces filter, and with Find people automatically off they are what
+    /// the faces filter lists.
     /// </summary>
     public async Task<IReadOnlyList<PhotoItemViewModel>> NotFaceScannedPhotosAsync()
     {

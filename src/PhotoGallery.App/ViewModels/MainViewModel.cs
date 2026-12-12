@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using System.Globalization;
 using PhotoGallery.App.Imaging;
+using PhotoGallery.Core.Housekeeping;
 using PhotoGallery.Core;
 using PhotoGallery.Core.Appearance;
 using PhotoGallery.Core.Editing;
@@ -12,6 +13,7 @@ using PhotoGallery.Core.Library;
 using PhotoGallery.Core.Metadata;
 using PhotoGallery.Core.Tagging;
 using PhotoGallery.Core.Tracks;
+using PhotoGallery.Core.Viewing;
 using static PhotoGallery.Core.Localization.Strings;
 
 namespace PhotoGallery.App.ViewModels;
@@ -55,7 +57,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private List<CameraFilterViewModel> _cameras = [AllCameras, NoCamera];
     private ReverseGeocoder? _geocoder;
     private readonly PhotoEditService? _photoEditor;
-    private ImageTagger? _tagger;
+    private readonly KeptModel<ImageTagger> _tagger = new("tagging");
     private float[][]? _labelVectors;
 
     public MainViewModel()
@@ -485,8 +487,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Shows only photos with a face that has no name yet, even when others on them are named. Photos without
-    /// faces (landscapes) and hidden faces don't count, so what is left is still to do.
+    /// The faces choice under Still to do. With Find people automatically on, shows only photos with a face
+    /// that has no name yet, even when others on them are named; photos without faces (landscapes) and hidden
+    /// faces don't count. With it off, shows the photos not looked at for faces yet (see <see cref="FacesToDoFilter"/>).
     /// </summary>
     public bool UnnamedFacesOnly
     {
@@ -578,6 +581,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         await RescanAsync();
         _ = KeepBackgroundJobsGoingAsync();
+        _ = KeepMemoryTidyAsync();
     }
 
     public async Task AddFolderAsync(string path)
@@ -683,19 +687,42 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _ = RefreshLibraryCountsAsync();
     }
 
+    /// <summary>
+    /// The path of the photo open in the viewer, which stays in the list while it is open even when it no longer
+    /// matches the filter (e.g. repaired while Damaged files is chosen); null when the viewer is closed.
+    /// </summary>
+    public string? KeptOnShow { get; set; }
+
+    /// <summary>Whether a search put <see cref="KeptOnShow"/> into the list although it doesn't match the filter.</summary>
+    public bool KeptOnShowAdded { get; set; }
+
+    // Old path to new path of the photos renamed last, until the list shows their new paths.
+    private IReadOnlyDictionary<string, string>? _renamedPaths;
+
+    /// <summary>Photos were renamed (old path to new path), just before the list is searched again.</summary>
+    public event Action<IReadOnlyDictionary<string, string>>? PhotosRenamed;
+
+    private void NoteRenamed(IEnumerable<(string OldPath, string NewPath)> renames)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (oldPath, newPath) in renames)
+            map[oldPath] = newPath;
+        if (map.Count == 0)
+            return;
+        _renamedPaths = map;
+        if (KeptOnShow is { } kept)
+            KeptOnShow = PhotoOnShow.Now(kept, map);
+        PhotosRenamed?.Invoke(map);
+    }
+
     private async Task SearchSoonAsync()
     {
         _searchDelay?.Cancel();
         var cts = _searchDelay = new CancellationTokenSource();
-        try
-        {
-            await Task.Delay(300, cts.Token);
-            await SearchAsync();
-        }
-        catch (OperationCanceledException)
-        {
-            // A newer keystroke replaced this search.
-        }
+        await Task.Delay(300, cts.Token).ConfigureAwait(QuietlyOnUiThread);
+        if (cts.IsCancellationRequested)
+            return; // A newer keystroke replaced this search.
+        await SearchAsync();
     }
 
     public async Task SearchAsync()
@@ -714,7 +741,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             RejectedOnly = RejectedOnly,
             Media = _media,
             WithoutTags = WithoutTags,
-            WithUnnamedFaces = UnnamedFacesOnly,
             WithoutLocation = WithoutLocation,
             WithoutDate = WithoutDate,
             DamagedOnly = DamagedOnly,
@@ -727,6 +753,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             TakenFrom = TakenFrom?.Date,
             TakenTo = TakenTo?.Date,
         };
+        query = FacesToDoFilter.Apply(query, UnnamedFacesOnly, FindPeopleAutomatically);
 
         var (photos, counts) = await Task.Run(() => (_index.Search(query), LibraryCounts(query.Folder)));
         if (version != _searchVersion)
@@ -737,6 +764,23 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var (tags, autoTagNames, cameras, people, dates, places) = counts;
 
         photos = FilterByCloud(photos);
+        // The photo open in the viewer stays listed, at its place, while it is open (PhotoOnShow).
+        var renamed = _renamedPaths;
+        var keptAdded = false;
+        if (KeptOnShow is { } kept)
+        {
+            var before = AllShown.Select(i => PhotoOnShow.Now(i.Path, renamed)).ToList();
+            var at = PhotoOnShow.InsertAt(before, photos.Select(p => p.Path).ToList(), kept);
+            if (at >= 0 && await Task.Run(() => _index.GetPhoto(kept)) is { } onShow)
+            {
+                if (version != _searchVersion)
+                    return;
+                var withIt = photos.ToList();
+                withIt.Insert(Math.Min(at, withIt.Count), onShow);
+                photos = withIt;
+                keptAdded = true;
+            }
+        }
         var wasSwitching = _switchingFolder;
         _switchingFolder = false; // before the photos change, so "no photos match" can show for an empty result
         MatchShares = shares; // before the photos, which the grid groups by it
@@ -751,7 +795,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (version != _searchVersion)
             return;
         AllShown = items;
+        KeptOnShowAdded = keptAdded;
         Photos = new ObservableCollection<PhotoItemViewModel>(stacked ?? items);
+        if (ReferenceEquals(_renamedPaths, renamed))
+            _renamedPaths = null; // the list now has the new paths
         if (stacked is null)
             _ = RestackAsync(version, items);
         if (wasSwitching)
@@ -1477,17 +1524,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         IsBusy = true;
         try
         {
-            if (_tagger is null)
+            if (!_tagger.IsLoaded)
                 StatusText = Tr("Loading the tagging model…");
             float[][] vectors;
             if (otherLabels is null)
                 vectors = await LabelVectorsAsync();
             else
             {
-                var tagger = await LoadTaggerAsync();
+                using var tagger = await UseTaggerAsync();
                 var language = AutoTagLanguage;
                 var prompts = otherLabels.Select(l => AutoTags.Prompt(l, language)).ToList();
-                vectors = await Task.Run(() => tagger.EmbedTexts(prompts));
+                vectors = await Task.Run(() => tagger.Model.EmbedTexts(prompts));
             }
 
             for (var i = 0; i < items.Count; i++)
@@ -1520,8 +1567,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         catch (Exception ex) when (ex is Microsoft.ML.OnnxRuntime.OnnxRuntimeException or IOException or InvalidDataException)
         {
             // Downloads are checked for completeness, so the files are kept; the next attempt loads them again.
-            _tagger?.Dispose();
-            _tagger = null;
+            _tagger.Drop();
             _labelVectors = null;
             failures.Add(Tr("The tagging model could not be loaded ({0}).", ex.Message));
         }
@@ -1611,7 +1657,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     deblurred = null;
             }
             FaceBox? kept = null;
-            var eraser = strokes.Any(k => k.Tool == RetouchTool.Erase) ? await Task.Run(() => LoadEraser()) : null;
+            using var eraser = strokes.Any(k => k.Tool == RetouchTool.Erase) ? await Task.Run(() => UseEraser()) : null;
             image = await Task.Run(() =>
             {
                 // The fast noise reduction, or the AI model's (one or the other), first (E-12).
@@ -1621,7 +1667,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 if (deblurred is not null)
                     BlurRemoval.Apply(image.Pixels, deblurred.Blurry.Pixels, deblurred.Sharp, deblurStrength);
                 // Retouching first, on the photo as it was, where the strokes were placed (E-11).
-                Retouch.Apply(image.Pixels, image.Width, image.Height, strokes, eraser);
+                Retouch.Apply(image.Pixels, image.Width, image.Height, strokes, eraser?.Model);
                 // Beauty too, on the faces where they were found (E-10).
                 if (look is { Beauty: true })
                     Beauty.Apply(image.Pixels, image.Width, image.Height, faces, lookStrength, beautyParts);
@@ -1817,9 +1863,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _index.Dispose();
         _geocoder?.Dispose();
         _elevation?.Dispose();
-        _tagger?.Dispose();
-        _eraser?.Dispose();
-        _beautyAnalyzer?.Dispose();
-        _faceAnalyzer?.Dispose();
+        _tagger.Dispose();
+        _eraser.Dispose();
+        _beautyAnalyzer.Dispose();
+        _faceAnalyzer.Dispose();
+        _denoiser.Dispose();
+        _deblurrer.Dispose();
     }
 }

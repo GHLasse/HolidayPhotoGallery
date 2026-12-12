@@ -27,6 +27,8 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(BackgroundText));
         OnPropertyChanged(nameof(BackgroundDetails));
         OnPropertyChanged(nameof(IsWorkingInBackground));
+        if (_backgroundJobs.Count == 0)
+            App.Trace($"memory: background jobs done; {Core.Housekeeping.MemoryUse.Now()}");
     }
 
     // ---- Keeping the background jobs going during a long session ----
@@ -51,19 +53,22 @@ public sealed partial class MainViewModel
 
     private CancellationTokenSource? _kickDelay;
 
+    /// <summary>
+    /// For the waits that a newer change replaces (start the jobs soon, search soon, re-read a file changed in another
+    /// app): a replaced wait ends without throwing, back on the UI thread. Each replaced wait used to throw a
+    /// TaskCanceledException, caught at once but written to activity.log, where it looked like a fault (Lasse
+    /// 2026-12-12, right after Renew the thumbnail: the job's end replaced the wait the job before it had started).
+    /// </summary>
+    private const ConfigureAwaitOptions QuietlyOnUiThread = ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext;
+
     /// <summary>Starts the background jobs a few seconds from now, once for a burst of changes.</summary>
     private async void StartBackgroundJobsSoon()
     {
         _kickDelay?.Cancel();
         var cts = _kickDelay = new CancellationTokenSource();
-        try
-        {
-            await Task.Delay(TimeSpan.FromSeconds(5), cts.Token);
-        }
-        catch (OperationCanceledException)
-        {
+        await Task.Delay(TimeSpan.FromSeconds(5), cts.Token).ConfigureAwait(QuietlyOnUiThread);
+        if (cts.IsCancellationRequested)
             return;
-        }
         if (!IsBusy)
             StartBackgroundJobs();
     }
