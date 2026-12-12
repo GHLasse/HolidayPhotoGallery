@@ -1549,11 +1549,7 @@
                     <Border x:Name="CropShapePanel" Visibility="Collapsed" Padding="10" CornerRadius="6"
                             Background="{ThemeResource LayerFillColorDefaultBrush}" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
                         <StackPanel Spacing="8">
-                            <Grid>
-                                <TextBlock Text="{local:Loc Text='Crop and straighten'}" Style="{ThemeResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
-                                <HyperlinkButton HorizontalAlignment="Right" Padding="4,2" Click="EditToolDone_Click"
-                                                 Content="{local:Loc Text='Done'}" ToolTipService.ToolTip="{local:Loc Text='Finish cropping (Esc)'}" />
-                            </Grid>
+                            <TextBlock Text="{local:Loc Text='Crop and straighten'}" Style="{ThemeResource BodyStrongTextBlockStyle}" />
                             <Grid ColumnSpacing="6">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -1583,6 +1579,27 @@
                             </Slider>
                             <TextBlock Text="{local:Loc Text='Drag the frame to move it and its corners to resize it.'}" TextWrapping="Wrap" FontSize="12"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <!-- Test 3.7 (Lasse, 2026-12-12): Apply keeps the crop and straightening and goes on editing (Save
+                                 writes it all); Cancel puts both back as they were when the card opened. Save stays the one
+                                 filled button, so neither is an accent button. -->
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="CropCancelButton" HorizontalAlignment="Stretch" Click="CropCancel_Click"
+                                        Content="{local:Loc Text='Cancel'}"
+                                        AutomationProperties.Name="{local:Loc Text='Cancel crop and straighten'}"
+                                        ToolTipService.ToolTip="{local:Loc Text='Put the crop and straightening back as they were (Esc)'}" />
+                                <Button x:Name="CropApplyButton" Grid.Column="1" HorizontalAlignment="Stretch" Click="CropApply_Click"
+                                        AutomationProperties.Name="{local:Loc Text='Apply crop and straighten'}"
+                                        ToolTipService.ToolTip="{local:Loc Text='Keep the crop and straightening and go on editing (Enter). Save writes it into the photo.'}">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon Glyph="&#xE73E;" FontSize="12" />
+                                        <TextBlock Text="{local:Loc Text='Apply'}" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
                         </StackPanel>
                     </Border>
                     </StackPanel>

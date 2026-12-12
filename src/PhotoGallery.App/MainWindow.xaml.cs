@@ -36,6 +36,8 @@ public sealed partial class MainWindow : Window
     private bool _cropping, _autoLight; // the crop frame and Enhance light, previewed until Save (Edit pane)
     // The crop kept when the crop tool is put away with Done: fractions of the photo, saved with the edit (3.7).
     private Rect? _appliedCrop;
+    private (int Ratio, bool Turned)? _appliedCropShape; // the crop shape the applied crop was drawn with
+    private double _straightenAtCropStart; // so Cancel in the crop card can put it back
 
     public MainWindow()
     {
@@ -699,12 +701,13 @@ public sealed partial class MainWindow : Window
             ("J", Tr("Fix red eyes in the viewer")),
             ("[ ]  - +", Tr("Make the retouch brush smaller or larger")),
             ("R", Tr("Crop the photo in the viewer")),
+            ("Enter", Tr("Apply the crop and straightening and go on editing")),
             ("Ctrl+U", Tr("Adjust contrast and brightness automatically in the viewer")),
             ("Ctrl+Shift+U", Tr("Make dull colours livelier in the viewer")),
             ("\\", Tr("Show the photo in the viewer as it was before the changes")),
             ("Y", Tr("Show the photo before and after the changes side by side; drag the line across it")),
             ("Ctrl+S", Tr("Save the changes in the viewer; Ctrl+Shift+S saves them as a copy")),
-            ("Esc", Tr("Put away the crop frame or the retouch brush; once more goes back to the gallery")),
+            ("Esc", Tr("Cancel the crop or put away the retouch brush; once more goes back to the gallery")),
             ("Ctrl+Z", Tr("Undo the last change: rating, flag, reject, tags, rename or move")),
             ("Ctrl+Shift+D", Tr("Adjust the date and time of the selected photos")),
             ("↑ ↓", Tr("In the Date taken box: change the year, month, day, hour, minute or second at the cursor")),
@@ -1783,7 +1786,11 @@ public sealed partial class MainWindow : Window
 
     private PhotoItemViewModel? ViewerItem => _viewerIndex < _viewerItems.Count ? _viewerItems[_viewerIndex] : null;
 
-    /// <summary>Starts or ends cropping (the Edit pane's Crop and straighten button, or R).</summary>
+    /// <summary>
+    /// Starts or ends cropping (the Edit pane's Crop and straighten button, R, or Apply in its card). Ending keeps the
+    /// frame as the crop to save, shown with the rest all but hidden, so other edits can follow before Save (test 3.7);
+    /// starting again puts the frame back where it was. Cancel in the card ends it without keeping (CancelCropping).
+    /// </summary>
     private void SetCropping(bool on)
     {
         if (_viewerPixels is null)
@@ -1794,16 +1801,24 @@ public sealed partial class MainWindow : Window
             return;
         }
         RecordEditStep("crop", coalesce: false);
-        // Putting the tool away keeps the frame as the crop to save; a new crop, or undoing one, replaces it.
+        // Undo and Cancel put the crop back themselves (RestoreEdit, CancelCropping).
         if (!on && !_restoringEditStep)
         {
             var frame = ViewerCanvas.Crop;
             _appliedCrop = frame is { Width: < 0.999 } or { Height: < 0.999 } ? frame : null;
+            _appliedCropShape = _appliedCrop is null ? null : (CropRatioCombo.SelectedIndex, CropTurnButton.IsChecked == true);
         }
-        else
-            _appliedCrop = null;
         if (on)
+        {
+            if (!_restoringEditStep)
+                _straightenAtCropStart = _straighten;
             ResetCropRatio(); // before cropping starts, so the new shape is no step of its own
+            if (_appliedCropShape is { } shape && shape.Ratio >= 0 && shape.Ratio < CropRatioCombo.Items.Count)
+            {
+                CropRatioCombo.SelectedIndex = shape.Ratio;
+                CropTurnButton.IsChecked = shape.Turned;
+            }
+        }
         if (on && ViewerCanvas.IsSplit)
             SetSplit(false); // the crop frame needs the whole photo
         _cropping = on;
@@ -1816,7 +1831,40 @@ public sealed partial class MainWindow : Window
         }
         ViewerCanvas.Ratio = SelectedCropRatio();
         ViewerCanvas.IsCropping = _cropping;
+        if (_cropping && _appliedCrop is { } kept)
+            ViewerCanvas.ShowCrop(kept);
         UpdateEditBar();
+    }
+
+    /// <summary>
+    /// Cancel in the crop card (or Esc): puts the crop and the straightening back as they were when the card opened.
+    /// It is a step of its own, so Undo brings the frame back.
+    /// </summary>
+    private void CancelCropping()
+    {
+        if (!_cropping)
+            return;
+        RecordEditStep("crop", coalesce: false);
+        _restoringEditStep = true; // keeps the crop applied before, records no step of its own
+        try
+        {
+            SetCropping(false);
+        }
+        finally
+        {
+            _restoringEditStep = false;
+        }
+        if (Math.Abs(_straighten - _straightenAtCropStart) >= 0.01)
+        {
+            _straighten = _straightenAtCropStart;
+            SyncEditPane();
+        }
+        EditBeforeButton.IsChecked = false;
+        UpdateEditBar();
+        if (IsEditing)
+            RenderPreview();
+        else if (_viewerPixels is { } pixels)
+            _ = ShowPixelsAsync(pixels);
     }
 
     /// <summary>Turns Enhance light (the automatic contrast and brightness, Ctrl+U) on or off.</summary>
@@ -2469,6 +2517,7 @@ public sealed partial class MainWindow : Window
         SyncEditPane();
         FlattenPanoramaForEdit();
         ShowToolCard(CropShapePanel, _cropping);
+        SyncKeptCrop();
         UpdateEditFooter();
     }
 
@@ -2503,6 +2552,7 @@ public sealed partial class MainWindow : Window
     {
         _cropping = false;
         _appliedCrop = null;
+        _appliedCropShape = null;
         _autoLight = false;
         ViewerCanvas.IsCropping = false;
         _autoCurve = null;
@@ -2662,8 +2712,8 @@ public sealed partial class MainWindow : Window
     // The viewer's keys (Esc, arrows) only act while the viewer is open.
     private void ViewerAccelerator_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        // Esc first puts away the crop frame or the retouch brush, and only then leaves the viewer.
-        if (sender.Key == VirtualKey.Escape && IsViewerOpen && EndEditTool())
+        // Esc first puts away the retouch brush or cancels the crop, and only then leaves the viewer.
+        if (sender.Key == VirtualKey.Escape && IsViewerOpen && EndEditTool(cancel: true))
         {
             args.Handled = true;
             return;

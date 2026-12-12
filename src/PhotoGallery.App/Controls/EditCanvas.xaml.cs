@@ -532,7 +532,53 @@ public sealed partial class EditCanvas : UserControl
                 ResetZoom();
                 ResetCrop();
             }
+            DrawKept();
         }
+    }
+
+    /// <summary>
+    /// A crop that was applied but not saved yet, as fractions (0-1) of the photo: the rest is all but hidden while the
+    /// crop frame is put away. Null shows the whole photo.
+    /// </summary>
+    public Rect? KeptCrop
+    {
+        get => _kept;
+        set
+        {
+            if (_kept == value)
+                return;
+            _kept = value;
+            DrawKept();
+        }
+    }
+
+    private Rect? _kept;
+
+    /// <summary>Puts the crop frame where an earlier crop was (fractions 0-1 of the photo).</summary>
+    public void ShowCrop(Rect crop)
+    {
+        if (Frame.Width <= 0 || Frame.Height <= 0 || crop.Width <= 0 || crop.Height <= 0)
+            return;
+        _crop = new Rect(crop.X * Frame.Width, crop.Y * Frame.Height, crop.Width * Frame.Width, crop.Height * Frame.Height);
+        KeepCropInFrame();
+        Draw();
+    }
+
+    private void DrawKept()
+    {
+        var show = _kept is { Width: > 0, Height: > 0 } && !IsCropping;
+        KeptMask.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (!show || _kept is not { } k)
+            return;
+        var w = Frame.Width;
+        var h = Frame.Height;
+        if (double.IsNaN(w) || double.IsNaN(h))
+            return;
+        var c = new Rect(k.X * w, k.Y * h, k.Width * w, k.Height * h);
+        Place(KeptTop, 0, 0, w, c.Y);
+        Place(KeptBottom, 0, c.Bottom, w, h - c.Bottom);
+        Place(KeptLeft, 0, c.Y, c.X, c.Height);
+        Place(KeptRight, c.Right, c.Y, w - c.Right, c.Height);
     }
 
     /// <summary>Width : height of the crop; 0 lets it be any shape. Changing it starts a fresh, centred frame.</summary>
@@ -710,6 +756,7 @@ public sealed partial class EditCanvas : UserControl
         WorkingLayer.Width = Frame.Width;
         WorkingLayer.Height = Frame.Height;
         PlaceSplit();
+        DrawKept();
     }
 
     private void Draw()

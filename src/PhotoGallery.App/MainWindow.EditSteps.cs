@@ -16,7 +16,9 @@ public sealed partial class MainWindow
     private sealed record EditSnapshot(Adjustments Adjustments, bool FlipHorizontal, bool FlipVertical, double Straighten,
                                        string? LookKey, int LookStrength, bool AutoLight, bool Cropping, int CropRatio, bool CropTurned,
                                        int NoiseStrength = 0, bool NoiseAi = false, int SharpenStrength = 0, bool SharpenAi = false,
-                                       ScaleUpTarget ScaleUp = ScaleUpTarget.None);
+                                       ScaleUpTarget ScaleUp = ScaleUpTarget.None,
+                                       Windows.Foundation.Rect? AppliedCrop = null, (int Ratio, bool Turned)? AppliedCropShape = null,
+                                       Windows.Foundation.Rect? CropFrame = null);
 
     // One step back: "stroke" takes back a retouch stroke, "reset" brings back what Reset dropped, anything else puts
     // the snapshot back. Kind also says which control made it, so a slider dragged in one go is one step.
@@ -35,7 +37,8 @@ public sealed partial class MainWindow
     private EditSnapshot CaptureEdit() =>
         new(_adjustments, _flipHorizontal, _flipVertical, _straighten, _lookKey, _lookStrength, _autoLight, _cropping,
             CropRatioCombo.SelectedIndex, CropTurnButton.IsChecked == true, _noiseStrength,
-            _noiseAi, _sharpenStrength, _sharpenAi, _scaleUp);
+            _noiseAi, _sharpenStrength, _sharpenAi, _scaleUp, _appliedCrop, _appliedCropShape,
+            _cropping ? ViewerCanvas.Crop : null);
 
     /// <summary>Notes the edit as it is now, before a change of the given kind.</summary>
     private void RecordEditStep(string kind, bool coalesce = true, (int Ratio, bool Turned)? cropShapeBefore = null)
@@ -104,6 +107,9 @@ public sealed partial class MainWindow
         _sharpenStrength = before.SharpenStrength;
         _sharpenAi = before.SharpenAi;
         _scaleUp = before.ScaleUp;
+        // The crop applied then, and the frame as it was drawn if the crop card was open (SetCropping puts it there).
+        _appliedCrop = before.AppliedCrop;
+        _appliedCropShape = before.AppliedCropShape;
         if (before.Cropping != _cropping)
             SetCropping(before.Cropping);
         if (_cropping && (CropRatioCombo.SelectedIndex != before.CropRatio || (CropTurnButton.IsChecked == true) != before.CropTurned))
@@ -113,6 +119,8 @@ public sealed partial class MainWindow
             CropTurnButton.IsChecked = before.CropTurned;
             ViewerCanvas.Ratio = SelectedCropRatio();
         }
+        if (_cropping && before.CropFrame is { } frame)
+            ViewerCanvas.ShowCrop(frame);
         if (before.AutoLight != _autoLight)
             SetAutoLight(before.AutoLight);
         if (ChosenLook is { Beauty: true })
