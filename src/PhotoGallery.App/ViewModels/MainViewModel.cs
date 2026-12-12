@@ -13,6 +13,7 @@ using PhotoGallery.Core.Library;
 using PhotoGallery.Core.Metadata;
 using PhotoGallery.Core.Tagging;
 using PhotoGallery.Core.Tracks;
+using PhotoGallery.Core.Viewing;
 using static PhotoGallery.Core.Localization.Strings;
 
 namespace PhotoGallery.App.ViewModels;
@@ -686,19 +687,42 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _ = RefreshLibraryCountsAsync();
     }
 
+    /// <summary>
+    /// The path of the photo open in the viewer, which stays in the list while it is open even when it no longer
+    /// matches the filter (e.g. repaired while Damaged files is chosen); null when the viewer is closed.
+    /// </summary>
+    public string? KeptOnShow { get; set; }
+
+    /// <summary>Whether a search put <see cref="KeptOnShow"/> into the list although it doesn't match the filter.</summary>
+    public bool KeptOnShowAdded { get; set; }
+
+    // Old path to new path of the photos renamed last, until the list shows their new paths.
+    private IReadOnlyDictionary<string, string>? _renamedPaths;
+
+    /// <summary>Photos were renamed (old path to new path), just before the list is searched again.</summary>
+    public event Action<IReadOnlyDictionary<string, string>>? PhotosRenamed;
+
+    private void NoteRenamed(IEnumerable<(string OldPath, string NewPath)> renames)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (oldPath, newPath) in renames)
+            map[oldPath] = newPath;
+        if (map.Count == 0)
+            return;
+        _renamedPaths = map;
+        if (KeptOnShow is { } kept)
+            KeptOnShow = PhotoOnShow.Now(kept, map);
+        PhotosRenamed?.Invoke(map);
+    }
+
     private async Task SearchSoonAsync()
     {
         _searchDelay?.Cancel();
         var cts = _searchDelay = new CancellationTokenSource();
-        try
-        {
-            await Task.Delay(300, cts.Token);
-            await SearchAsync();
-        }
-        catch (OperationCanceledException)
-        {
-            // A newer keystroke replaced this search.
-        }
+        await Task.Delay(300, cts.Token).ConfigureAwait(QuietlyOnUiThread);
+        if (cts.IsCancellationRequested)
+            return; // A newer keystroke replaced this search.
+        await SearchAsync();
     }
 
     public async Task SearchAsync()
@@ -740,6 +764,23 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var (tags, autoTagNames, cameras, people, dates, places) = counts;
 
         photos = FilterByCloud(photos);
+        // The photo open in the viewer stays listed, at its place, while it is open (PhotoOnShow).
+        var renamed = _renamedPaths;
+        var keptAdded = false;
+        if (KeptOnShow is { } kept)
+        {
+            var before = AllShown.Select(i => PhotoOnShow.Now(i.Path, renamed)).ToList();
+            var at = PhotoOnShow.InsertAt(before, photos.Select(p => p.Path).ToList(), kept);
+            if (at >= 0 && await Task.Run(() => _index.GetPhoto(kept)) is { } onShow)
+            {
+                if (version != _searchVersion)
+                    return;
+                var withIt = photos.ToList();
+                withIt.Insert(Math.Min(at, withIt.Count), onShow);
+                photos = withIt;
+                keptAdded = true;
+            }
+        }
         var wasSwitching = _switchingFolder;
         _switchingFolder = false; // before the photos change, so "no photos match" can show for an empty result
         MatchShares = shares; // before the photos, which the grid groups by it
@@ -754,7 +795,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (version != _searchVersion)
             return;
         AllShown = items;
+        KeptOnShowAdded = keptAdded;
         Photos = new ObservableCollection<PhotoItemViewModel>(stacked ?? items);
+        if (ReferenceEquals(_renamedPaths, renamed))
+            _renamedPaths = null; // the list now has the new paths
         if (stacked is null)
             _ = RestackAsync(version, items);
         if (wasSwitching)
