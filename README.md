@@ -64,8 +64,12 @@ needed.
 - Remove spots and blemishes with a click, and erase people or things with the AI magic eraser, on your PC
 - Reduce noise in night and indoor shots instantly, or switch on AI for a cleaner result from a local model; a strength slider keeps skin's texture
 - Sharpen slightly soft photos instantly, or switch on AI to remove the blur of a shaking hand or a moving boat with a local model
+- Take out red eyes softly, also in group photos, and fix the glowing eyes of pets
+- Scale up to HD, 4K or 8K with AI, with faces drawn again in fine detail
+- Looks suggested for each photo, and pinned favourites on top
+- Edits keep the colour profile and HDR of iPhone and Pixel photos
 - Rotate JPEG, HEIC, PNG, WebP, TIFF and GIF
-- Undo the last edit or go back to the original; save in the original format or as JPEG
+- Undo the last edit or go back to the original; save in the original format, as JPEG or as a copy
 
 **Import, videos and tidying up**
 - Import from a phone, camera or SD card
