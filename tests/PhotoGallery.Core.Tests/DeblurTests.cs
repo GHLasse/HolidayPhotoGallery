@@ -155,9 +155,55 @@ public sealed class DeblurTests
     [Fact]
     public void Sharpen_keeps_the_look_at_preview_size()
     {
-        // About one pixel on a 12 MP photo, never less than half a pixel on the small preview.
-        Assert.Equal(4000 / 3000.0, Sharpen.Radius(4000, 3000), 3);
-        Assert.Equal(0.5, Sharpen.Radius(1024, 768), 3);
+        // 1.3 pixels on the 2048 pixel preview and twice that on a 4096 pixel photo, never under 0.8.
+        Assert.Equal(1.3, Sharpen.Radius(2048, 1536), 3);
+        Assert.Equal(2.6, Sharpen.Radius(4096, 3072), 3);
+        Assert.Equal(0.8, Sharpen.Radius(800, 600), 3);
+    }
+
+    [Fact]
+    public void Sharpen_is_clearly_visible_on_the_soft_preview()
+    {
+        // Test 6.19: on the 2048 pixel preview of a soft photo the first version changed nothing anyone could see.
+        // Gentle texture, like tiles on a roof or bricks in a wall, out of focus.
+        const int width = 2048, height = 64;
+        var texture = new byte[width * height * 4];
+        for (var p = 0; p < width * height; p++)
+        {
+            var (x, y) = (p % width, p / width);
+            var v = (byte)((x / 12 + y / 16) % 2 == 0 ? 120 : 150);
+            texture[p * 4] = texture[p * 4 + 1] = texture[p * 4 + 2] = v;
+            texture[p * 4 + 3] = 255;
+        }
+        var soft = Shaken(texture, width, height, 9);
+        double Change(int strength)
+        {
+            var sharpened = (byte[])soft.Clone();
+            Sharpen.Apply(sharpened, width, height, strength);
+            return Error(soft, sharpened);
+        }
+        var (low, middle, high) = (Change(30), Change(60), Change(100));
+        Assert.True(low > 1, $"30 changed only {low:0.00} levels");
+        Assert.True(middle > low * 1.3 && high > middle * 1.05, $"{low:0.00} {middle:0.00} {high:0.00}");
+    }
+
+    [Fact]
+    public void Sharpen_gives_an_edge_no_glowing_halo()
+    {
+        // A soft step from dark to light: at full strength the edge may overshoot only a little, not glow.
+        const int width = 400, height = 8;
+        var step = new byte[width * height * 4];
+        for (var p = 0; p < width * height; p++)
+        {
+            var v = (byte)(p % width < width / 2 ? 60 : 180);
+            step[p * 4] = step[p * 4 + 1] = step[p * 4 + 2] = v;
+            step[p * 4 + 3] = 255;
+        }
+        var soft = Shaken(step, width, height, 7);
+        Sharpen.Apply(soft, width, height, 100);
+        var values = Enumerable.Range(0, width * height).Select(p => (int)soft[p * 4]).ToArray();
+        Assert.InRange(values.Min(), 60 - 22, 60);
+        Assert.InRange(values.Max(), 180, 180 + 22);
     }
 
     [Fact]
