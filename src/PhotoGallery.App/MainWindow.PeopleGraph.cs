@@ -29,7 +29,7 @@ public sealed partial class MainWindow
     private TextBlock? _graphSummary, _graphHint;
     private StackPanel? _graphBusy;
     private int _peopleGraphVersion;
-    private (PeopleGraphData Graph, int Min, bool Everyone)? _graphShownFor;
+    private (PeopleGraphData Graph, int Min, bool Everyone, bool Strongest)? _graphShownFor;
 
     private bool IsPeopleGraphShown => ViewModel.PeopleSortIndex == 2 && PeopleGraphHost.Visibility == Visibility.Visible;
 
@@ -42,16 +42,20 @@ public sealed partial class MainWindow
         _peopleGraphView = NewGraphView();
 
         _graphMinCombo = new ComboBox { MinWidth = 200, VerticalAlignment = VerticalAlignment.Center };
+        _graphMinCombo.Items.Add(Tr("Strongest links"));
         foreach (var min in s_graphMinChoices)
             _graphMinCombo.Items.Add(min == 1 ? Tr("All links") : Tr("{0} or more shared photos", min));
-        _graphMinCombo.SelectedIndex = Math.Max(0, Array.IndexOf(s_graphMinChoices, ViewModel.PeopleGraphMinShared));
+        _graphMinCombo.SelectedIndex = ViewModel.PeopleGraphStrongest ? 0 : 1 + Math.Max(0, Array.IndexOf(s_graphMinChoices, ViewModel.PeopleGraphMinShared));
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_graphMinCombo, Tr("Links shown"));
-        ToolTipService.SetToolTip(_graphMinCombo, Tr("Show only the links of people who share at least this many photos"));
+        ToolTipService.SetToolTip(_graphMinCombo, Tr("Show only each person’s strongest links, every link, or only the links of people who share at least this many photos"));
         _graphMinCombo.SelectionChanged += (_, _) =>
         {
             if (_graphMinCombo.SelectedIndex < 0)
                 return;
-            ViewModel.PeopleGraphMinShared = s_graphMinChoices[_graphMinCombo.SelectedIndex];
+            var strongest = _graphMinCombo.SelectedIndex == 0;
+            ViewModel.PeopleGraphStrongest = strongest;
+            if (!strongest)
+                ViewModel.PeopleGraphMinShared = s_graphMinChoices[_graphMinCombo.SelectedIndex - 1];
             _ = ShowPeopleGraphAsync();
         };
 
@@ -195,10 +199,11 @@ public sealed partial class MainWindow
 
         var min = ViewModel.PeopleGraphMinShared;
         var everyone = ViewModel.PeopleGraphEveryone;
+        var strongest = ViewModel.PeopleGraphStrongest;
         var linked = graph.LinkedCount(min);
         _graphEveryone!.Visibility = linked > PeopleGraph.DefaultPeopleShown ? Visibility.Visible : Visibility.Collapsed;
         ShowHiddenPeopleButton();
-        if (_graphShownFor is { } was && ReferenceEquals(was.Graph, graph) && was.Min == min && was.Everyone == everyone)
+        if (_graphShownFor is { } was && ReferenceEquals(was.Graph, graph) && was.Min == min && was.Everyone == everyone && was.Strongest == strongest)
         {
             _graphBusy.Visibility = Visibility.Collapsed;
             return; // nothing changed: the layout stays as it is, dragged faces included
@@ -206,12 +211,12 @@ public sealed partial class MainWindow
 
         var shown = graph.Limit(everyone ? int.MaxValue : PeopleGraph.DefaultPeopleShown, min);
         ViewModel.KeepGraphPositions(view.Positions());
-        var layout = await ViewModel.LayOutAsync(shown);
+        var layout = await ViewModel.LayOutAsync(shown, view.ActualHeight > 0 ? view.ActualWidth / view.ActualHeight : 1.6);
         if (version != _peopleGraphVersion)
             return;
         _graphBusy.Visibility = Visibility.Collapsed;
-        _graphShownFor = (graph, min, everyone);
-        view.Show(shown, layout);
+        _graphShownFor = (graph, min, everyone, strongest);
+        view.Show(strongest ? shown.Strongest() : shown, layout);
         view.Highlight(_peopleQuery);
         ViewModel.KeepGraphPositions(view.Positions());
         _graphHint!.Visibility = shown.People.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -219,7 +224,7 @@ public sealed partial class MainWindow
             ? Tr("Nobody appears together yet. Name the people in your group photos, and the graph shows who appears together.")
             : Tr("No links with {0} or more shared photos. Choose fewer above.", min);
         _graphSummary!.Text = shown.People.Count == 0 ? ""
-            : Tr("{0} people, {1} links", shown.People.Count.ToString("N0"), shown.Ties.Count.ToString("N0"));
+            : Tr("{0} people, {1} links", shown.People.Count.ToString("N0"), view.DrawnLinks.ToString("N0"));
     }
 
     /// <summary>Enter in the search box on the graph: the first person found moves to the middle.</summary>
@@ -381,7 +386,7 @@ public sealed partial class MainWindow
             shown = graph.Limit(DiscoverGraphPeople);
         if (shown.People.Count < 2 || discoverVersion != _discoverVersion)
             return;
-        var layout = await ViewModel.LayOutAsync(shown);
+        var layout = await ViewModel.LayOutAsync(shown, 2.4);
         if (discoverVersion != _discoverVersion)
             return;
 
@@ -429,6 +434,6 @@ public sealed partial class MainWindow
             },
         };
         DiscoverShelves.Children.Insert(Math.Min(afterIndex, DiscoverShelves.Children.Count), shelf);
-        view.Show(shown, layout);
+        view.Show(shown.Strongest(), layout);
     }
 }

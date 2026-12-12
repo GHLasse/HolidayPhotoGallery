@@ -65,6 +65,32 @@ public sealed record PeopleGraphData(IReadOnlyList<PersonNode> People, IReadOnly
         return new PeopleGraphData(people.Where(p => linked.Contains(p.Name)).ToList(), ties);
     }
 
+    /// <summary>The ties as (person, person, strength) by position in <see cref="People"/>; ties of people not listed are left out.</summary>
+    public List<(int A, int B, double Weight)> Links()
+    {
+        var index = new Dictionary<string, int>(StringComparer.CurrentCultureIgnoreCase);
+        for (var i = 0; i < People.Count; i++)
+            index[People[i].Name] = i;
+        return Ties.Where(t => index.ContainsKey(t.A) && index.ContainsKey(t.B)).Select(t => (A: index[t.A], B: index[t.B], Weight: t.Strength)).ToList();
+    }
+
+    /// <summary>
+    /// Only the links worth drawing by default (see <see cref="GraphStructure.Backbone"/>): each person's strongest
+    /// few and the very strong ones, with a hub's links (people linked to nearly everyone) left out of the choice; they stay in the list for the count but are not to be drawn.
+    /// </summary>
+    public PeopleGraphData Strongest()
+    {
+        var index = new Dictionary<string, int>(StringComparer.CurrentCultureIgnoreCase);
+        for (var i = 0; i < People.Count; i++)
+            index[People[i].Name] = i;
+        var ties = Ties.Where(t => index.ContainsKey(t.A) && index.ContainsKey(t.B)).ToList();
+        var links = ties.Select(t => (A: index[t.A], B: index[t.B], Weight: t.Strength)).ToList();
+        var hubs = GraphStructure.Hubs(People.Count, links);
+        var keep = GraphStructure.Backbone(People.Count, links, hubs);
+        // A hub's own ties stay in the list (the view counts them, but does not draw them).
+        return new PeopleGraphData(People, ties.Where((t, k) => keep[k] || hubs[links[k].A] || hubs[links[k].B]).ToList());
+    }
+
     /// <summary>How many people have at least one tie of <paramref name="minShared"/> or more.</summary>
     public int LinkedCount(int minShared = 1) =>
         Ties.Where(t => t.Shared >= minShared).SelectMany(t => new[] { t.A, t.B }).Distinct(StringComparer.CurrentCultureIgnoreCase).Count();

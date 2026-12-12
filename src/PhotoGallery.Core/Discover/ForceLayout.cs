@@ -19,13 +19,13 @@ public sealed class ForceLayout
 
     private static readonly double s_alphaDecay = 1 - Math.Pow(AlphaMin, 1.0 / 300); // about 300 steps to settle
     private const double VelocityKeep = 0.6;
-    private const double Gap = 6; // between two dots, beyond their radii
+    private const double Gap = 3; // between two dots, beyond their radii
 
     private readonly int[] _linkA, _linkB;
     private readonly double[] _linkDistance, _linkStrength, _linkBias;
 
     public ForceLayout(IReadOnlyList<double> radii, IReadOnlyList<(int A, int B, double Weight)> links,
-                       IReadOnlyList<(double X, double Y)?>? start = null)
+                       IReadOnlyList<(double X, double Y)?>? start = null, IReadOnlyList<int>? groups = null, IReadOnlyList<bool>? excluded = null)
     {
         Count = radii.Count;
         Radius = radii.ToArray();
@@ -34,6 +34,13 @@ public sealed class ForceLayout
         Vx = new double[Count];
         Vy = new double[Count];
         Fixed = new bool[Count];
+        Excluded = new bool[Count];
+        Groups = new int[Count];
+        for (var i = 0; i < Count; i++)
+        {
+            Excluded[i] = excluded is not null && i < excluded.Count && excluded[i];
+            Groups[i] = groups is not null && i < groups.Count ? groups[i] : -1;
+        }
 
         // Where each dot starts: where it was last time, else on a sunflower spiral from the middle (biggest first).
         var golden = Math.PI * (3 - Math.Sqrt(5));
@@ -49,7 +56,8 @@ public sealed class ForceLayout
             Y[i] = r * Math.Sin(i * golden);
         }
 
-        var valid = links.Where(l => l.A != l.B && l.A >= 0 && l.B >= 0 && l.A < Count && l.B < Count && l.Weight > 0).ToList();
+        var valid = links.Where(l => l.A != l.B && l.A >= 0 && l.B >= 0 && l.A < Count && l.B < Count && l.Weight > 0
+                                     && !Excluded[l.A] && !Excluded[l.B]).ToList();
         var degree = new int[Count];
         foreach (var (a, b, _) in valid)
         {
@@ -69,7 +77,7 @@ public sealed class ForceLayout
             var share = Math.Sqrt(weight / strongest);
             _linkA[k] = a;
             _linkB[k] = b;
-            _linkDistance[k] = Radius[a] + Radius[b] + 40 + 140 * (1 - share);
+            _linkDistance[k] = Radius[a] + Radius[b] + 18 + 60 * (1 - share);
             _linkStrength[k] = (0.25 + 0.75 * share) / Math.Min(degree[a], degree[b]);
             _linkBias[k] = (double)degree[a] / (degree[a] + degree[b]);
         }
@@ -82,6 +90,12 @@ public sealed class ForceLayout
     public double[] Vy { get; }
     public double[] Radius { get; }
 
+    /// <summary>The friend group of each dot (-1 for none): members stay together and groups keep apart.</summary>
+    public int[] Groups { get; }
+
+    /// <summary>Dots that take no part in the forces, like a hub linked to everyone; see <see cref="PlaceExcluded"/>.</summary>
+    public bool[] Excluded { get; }
+
     /// <summary>Dots held in place, e.g. the one being dragged; the app sets its X and Y.</summary>
     public bool[] Fixed { get; }
 
@@ -92,10 +106,19 @@ public sealed class ForceLayout
     public double AlphaTarget { get; set; }
 
     /// <summary>How hard the dots push each other away.</summary>
-    public double Repulsion { get; set; } = 900;
+    public double Repulsion { get; set; } = 320;
+
+    /// <summary>Dots further apart than this do not push each other at all (keeps far groups from inflating the picture).</summary>
+    public double DistanceMax { get; set; } = 420;
+
+    /// <summary>How hard the members of a group are drawn to their group's middle.</summary>
+    public double Cohesion { get; set; } = 0.12;
+
+    /// <summary>Width over height of the pane the graph is shown in: the pull to the middle is weaker along the longer side.</summary>
+    public double Aspect { get; set; } = 1.6;
 
     /// <summary>The pull towards the middle, which keeps separate groups from drifting off.</summary>
-    public double Gravity { get; set; } = 0.04;
+    public double Gravity { get; set; } = 0.05;
 
     public bool IsSettled => Alpha < AlphaMin && AlphaTarget < AlphaMin;
 
@@ -141,10 +164,42 @@ public sealed class ForceLayout
             Vy[a] += dy * (1 - bias);
         }
 
-        // Every dot pushes every other away, less with distance; dots never overlap.
+        // Every dot pushes the others near it away, less with distance; dots never overlap. A grid keeps this quick:
+        // only dots in neighbouring cells (one cell is DistanceMax wide) can be close enough to matter.
+        var cell = Math.Max(1, DistanceMax);
+        var cells = new Dictionary<(int, int), List<int>>();
         for (var i = 0; i < Count; i++)
         {
-            for (var j = i + 1; j < Count; j++)
+            if (Excluded[i])
+                continue;
+            var key = ((int)Math.Floor(X[i] / cell), (int)Math.Floor(Y[i] / cell));
+            if (!cells.TryGetValue(key, out var list))
+                cells[key] = list = [];
+            list.Add(i);
+        }
+        var near = new List<int>();
+        for (var i = 0; i < Count; i++)
+        {
+            if (Excluded[i])
+                continue;
+            near.Clear();
+            var cx = (int)Math.Floor(X[i] / cell);
+            var cy = (int)Math.Floor(Y[i] / cell);
+            for (var gx = cx - 1; gx <= cx + 1; gx++)
+            {
+                for (var gy = cy - 1; gy <= cy + 1; gy++)
+                {
+                    if (!cells.TryGetValue((gx, gy), out var list))
+                        continue;
+                    foreach (var j in list)
+                    {
+                        if (j > i)
+                            near.Add(j);
+                    }
+                }
+            }
+            near.Sort(); // the same order whatever the cells held
+            foreach (var j in near)
             {
                 var dx = X[j] - X[i];
                 var dy = Y[j] - Y[i];
@@ -154,17 +209,20 @@ public sealed class ForceLayout
                     (dx, dy) = (Nudge(i, j), Nudge(j, i));
                     square = dx * dx + dy * dy;
                 }
-                var push = Repulsion * alpha / Math.Max(square, 25);
-                Vx[i] -= dx * push;
-                Vy[i] -= dy * push;
-                Vx[j] += dx * push;
-                Vy[j] += dy * push;
+                if (square < DistanceMax * DistanceMax)
+                {
+                    var push = Repulsion * alpha / Math.Max(square, 25);
+                    Vx[i] -= dx * push;
+                    Vy[i] -= dy * push;
+                    Vx[j] += dx * push;
+                    Vy[j] += dy * push;
+                }
 
                 var room = Radius[i] + Radius[j] + Gap;
                 if (square < room * room)
                 {
                     var distance = Math.Sqrt(square);
-                    var overlap = (room - distance) / distance * 0.35;
+                    var overlap = (room - distance) / distance * 0.7;
                     Vx[i] -= dx * overlap;
                     Vy[i] -= dy * overlap;
                     Vx[j] += dx * overlap;
@@ -173,19 +231,116 @@ public sealed class ForceLayout
             }
         }
 
+        GroupForces(alpha);
+
+        // The pull to the middle follows the shape of the pane: weaker along the longer side.
+        var gravityX = Gravity / Math.Max(0.2, Aspect);
         for (var i = 0; i < Count; i++)
         {
-            if (Fixed[i])
+            if (Fixed[i] || Excluded[i])
             {
                 Vx[i] = Vy[i] = 0;
                 continue;
             }
-            Vx[i] -= X[i] * Gravity * alpha;
+            Vx[i] -= X[i] * gravityX * alpha;
             Vy[i] -= Y[i] * Gravity * alpha;
             Vx[i] *= VelocityKeep;
             Vy[i] *= VelocityKeep;
             X[i] += Vx[i];
             Y[i] += Vy[i];
+        }
+    }
+
+    // Members drift to the middle of their group, and groups, as circles that grow with their size, push each other apart.
+    private void GroupForces(double alpha)
+    {
+        if (Cohesion <= 0 && alpha <= 0)
+            return;
+        var sums = new Dictionary<int, (double X, double Y, int N)>();
+        for (var i = 0; i < Count; i++)
+        {
+            if (Groups[i] < 0 || Excluded[i])
+                continue;
+            var (sx, sy, n) = sums.GetValueOrDefault(Groups[i]);
+            sums[Groups[i]] = (sx + X[i], sy + Y[i], n + 1);
+        }
+        var ids = sums.Where(g => g.Value.N >= 2).Select(g => g.Key).OrderBy(g => g).ToList();
+        if (ids.Count == 0)
+            return;
+        var centre = ids.ToDictionary(g => g, g => (X: sums[g].X / sums[g].N, Y: sums[g].Y / sums[g].N, R: 26 * Math.Sqrt(sums[g].N)));
+        for (var i = 0; i < Count; i++)
+        {
+            if (Groups[i] >= 0 && centre.TryGetValue(Groups[i], out var c) && !Excluded[i])
+            {
+                Vx[i] += (c.X - X[i]) * Cohesion * alpha;
+                Vy[i] += (c.Y - Y[i]) * Cohesion * alpha;
+            }
+        }
+        for (var p = 0; p < ids.Count; p++)
+        {
+            for (var q = p + 1; q < ids.Count; q++)
+            {
+                var a = centre[ids[p]];
+                var b = centre[ids[q]];
+                var dx = b.X - a.X;
+                var dy = b.Y - a.Y;
+                var distance = Math.Sqrt(dx * dx + dy * dy);
+                var room = a.R + b.R;
+                if (distance >= room)
+                    continue;
+                if (distance < 1e-6)
+                {
+                    (dx, dy) = (Nudge(ids[p], ids[q]) + 0.01, Nudge(ids[q], ids[p]));
+                    distance = Math.Sqrt(dx * dx + dy * dy);
+                }
+                var push = (room - distance) / distance * 0.12 * alpha;
+                for (var i = 0; i < Count; i++)
+                {
+                    if (Excluded[i])
+                        continue;
+                    if (Groups[i] == ids[p])
+                    {
+                        Vx[i] -= dx * push;
+                        Vy[i] -= dy * push;
+                    }
+                    else if (Groups[i] == ids[q])
+                    {
+                        Vx[i] += dx * push;
+                        Vy[i] += dy * push;
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Puts the dots left out of the layout (hubs) in the top-left corner of everyone else, one under the other, so
+    /// "you" are in the picture without being the middle of it.
+    /// </summary>
+    public void PlaceExcluded()
+    {
+        double left = double.MaxValue, top = double.MaxValue;
+        for (var i = 0; i < Count; i++)
+        {
+            if (Excluded[i])
+                continue;
+            left = Math.Min(left, X[i] - Radius[i]);
+            top = Math.Min(top, Y[i] - Radius[i]);
+        }
+        if (left == double.MaxValue)
+        {
+            left = 0;
+            top = 0;
+        }
+        var y = top;
+        for (var i = 0; i < Count; i++)
+        {
+            if (!Excluded[i])
+                continue;
+            X[i] = left - Radius[i] * 0.5;
+            Y[i] = y - Radius[i] * 0.5;
+            Vx[i] = Vy[i] = 0;
+            y -= Radius[i] * 2 + 10;
         }
     }
 

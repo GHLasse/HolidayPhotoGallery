@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
+using Path = Microsoft.UI.Xaml.Shapes.Path;
 using PhotoGallery.Core.Discover;
 using Windows.Foundation;
 using static PhotoGallery.Core.Localization.Strings;
@@ -27,9 +28,18 @@ public sealed class PeopleGraphView : Grid
 {
     private const double MinZoom = 0.1, MaxZoom = 4, ClickSlop = 4, LineReach = 6, LabelWidth = 180;
 
+    /// <summary>A face is never drawn smaller than this on screen (a smaller one is no longer a face).</summary>
+    public const double MinFaceSize = 20;
+
+    /// <summary>From this face size on screen, a person's name is written under the face.</summary>
+    public const double NameFaceSize = 36;
+
+    private const int LineSteps = 5; // links are drawn in this many strength steps, one path per step
+
     private readonly Canvas _world = new() { IsHitTestVisible = false };
     private readonly Canvas _lines = new();
     private readonly Canvas _faces = new();
+    private readonly Path _focus = new() { IsHitTestVisible = false, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
     private readonly Canvas _labels = new() { IsHitTestVisible = false };
     private readonly Border _tieTip;
     private readonly TextBlock _tieTipText = new() { TextWrapping = TextWrapping.NoWrap };
@@ -40,13 +50,18 @@ public sealed class PeopleGraphView : Grid
     private Grid[] _nodes = [];
     private Ellipse[] _rings = [];
     private TextBlock[] _names = [];
-    private Line[] _edges = [];
+    private Path[] _buckets = [];
+    private PathFigure[] _figures = [];
+    private QuadraticBezierSegment[] _segments = [];
+    private double[] _share = [];
     private (int A, int B)[] _ends = [];
+    private ScaleTransform[] _faceScale = [];
+    private int[] _hubPeople = [];
     private List<int>[] _neighbours = [];
     private Dictionary<string, int> _index = new(StringComparer.CurrentCultureIgnoreCase);
 
     private double _scale = 1;
-    private bool _fitPending, _running;
+    private bool _fitPending, _running, _userMoved;
     private int _hoverNode = -1, _hoverTie = -1, _pressedNode = -1;
     private HashSet<int>? _matches;
     private Point _pressedAt, _lastAt;
@@ -58,6 +73,7 @@ public sealed class PeopleGraphView : Grid
         Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent); // hit-tested everywhere
         _world.RenderTransform = _transform;
         _world.Children.Add(_lines);
+        _world.Children.Add(_focus);
         _world.Children.Add(_faces);
         _tieTip = new Border
         {
@@ -77,8 +93,8 @@ public sealed class PeopleGraphView : Grid
         SizeChanged += (_, _) =>
         {
             Clip = new RectangleGeometry { Rect = new Rect(0, 0, ActualWidth, ActualHeight) };
-            if (_fitPending && ActualWidth > 0 && ActualHeight > 0)
-                Fit();
+            if ((_fitPending || !_userMoved) && ActualWidth > 0 && ActualHeight > 0)
+                Fit(); // stays in step with the window until the person zooms or pans
         };
         Unloaded += (_, _) => StopLoop();
         PointerPressed += OnPointerPressed;
@@ -132,33 +148,32 @@ public sealed class PeopleGraphView : Grid
         for (var i = 0; i < count; i++)
             _index[graph.People[i].Name] = i;
 
-        var strongest = graph.Ties.Count == 0 ? 1 : graph.Ties.Max(t => t.Strength);
-        var lineBrush = MainWindow.ThemeBrush("TextFillColorTertiaryBrush");
+        // Links of a hub (someone in photos with nearly everyone) are not drawn: they would only make a starburst.
+        // They still tell how many people the hub is in photos with.
         _neighbours = Enumerable.Range(0, count).Select(_ => new List<int>()).ToArray();
-        var ends = new List<(int, int)>();
-        var edges = new List<Line>();
+        _hubPeople = new int[count];
+        var drawn = new List<(PeopleTie Tie, int A, int B)>();
         foreach (var tie in graph.Ties)
         {
-            if (!_index.TryGetValue(tie.A, out var a) || !_index.TryGetValue(tie.B, out var b))
+            if (!_index.TryGetValue(tie.A, out var a) || !_index.TryGetValue(tie.B, out var b) || a >= layout.Count || b >= layout.Count)
                 continue;
+            if (layout.Excluded[a] || layout.Excluded[b])
+            {
+                _hubPeople[layout.Excluded[a] ? a : b]++;
+                continue;
+            }
             _neighbours[a].Add(b);
             _neighbours[b].Add(a);
-            var line = new Line
-            {
-                Stroke = lineBrush,
-                StrokeThickness = 1 + 6 * Math.Sqrt(tie.Strength / strongest),
-                Opacity = LineOpacity,
-                StrokeStartLineCap = PenLineCap.Round,
-                StrokeEndLineCap = PenLineCap.Round,
-            };
-            edges.Add(line);
-            ends.Add((a, b));
-            _lines.Children.Add(line);
+            drawn.Add((tie, a, b));
         }
-        _edges = edges.ToArray();
-        _ends = ends.ToArray();
+        var strongest = drawn.Count == 0 ? 1 : drawn.Max(t => t.Tie.Strength);
+        DrawnLinks = drawn.Count;
+        _ends = drawn.Select(t => (t.A, t.B)).ToArray();
+        _share = drawn.Select(t => Math.Sqrt(t.Tie.Strength / strongest)).ToArray();
+        BuildLinks(drawn.Count);
 
         _nodes = new Grid[count];
+        _faceScale = new ScaleTransform[count];
         _rings = new Ellipse[count];
         _names = new TextBlock[count];
         var ring = MainWindow.ThemeBrush("CardStrokeColorDefaultBrush");
@@ -169,12 +184,13 @@ public sealed class PeopleGraphView : Grid
             var size = layout.Radius[i] * 2;
             var face = new Ellipse { Width = size, Height = size, Fill = placeholder };
             _rings[i] = new Ellipse { Width = size, Height = size, Stroke = ring, StrokeThickness = 2 };
-            _nodes[i] = new Grid { Width = size, Height = size, Children = { face, _rings[i] } };
+            _faceScale[i] = new ScaleTransform { CenterX = size / 2, CenterY = size / 2 };
+            _nodes[i] = new Grid { Width = size, Height = size, Children = { face, _rings[i] }, RenderTransform = _faceScale[i] };
             AutomationProperties.SetName(_nodes[i], Tr("{0}, {1} photos", person.Name, person.Photos.ToString("N0")));
             _faces.Children.Add(_nodes[i]);
             _names[i] = new TextBlock
             {
-                Text = person.Name,
+                Text = layout.Excluded[i] ? Tr("{0}, with {1} people", person.Name, _hubPeople[i].ToString("N0")) : person.Name,
                 Width = LabelWidth,
                 TextAlignment = TextAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
@@ -188,12 +204,48 @@ public sealed class PeopleGraphView : Grid
 
         _tieTip.Background = MainWindow.ThemeBrush("AcrylicInAppFillColorDefaultBrush") ?? MainWindow.ThemeBrush("SolidBackgroundFillColorBaseBrush");
         _tieTip.BorderBrush = MainWindow.ThemeBrush("SurfaceStrokeColorFlyoutBrush") ?? ring;
+        _userMoved = false;
         UpdatePositions();
         ApplyLook();
         Fit();
     }
 
-    private const double LineOpacity = 0.5;
+    /// <summary>How many links are drawn (a hub's are not).</summary>
+    public int DrawnLinks { get; private set; }
+
+    // One path per strength step holds all the links of that step: a few elements for thousands of links.
+    private void BuildLinks(int count)
+    {
+        var brush = MainWindow.ThemeBrush("TextFillColorTertiaryBrush");
+        _buckets = new Path[LineSteps];
+        var geometries = new PathGeometry[LineSteps];
+        for (var step = 0; step < LineSteps; step++)
+        {
+            var share = (double)step / (LineSteps - 1);
+            geometries[step] = new PathGeometry();
+            _buckets[step] = new Path
+            {
+                Data = geometries[step],
+                Stroke = brush,
+                StrokeThickness = 0.6 + 2.4 * share,
+                Opacity = 0.08 + 0.45 * share,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                IsHitTestVisible = false,
+            };
+            _lines.Children.Add(_buckets[step]);
+        }
+        _figures = new PathFigure[count];
+        _segments = new QuadraticBezierSegment[count];
+        for (var k = 0; k < count; k++)
+        {
+            _segments[k] = new QuadraticBezierSegment();
+            _figures[k] = new PathFigure { Segments = { _segments[k] }, IsClosed = false, IsFilled = false };
+            geometries[LineStep(k)].Figures.Add(_figures[k]);
+        }
+    }
+
+    private int LineStep(int k) => (int)Math.Round(_share[k] * (LineSteps - 1));
 
     /// <summary>Where everyone is now, to start from next time.</summary>
     public Dictionary<string, (double X, double Y)> Positions()
@@ -217,14 +269,16 @@ public sealed class PeopleGraphView : Grid
             return;
         }
         _fitPending = false;
+        _userMoved = false;
         var (left, top, right, bottom) = _layout.Bounds();
-        const double margin = 24;
+        var margin = 0.04 * Math.Min(ActualWidth, ActualHeight);
         var width = Math.Max(1, right - left);
         var height = Math.Max(1, bottom - top + 24); // the name under the lowest face
         _scale = Math.Clamp(Math.Min((ActualWidth - 2 * margin) / width, (ActualHeight - 2 * margin) / height), MinZoom, 1.5);
         _transform.ScaleX = _transform.ScaleY = _scale;
         _transform.TranslateX = ActualWidth / 2 - (left + right) / 2 * _scale;
-        _transform.TranslateY = ActualHeight / 2 - (top + bottom) / 2 * _scale;
+        _transform.TranslateY = ActualHeight / 2 - (top + bottom + 24 / _scale) / 2 * _scale;
+        UpdateFaceSizes();
         UpdateLabels();
     }
 
@@ -242,6 +296,7 @@ public sealed class PeopleGraphView : Grid
     {
         if (_layout is null || !_index.TryGetValue(name, out var i))
             return false;
+        _userMoved = true;
         _transform.TranslateX = ActualWidth / 2 - _layout.X[i] * _scale;
         _transform.TranslateY = ActualHeight / 2 - _layout.Y[i] * _scale;
         SetHover(i, -1);
@@ -260,17 +315,32 @@ public sealed class PeopleGraphView : Grid
             Canvas.SetLeft(_nodes[i], _layout.X[i] - _layout.Radius[i]);
             Canvas.SetTop(_nodes[i], _layout.Y[i] - _layout.Radius[i]);
         }
-        for (var k = 0; k < _edges.Length; k++)
+        for (var k = 0; k < _figures.Length; k++)
         {
             var (a, b) = _ends[k];
-            var line = _edges[k];
-            line.X1 = _layout.X[a];
-            line.Y1 = _layout.Y[a];
-            line.X2 = _layout.X[b];
-            line.Y2 = _layout.Y[b];
+            _figures[k].StartPoint = new Point(_layout.X[a], _layout.Y[a]);
+            _segments[k].Point1 = new Point((_layout.X[a] + _layout.X[b]) / 2, (_layout.Y[a] + _layout.Y[b]) / 2);
+            _segments[k].Point2 = new Point(_layout.X[b], _layout.Y[b]);
         }
+        if (_hoverNode >= 0 || _hoverTie >= 0)
+            UpdateFocus();
         UpdateLabels();
     }
+
+    // A face keeps at least MinFaceSize on screen however far out the graph is zoomed.
+    private void UpdateFaceSizes()
+    {
+        if (_layout is null)
+            return;
+        for (var i = 0; i < _faceScale.Length; i++)
+        {
+            var factor = Math.Max(1, MinFaceSize / (_layout.Radius[i] * 2 * _scale));
+            _faceScale[i].ScaleX = _faceScale[i].ScaleY = factor;
+        }
+    }
+
+    // On screen, half the size of a face.
+    private double ScreenRadius(int i) => Math.Max(MinFaceSize / 2, _layout!.Radius[i] * _scale);
 
     // Names stay the same size whatever the zoom: shown for the person pointed at and their circle, for search
     // matches, and for everyone once zoomed in far enough for them to fit.
@@ -278,18 +348,19 @@ public sealed class PeopleGraphView : Grid
     {
         if (_layout is null)
             return;
-        var all = _scale >= 0.9 || _nodes.Length <= 12;
         for (var i = 0; i < _names.Length; i++)
         {
-            var shown = all || i == _hoverNode || (_hoverNode >= 0 && _neighbours[_hoverNode].Contains(i)) || _matches?.Contains(i) == true;
-            if (_hoverNode >= 0 && i != _hoverNode && !_neighbours[_hoverNode].Contains(i))
+            var big = _layout.Radius[i] * 2 * _scale >= NameFaceSize;
+            var shown = big || _nodes.Length <= 12 || _layout.Excluded[i] || i == _hoverNode
+                        || (_hoverNode >= 0 && _neighbours[_hoverNode].Contains(i)) || _matches?.Contains(i) == true;
+            if (_hoverNode >= 0 && !_layout.Excluded[_hoverNode] && i != _hoverNode && !_neighbours[_hoverNode].Contains(i) && !_layout.Excluded[i])
                 shown = false;
             _names[i].Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
             if (!shown)
                 continue;
-            var (x, y) = ToScreen(_layout.X[i], _layout.Y[i] + _layout.Radius[i]);
+            var (x, y) = ToScreen(_layout.X[i], _layout.Y[i]);
             Canvas.SetLeft(_names[i], x - LabelWidth / 2);
-            Canvas.SetTop(_names[i], y + 2);
+            Canvas.SetTop(_names[i], y + ScreenRadius(i) + 2);
         }
     }
 
@@ -297,10 +368,10 @@ public sealed class PeopleGraphView : Grid
     private void ApplyLook()
     {
         var accent = MainWindow.ThemeBrush("AccentFillColorDefaultBrush");
-        var line = MainWindow.ThemeBrush("TextFillColorTertiaryBrush");
         var ring = MainWindow.ThemeBrush("CardStrokeColorDefaultBrush");
+        var hubHovered = _hoverNode >= 0 && _layout?.Excluded[_hoverNode] == true;
         HashSet<int>? lit = null;
-        if (_hoverNode >= 0)
+        if (_hoverNode >= 0 && !hubHovered)
             lit = new HashSet<int>(_neighbours[_hoverNode]) { _hoverNode };
         else if (_hoverTie >= 0)
             lit = new HashSet<int> { _ends[_hoverTie].A, _ends[_hoverTie].B };
@@ -308,19 +379,36 @@ public sealed class PeopleGraphView : Grid
             lit = _matches;
         for (var i = 0; i < _nodes.Length; i++)
         {
-            _nodes[i].Opacity = lit is null || lit.Contains(i) ? 1 : 0.2;
+            _nodes[i].Opacity = lit is null || lit.Contains(i) || _layout?.Excluded[i] == true ? 1 : 0.2;
             var picked = i == _hoverNode || (_matches?.Contains(i) == true && _hoverNode < 0);
             _rings[i].Stroke = picked ? accent : ring;
             _rings[i].StrokeThickness = picked ? 3 : 2;
         }
-        for (var k = 0; k < _edges.Length; k++)
+        // Everything outside the focus fades; the links of the focus are drawn again on top, in the accent colour.
+        _lines.Opacity = lit is null ? 1 : 0.3;
+        _focus.Stroke = accent;
+        _focus.StrokeThickness = 2;
+        _focus.Opacity = 0.9;
+        UpdateFocus();
+        UpdateLabels();
+    }
+
+    private void UpdateFocus()
+    {
+        if (_layout is null)
+            return;
+        var geometry = new PathGeometry();
+        for (var k = 0; k < _ends.Length; k++)
         {
             var (a, b) = _ends[k];
             var touching = k == _hoverTie || (_hoverNode >= 0 && (a == _hoverNode || b == _hoverNode));
-            _edges[k].Stroke = touching ? accent : line;
-            _edges[k].Opacity = touching ? 0.9 : lit is null ? LineOpacity : 0.08;
+            if (!touching)
+                continue;
+            var figure = new PathFigure { StartPoint = new Point(_layout.X[a], _layout.Y[a]), IsClosed = false, IsFilled = false };
+            figure.Segments.Add(new LineSegment { Point = new Point(_layout.X[b], _layout.Y[b]) });
+            geometry.Figures.Add(figure);
         }
-        UpdateLabels();
+        _focus.Data = geometry;
     }
 
     private void SetHover(int node, int tie)
@@ -342,12 +430,20 @@ public sealed class PeopleGraphView : Grid
         if (_layout is null)
             return -1;
         var (x, y) = ToWorld(at);
-        return _layout.DotAt(x, y, 2 / _scale);
+        for (var i = _layout.Count - 1; i >= 0; i--) // the top-most face first
+        {
+            var reach = ScreenRadius(i) / _scale + 2 / _scale;
+            var dx = x - _layout.X[i];
+            var dy = y - _layout.Y[i];
+            if (dx * dx + dy * dy <= reach * reach)
+                return i;
+        }
+        return -1;
     }
 
     private int TieAt(Point at)
     {
-        if (_layout is null || _edges.Length == 0)
+        if (_layout is null || _ends.Length == 0)
             return -1;
         var (x, y) = ToWorld(at);
         var lines = new (double, double, double, double)[_ends.Length];
@@ -458,7 +554,7 @@ public sealed class PeopleGraphView : Grid
         {
             _moved = true;
             _tieTip.Visibility = Visibility.Collapsed;
-            if (_pressedNode >= 0 && _layout is not null)
+            if (_pressedNode >= 0 && _layout is not null && !_layout.Excluded[_pressedNode])
             {
                 SetHover(_pressedNode, -1);
                 _layout.Fixed[_pressedNode] = true;
@@ -467,7 +563,7 @@ public sealed class PeopleGraphView : Grid
                 StartLoop();
             }
         }
-        if (_pressedNode >= 0 && _layout is not null)
+        if (_pressedNode >= 0 && _layout is not null && !_layout.Excluded[_pressedNode])
         {
             (_layout.X[_pressedNode], _layout.Y[_pressedNode]) = ToWorld(at);
             if (!_running)
@@ -475,6 +571,7 @@ public sealed class PeopleGraphView : Grid
         }
         else
         {
+            _userMoved = true;
             _transform.TranslateX += at.X - _lastAt.X;
             _transform.TranslateY += at.Y - _lastAt.Y;
             UpdateLabels();
@@ -534,10 +631,12 @@ public sealed class PeopleGraphView : Grid
     {
         var scale = Math.Clamp(_scale * factor, MinZoom, MaxZoom);
         var (x, y) = ToWorld(at);
+        _userMoved = true;
         _scale = scale;
         _transform.ScaleX = _transform.ScaleY = scale;
         _transform.TranslateX = at.X - x * scale;
         _transform.TranslateY = at.Y - y * scale;
+        UpdateFaceSizes();
         UpdateLabels();
     }
 
