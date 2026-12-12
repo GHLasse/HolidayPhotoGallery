@@ -316,7 +316,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>The choices for what the app opens on, as Settings lists them.</summary>
     public static readonly (string Key, string Label)[] StartPages =
-        [("albums", Tr("The albums")), ("folders", Tr("All photos, with the folders open")), ("last", Tr("Where I left off"))];
+        [("albums", Tr("The albums")), ("folders", Tr("All photos, with the folders open")), ("last", Tr("Where I left off")), ("discover", Tr("Discover"))];
 
     public int StartPageIndex => Math.Max(0, Array.FindIndex(StartPages, p => p.Key == _settings.StartPage));
 

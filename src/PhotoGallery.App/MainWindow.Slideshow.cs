@@ -39,7 +39,7 @@ public sealed partial class MainWindow
         }
     }
 
-    private void StartSlideshow(IReadOnlyList<Slide> slides)
+    private void StartSlideshow(IReadOnlyList<Slide> slides, int startAt = 0)
     {
         if (IsSlideshowOn)
             return;
@@ -54,7 +54,7 @@ public sealed partial class MainWindow
         if (AppWindow.Presenter.Kind != AppWindowPresenterKind.FullScreen)
             AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
         Native.KeepScreenOn.Set(true);
-        SlideshowLayer.Play(slides, ViewModel.SlideshowPhotoTime, s_animations);
+        SlideshowLayer.Play(slides, ViewModel.SlideshowPhotoTime, s_animations, startAt);
     }
 
     private void Slideshow_Ended(string? lastPath)
@@ -66,6 +66,11 @@ public sealed partial class MainWindow
             AppWindow.SetPresenter(before);
         }
         _presenterBeforeSlideshow = null;
+        if (_workspace == Workspace.Discover)
+        {
+            ResumeDiscoverHero(); // back on the Discover page, where the show started
+            return;
+        }
         // Back where the show ended: the last photo shown is selected, when it is in the grid.
         if (lastPath is not null && !ViewModel.IsAlbumView &&
             ViewModel.Photos.FirstOrDefault(p => string.Equals(p.Path, lastPath, StringComparison.OrdinalIgnoreCase)) is { } item)

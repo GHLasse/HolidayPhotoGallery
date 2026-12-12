@@ -174,6 +174,8 @@ public sealed partial class MainWindow : Window
             }
             else if (e.PropertyName is nameof(MainViewModel.IsBusy) or nameof(MainViewModel.StatusText))
                 ApplyBusyGates();
+            else if (e.PropertyName is nameof(MainViewModel.HasLoaded) or nameof(MainViewModel.IsPrivateMode) && _workspace == Workspace.Discover)
+                _ = ShowDiscoverPageAsync();
             else if (e.PropertyName is nameof(MainViewModel.HasLoaded) && _workspace == Workspace.People)
                 _ = ShowPeoplePageAsync();
             else if (e.PropertyName is nameof(MainViewModel.Photos))
@@ -262,6 +264,9 @@ public sealed partial class MainWindow : Window
             case "people":
                 ShowWorkspace(Workspace.People);
                 break;
+            case "discover":
+                ShowWorkspace(Workspace.Discover);
+                break;
         }
     }
 
@@ -271,6 +276,7 @@ public sealed partial class MainWindow : Window
         Workspace.Albums => "albums",
         Workspace.Map => "map",
         Workspace.People => "people",
+        Workspace.Discover => "discover",
         _ => ViewModel.SelectedFolder is { } folder ? "folder:" + folder.FullPath : "all",
     };
 
@@ -686,7 +692,7 @@ public sealed partial class MainWindow : Window
         ]),
         (Tr("Views and panes"),
         [
-            ("Ctrl+1  2  3", Tr("Library, Map or People")),
+            ("Ctrl+1  2  3  4", Tr("Library, Map, People or Discover")),
             ("C", Tr("Compare the selected photos")),
             ("M", Tr("Show or hide the map")),
             ("I", Tr("Show or hide the info pane")),
@@ -2202,6 +2208,12 @@ public sealed partial class MainWindow : Window
         for (var minStars = 2; minStars <= 5; minStars++)
             slideRating.Items.Add(minStars == 5 ? Tr("5 stars only") : Tr("{0} stars or more", minStars));
         slideRating.SelectedIndex = ViewModel.SlideshowMinRating;
+        // Discover (DS-1): the fewest stars a highlight needs.
+        var discoverRating = new ComboBox { Header = Tr("Highlights need"), MinWidth = 320 };
+        discoverRating.Items.Add(Tr("1 star or more"));
+        for (var minStars = 2; minStars <= 5; minStars++)
+            discoverRating.Items.Add(minStars == 5 ? Tr("5 stars only") : Tr("{0} stars or more", minStars));
+        discoverRating.SelectedIndex = ViewModel.DiscoverMinRating - 1;
         var slideshow = new StackPanel
         {
             Spacing = 12,
@@ -2213,6 +2225,14 @@ public sealed partial class MainWindow : Window
                 new TextBlock
                 {
                     Text = Tr("Videos play to their end. Rejected photos are never shown, and similar shots only once."),
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
+                },
+            },                new TextBlock { Text = Tr("Discover"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], Margin = new Thickness(0, 8, 0, 0) },
+                discoverRating,
+                new TextBlock
+                {
+                    Text = Tr("Discover shows these photos as highlights, best rated first and flagged ones ahead of others. Rejected photos never show, and similar shots only once."),
                     TextWrapping = TextWrapping.Wrap,
                     Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
                 },
@@ -2588,6 +2608,9 @@ public sealed partial class MainWindow : Window
             ViewModel.SaveDefaultSort(defaultSort.SelectedIndex);
         ViewModel.SaveAutoAdvance(autoAdvance.IsOn);
         ViewModel.SaveSlideshow(MainViewModel.SlideshowSecondChoices[Math.Max(0, slideSeconds.SelectedIndex)], Math.Max(0, slideRating.SelectedIndex));
+        ViewModel.SaveDiscoverMinRating(Math.Max(0, discoverRating.SelectedIndex) + 1);
+        if (_workspace == Workspace.Discover)
+            _ = ShowDiscoverPageAsync();
         ViewModel.SaveSendWithoutGps(withoutGps.IsOn);
         ViewModel.SaveShowTips(tips.IsOn);
         // The search in the background needs the face models: ask for them now (Settings has closed), and

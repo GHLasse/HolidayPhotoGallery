@@ -288,7 +288,7 @@ public sealed partial class MainWindow
         incoming: info ? [InfoPane, SidePaneHeader] : edit ? [EditPane, SidePaneHeader] : map ? [SidePaneHeader] : sideRail ? [SideRail] : [],
         content: [InfoPane, EditPane, SidePaneHeader, SideRail]);
         // The filters work on the grid; the People page and the whole-library map have none.
-        TopBar.Visibility = _chromeHidden || viewer || _workspace is Workspace.People or Workspace.Map ? Visibility.Collapsed : Visibility.Visible;
+        TopBar.Visibility = _chromeHidden || viewer || _workspace is Workspace.People or Workspace.Map or Workspace.Discover ? Visibility.Collapsed : Visibility.Visible;
     }
 
     // Tab and Shift+Tab hide the panes, like Lightroom, wherever the focus is; only a text box keeps Tab.
