@@ -96,6 +96,9 @@ public sealed class LibrarySettings
     /// <summary>The Discover page (DS-1) shows only photos with at least this many stars as highlights (1-5).</summary>
     public int DiscoverMinRating { get; set; } = Discover.Highlights.DefaultMinRating;
 
+    /// <summary>How many photos one play from the Discover page shows; longer lists are sampled at random (DS-1).</summary>
+    public int DiscoverPlayCount { get; set; } = Slideshow.SlideSampler.DefaultCount;
+
     /// <summary>Short tips the first time a view opens, and a key hint after a command was clicked three times.</summary>
     public bool ShowTips { get; set; } = true;
 
