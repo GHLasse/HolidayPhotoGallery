@@ -1,0 +1,76 @@
+using PhotoGallery.Core.Library;
+using PhotoGallery.Core.Slideshow;
+using static PhotoGallery.Core.Localization.Strings;
+
+namespace PhotoGallery.App.ViewModels;
+
+/// <summary>
+/// Slideshows (AL-3): which photos a show plays, from an album, the current filter or the selection, and its
+/// settings (Settings › App). The rules for what is shown are Core's <see cref="SlidePlaylist"/>.
+/// </summary>
+public sealed partial class MainViewModel
+{
+    /// <summary>The times per photo offered in Settings, in seconds.</summary>
+    public static readonly IReadOnlyList<int> SlideshowSecondChoices = [2, 3, 5, 8, 10, 15, 20, 30];
+
+    public int SlideshowSeconds => _settings.SlideshowSeconds;
+
+    public int SlideshowMinRating => Math.Clamp(_settings.SlideshowMinRating, 0, 5);
+
+    public TimeSpan SlideshowPhotoTime => SlideshowSession.PhotoTimeOf(_settings.SlideshowSeconds);
+
+    public void SaveSlideshow(int seconds, int minRating)
+    {
+        if (seconds == _settings.SlideshowSeconds && minRating == _settings.SlideshowMinRating)
+            return;
+        _settings.SlideshowSeconds = seconds;
+        _settings.SlideshowMinRating = minRating;
+        _settings.Save(SettingsPath);
+    }
+
+    /// <summary>
+    /// The slides for photos as they are listed (the grid's order). Private photos never get this far outside
+    /// private mode: the index leaves them out of every search.
+    /// </summary>
+    public IReadOnlyList<Slide> SlidesOf(IEnumerable<PhotoItemViewModel> items) =>
+        SlidePlaylist.Build(items.Select(i => new SlideCandidate(i.Path, i.IsVideo, i.Rating, i.Photo.Rejected,
+                                                                 StackKey: StackOf(i) is [var first, ..] ? first.Path : null,
+                                                                 IsStackBest: i.IsBestShot)),
+                            SlideshowMinRating, IsPrivateMode);
+
+    /// <summary>
+    /// The slides of an album, from its tile, without opening it: all its photos and videos in the order the album
+    /// opens in, its similar shots stacked.
+    /// </summary>
+    public async Task<IReadOnlyList<Slide>> AlbumSlidesAsync(string folder)
+    {
+        var query = new PhotoQuery { Folder = folder, Sort = _settings.PhotoSort };
+        var photos = await Task.Run(() => _index.Search(query));
+        var items = photos.Select(NewPhotoItem).ToList();
+        var stackOf = new Dictionary<PhotoItemViewModel, (string Key, bool Best)>();
+        try
+        {
+            if (items.Count > 1)
+            {
+                foreach (var (list, best) in await SimilarShotGroupsAsync(items))
+                {
+                    for (var i = 0; i < list.Count; i++)
+                        stackOf[list[i]] = (list[0].Path, i == best);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            App.Trace($"slideshow stacks: {ex.Message}");
+        }
+        return SlidePlaylist.Build(items.Select(i => new SlideCandidate(i.Path, i.IsVideo, i.Rating, i.Photo.Rejected,
+                                                                        StackKey: stackOf.TryGetValue(i, out var s) ? s.Key : null,
+                                                                        IsStackBest: stackOf.TryGetValue(i, out var b) && b.Best)),
+                                   SlideshowMinRating, IsPrivateMode);
+    }
+
+    /// <summary>What to say when a show has nothing to play.</summary>
+    public string NoSlidesText => SlideshowMinRating > 0
+        ? Tr("No photos with {0} stars or more to show. The minimum rating is set in Settings › App.", SlideshowMinRating)
+        : Tr("No photos to show: rejected photos are left out of slideshows.");
+}

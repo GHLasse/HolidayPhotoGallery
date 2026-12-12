@@ -72,6 +72,7 @@ public sealed partial class MainWindow : Window
         CompareLayer.CloseRequested += CloseCompare;
         CompareLayer.NavigateRequested += CompareNavigate;
         CompareLayer.OpenRequested += OpenFromCompare;
+        SlideshowLayer.Ended += Slideshow_Ended;
         CompareLayer.HintFor = ViewModel.QualityHintText;
         CompareLayer.IgnoreHintRequested += item => ViewModel.IgnoreQualityHintsAsync([item]);
         CompareLayer.GroupStepRequested += step => _ = StepShotGroupAsync(step);
@@ -495,6 +496,8 @@ public sealed partial class MainWindow : Window
 
     private async void Root_KeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (IsSlideshowOn)
+            return; // the slideshow has its own keys
         if (_keyMarkedByDateBox)
         {
             _keyMarkedByDateBox = false;
@@ -691,6 +694,7 @@ public sealed partial class MainWindow : Window
             ("Shift+Tab", Tr("Hide or show the side panes and the filter bar")),
             ("L", Tr("Dim the room around the photo in the viewer (press again for black)")),
             ("F11", Tr("Full screen")),
+            ("F12", Tr("Slideshow of the photos listed, or of the selected ones (Space pauses, arrows go back and on, Esc ends)")),
             ("Ctrl+E  Ctrl+F", Tr("Search")),
             ("Ctrl+Shift+F", Tr("Go to the folder of the selected photos, with them selected")),
             ("Ctrl+Shift+A", Tr("Go to the album of the selected photos, with them selected")),
@@ -2186,6 +2190,35 @@ public sealed partial class MainWindow : Window
             tipsAgain.Content = Tr("The tips will show again.");
             tipsAgain.IsEnabled = false;
         };
+        // Slideshow (AL-3): time per photo and an optional minimum rating.
+        var slideSeconds = new ComboBox { Header = Tr("Time per photo"), MinWidth = 320 };
+        foreach (var choice in MainViewModel.SlideshowSecondChoices)
+            slideSeconds.Items.Add(Tr("{0} seconds", choice));
+        slideSeconds.SelectedIndex = Math.Max(0, MainViewModel.SlideshowSecondChoices.ToList().IndexOf(
+            MainViewModel.SlideshowSecondChoices.MinBy(choice => Math.Abs(choice - ViewModel.SlideshowSeconds))));
+        var slideRating = new ComboBox { Header = Tr("Photos shown"), MinWidth = 320 };
+        slideRating.Items.Add(Tr("All photos"));
+        slideRating.Items.Add(Tr("1 star or more"));
+        for (var minStars = 2; minStars <= 5; minStars++)
+            slideRating.Items.Add(minStars == 5 ? Tr("5 stars only") : Tr("{0} stars or more", minStars));
+        slideRating.SelectedIndex = ViewModel.SlideshowMinRating;
+        var slideshow = new StackPanel
+        {
+            Spacing = 12,
+            Children =
+            {
+                new TextBlock { Text = Tr("Slideshow"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] },
+                slideSeconds,
+                slideRating,
+                new TextBlock
+                {
+                    Text = Tr("Videos play to their end. Rejected photos are never shown, and similar shots only once."),
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
+                },
+            },
+        };
+
         var gallery = new StackPanel
         {
             Spacing = 12,
@@ -2398,6 +2431,8 @@ public sealed partial class MainWindow : Window
                 {
                     gallery,
                     new Border { Height = 1, Background = ThemeBrush("DividerStrokeColorDefaultBrush") },
+                    slideshow,
+                    new Border { Height = 1, Background = ThemeBrush("DividerStrokeColorDefaultBrush") },
                     detailHeading,
                     detailGrid,
                     new Border { Height = 1, Background = ThemeBrush("DividerStrokeColorDefaultBrush") },
@@ -2552,6 +2587,7 @@ public sealed partial class MainWindow : Window
         if (defaultSort.SelectedIndex >= 0)
             ViewModel.SaveDefaultSort(defaultSort.SelectedIndex);
         ViewModel.SaveAutoAdvance(autoAdvance.IsOn);
+        ViewModel.SaveSlideshow(MainViewModel.SlideshowSecondChoices[Math.Max(0, slideSeconds.SelectedIndex)], Math.Max(0, slideRating.SelectedIndex));
         ViewModel.SaveSendWithoutGps(withoutGps.IsOn);
         ViewModel.SaveShowTips(tips.IsOn);
         // The search in the background needs the face models: ask for them now (Settings has closed), and

@@ -87,6 +87,12 @@ public sealed class LibrarySettings
     /// <summary>After a rating, flag or reject in the viewer, move on to the next photo.</summary>
     public bool AutoAdvance { get; set; }
 
+    /// <summary>How many seconds each photo is shown in a slideshow (AL-3); videos play to their end.</summary>
+    public int SlideshowSeconds { get; set; } = Slideshow.SlideshowSession.DefaultSeconds;
+
+    /// <summary>A slideshow shows only photos with at least this many stars (0: all).</summary>
+    public int SlideshowMinRating { get; set; }
+
     /// <summary>Short tips the first time a view opens, and a key hint after a command was clicked three times.</summary>
     public bool ShowTips { get; set; } = true;
 

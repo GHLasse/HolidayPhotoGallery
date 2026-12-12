@@ -1,0 +1,583 @@
+using System.Diagnostics;
+using System.Numerics;
+using Microsoft.UI.Composition;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using PhotoGallery.App.Imaging;
+using PhotoGallery.Core.Slideshow;
+using Windows.Media.Core;
+using Windows.Media.Playback;
+using Windows.Storage;
+using Windows.System;
+using static PhotoGallery.Core.Localization.Strings;
+
+namespace PhotoGallery.App.Controls;
+
+/// <summary>
+/// The full screen slideshow (AL-3). The running order (time per photo, pause, next, back, videos to their end) is
+/// Core's <see cref="SlideshowSession"/>; the changes between slides are Core's <see cref="ISlideTransition"/>s,
+/// played here as GPU animations on two layers that take turns. Later shows (the Discover page's ambient mode,
+/// story transitions, a video made from a show) reuse both, so this control only draws what they describe.
+/// <para>
+/// Keys: Space (or K) pauses and plays, Right/Page Down/D next, Left/Page Up/A back, Esc ends the show. They come in
+/// as keyboard accelerators as well as through PreviewKeyDown, like in the compare view, so they work wherever the
+/// focus ends up.
+/// </para>
+/// </summary>
+public sealed partial class SlideshowPlayer : UserControl
+{
+    private sealed class Layer(Grid root, Image image, MediaPlayerElement video, TextBlock error)
+    {
+        public Grid Root { get; } = root;
+        public Image Image { get; } = image;
+        public MediaPlayerElement Video { get; } = video;
+        public TextBlock Error { get; } = error;
+        public MediaPlayer Player { get; } = new() { AutoPlay = false, IsLoopingEnabled = false };
+
+        /// <summary>The show version the layer was filled for; events from an older fill are ignored.</summary>
+        public int Version { get; set; }
+    }
+
+    private readonly Layer _a, _b;
+    private Layer? _front;
+    private SlideshowSession? _session;
+    private bool _animations = true;
+    private int _version;
+    private uint _maxSize = 1920;
+    private readonly Dictionary<string, Task<ImageSource>> _decoded = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _ticker;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _barHider;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _transitionEnd;
+    private readonly Stopwatch _clock = new();
+    private TimeSpan _lastTick;
+    private bool _loading;
+    private bool _pointerOnBar;
+    private Action? _finishTransition;
+    private readonly List<(UIElement Element, CompositionAnimation Animation)> _running = [];
+    private VirtualKey? _keyHandledByPreview;
+
+    public SlideshowPlayer()
+    {
+        InitializeComponent();
+        _a = new Layer(LayerA, ImageA, VideoA, ErrorA);
+        _b = new Layer(LayerB, ImageB, VideoB, ErrorB);
+        foreach (var layer in new[] { _a, _b })
+        {
+            layer.Video.SetMediaPlayer(layer.Player);
+            var l = layer;
+            layer.Player.MediaEnded += (_, _) => OnUi(l, () => Apply(_session?.VideoEnded() ?? SlideStep.Stay));
+            layer.Player.MediaFailed += (_, args) => OnUi(l, () => ShowVideoFailed(l, args.ErrorMessage));
+        }
+        var queue = DispatcherQueue;
+        _ticker = queue.CreateTimer();
+        _ticker.Interval = TimeSpan.FromMilliseconds(100);
+        _ticker.Tick += (_, _) => Tick();
+        _barHider = queue.CreateTimer();
+        _barHider.Interval = TimeSpan.FromSeconds(3);
+        _barHider.IsRepeating = false;
+        _barHider.Tick += (_, _) => ShowBar(false);
+        _transitionEnd = queue.CreateTimer();
+        _transitionEnd.IsRepeating = false;
+        _transitionEnd.Tick += (_, _) => _finishTransition?.Invoke();
+        AddKeyAccelerators();
+    }
+
+    /// <summary>The show ended (Esc, the close button, or past the last slide), with the path of the last slide shown.</summary>
+    public event Action<string?>? Ended;
+
+    public bool IsPlaying => _session is { IsFinished: false };
+
+    /// <summary>
+    /// Starts a show of <paramref name="slides"/>; the window should already be full screen.
+    /// <paramref name="animations"/> is Windows' "Animation effects": off, slides change without fading.
+    /// </summary>
+    public void Play(IReadOnlyList<Slide> slides, TimeSpan photoTime, bool animations, int startAt = 0)
+    {
+        if (slides.Count == 0)
+            return;
+        StopEverything();
+        _session = new SlideshowSession(slides, photoTime, startAt);
+        _animations = animations;
+        ControlBar.OpacityTransition = animations ? new ScalarTransition { Duration = TimeSpan.FromMilliseconds(250) } : null;
+        UpdatePauseButton();
+        Visibility = Visibility.Visible;
+        Focus(FocusState.Programmatic);
+        App.Trace($"slideshow: {slides.Count} slides, {_session.PhotoTime.TotalSeconds:0} s each");
+        _clock.Restart();
+        _lastTick = TimeSpan.Zero;
+        _ticker.Start();
+        _ = ShowCurrentAsync(SlideTransitions.Opening(animations));
+        ShowBar(true); // a moment, so the controls can be found; it hides after a few seconds
+    }
+
+    /// <summary>Ends the show, fading out to black.</summary>
+    public void End() => Apply(_session?.End() ?? SlideStep.Stay);
+
+    private void Tick()
+    {
+        var now = _clock.Elapsed;
+        var elapsed = now - _lastTick;
+        _lastTick = now;
+        if (_session is null || _loading)
+            return; // a photo still being decoded doesn't lose its time
+        Apply(_session.Tick(elapsed));
+    }
+
+    private void Apply(SlideStep step)
+    {
+        switch (step)
+        {
+            case SlideStep.Moved:
+                UpdateCount();
+                _ = ShowCurrentAsync(SlideTransitions.Between(_animations));
+                break;
+            case SlideStep.Finished:
+                _ = CloseAsync();
+                break;
+        }
+    }
+
+    private async Task ShowCurrentAsync(ISlideTransition transition)
+    {
+        if (_session is not { } session)
+            return;
+        var version = ++_version;
+        var slide = session.Current;
+        UpdateCount();
+        FinishTransition(); // a step during a fade: the fade ends at once and the next starts from there
+        var layer = ReferenceEquals(_front, _a) ? _b : _a;
+        layer.Version = version;
+        ClearLayer(layer);
+        _loading = true;
+        try
+        {
+            if (slide.IsVideo)
+                await LoadVideoAsync(layer, slide, version);
+            else
+                await LoadPhotoAsync(layer, slide, version);
+        }
+        finally
+        {
+            if (version == _version)
+                _loading = false;
+        }
+        if (version != _version || _session is null)
+            return;
+        var outgoing = _front;
+        _front = layer;
+        if (slide.IsVideo && !session.IsPaused && layer.Error.Text.Length == 0)
+            layer.Player.Play();
+        RunTransition(transition, outgoing, layer, () =>
+        {
+            if (outgoing is not null && !ReferenceEquals(outgoing, _front))
+                ClearLayer(outgoing); // stops its video and lets go of its file
+        });
+        DecodeAhead(session);
+    }
+
+    private async Task LoadPhotoAsync(Layer layer, Slide slide, int version)
+    {
+        try
+        {
+            var source = await Decoded(slide.Path);
+            if (version == _version)
+                layer.Image.Source = source; // a decode stepped past must not land on the layer the next one uses
+        }
+        catch (Exception ex)
+        {
+            if (version == _version)
+                layer.Error.Text = Tr("This photo cannot be shown. {0}", ex.Message);
+        }
+    }
+
+    private async Task LoadVideoAsync(Layer layer, Slide slide, int version)
+    {
+        try
+        {
+            // The file is opened off the UI thread (see ImageLoader on why).
+            var file = await Task.Run(async () => await StorageFile.GetFileFromPathAsync(slide.Path));
+            if (version != _version)
+                return;
+            var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            void Opened(MediaPlayer sender, object args) => opened.TrySetResult();
+            void Failed(MediaPlayer sender, MediaPlayerFailedEventArgs args) => opened.TrySetResult();
+            layer.Player.MediaOpened += Opened;
+            layer.Player.MediaFailed += Failed;
+            try
+            {
+                layer.Player.Source = MediaSource.CreateFromStorageFile(file);
+                layer.Video.Visibility = Visibility.Visible;
+                // The fade starts once the first frame can show; a slow file doesn't hold the show for long.
+                await Task.WhenAny(opened.Task, Task.Delay(TimeSpan.FromSeconds(5)));
+            }
+            finally
+            {
+                layer.Player.MediaOpened -= Opened;
+                layer.Player.MediaFailed -= Failed;
+            }
+        }
+        catch (Exception ex)
+        {
+            if (version == _version)
+                ShowVideoFailed(layer, ex.Message);
+        }
+    }
+
+    private void ShowVideoFailed(Layer layer, string message)
+    {
+        layer.Error.Text = Tr("This video cannot be played. {0}", message);
+        layer.Video.Visibility = Visibility.Collapsed;
+        if (ReferenceEquals(layer, _front) || layer.Version == _version)
+            _session?.VideoFailed(); // it stays for the time per photo, with the message
+    }
+
+    private Task<ImageSource> Decoded(string path)
+    {
+        if (!_decoded.TryGetValue(path, out var task) || task.IsFaulted)
+            _decoded[path] = task = ImageLoader.DecodeAsync(path, _maxSize);
+        return task;
+    }
+
+    // The next two photos are decoded while this one shows, so each is ready when its time comes; the ones left
+    // behind are let go of (only the one before stays, for Back).
+    private void DecodeAhead(SlideshowSession session)
+    {
+        var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = Math.Max(0, session.Index - 1); i <= Math.Min(session.Slides.Count - 1, session.Index + 2); i++)
+        {
+            if (!session.Slides[i].IsVideo)
+                keep.Add(session.Slides[i].Path);
+        }
+        foreach (var path in _decoded.Keys.Where(p => !keep.Contains(p)).ToList())
+            _decoded.Remove(path);
+        foreach (var path in keep)
+            _ = Decoded(path);
+    }
+
+    // ---- Transitions ----
+
+    private void RunTransition(ISlideTransition transition, Layer? outgoing, Layer? incoming, Action? done)
+    {
+        FinishTransition();
+        if (outgoing is not null)
+            Canvas.SetZIndex(outgoing.Root, 1);
+        if (incoming is not null)
+            Canvas.SetZIndex(incoming.Root, 2);
+        var frames = SlideTransitions.Sample(transition);
+        var last = frames[^1].Frame;
+        void Finish()
+        {
+            _finishTransition = null;
+            _transitionEnd.Stop();
+            if (outgoing is not null)
+                SetFrame(outgoing.Root, last.Outgoing, stop: true);
+            if (incoming is not null)
+                SetFrame(incoming.Root, last.Incoming, stop: true);
+            done?.Invoke();
+        }
+        if (transition.Duration <= TimeSpan.Zero || frames.Count < 2)
+        {
+            Finish();
+            return;
+        }
+        try
+        {
+            var compositor = Microsoft.UI.Xaml.Media.CompositionTarget.GetCompositorForCurrentThread();
+            if (outgoing is not null)
+                Animate(compositor, outgoing.Root, frames.Select(f => (f.T, f.Frame.Outgoing)).ToList(), transition.Duration);
+            if (incoming is not null)
+                Animate(compositor, incoming.Root, frames.Select(f => (f.T, f.Frame.Incoming)).ToList(), transition.Duration);
+        }
+        catch (Exception ex)
+        {
+            App.Trace($"slideshow transition {transition.Key}: {ex.Message}");
+            Finish();
+            return;
+        }
+        _finishTransition = Finish;
+        _transitionEnd.Interval = transition.Duration + TimeSpan.FromMilliseconds(50);
+        _transitionEnd.Start();
+    }
+
+    /// <summary>A transition under way ends at once, at its last frame.</summary>
+    private void FinishTransition() => _finishTransition?.Invoke();
+
+    // The frames become keyframes with straight lines between them, so the curve is Core's, not the compositor's.
+    // Scale and movement are only animated when the transition uses them (the fade doesn't).
+    private void Animate(Compositor compositor, UIElement element, IReadOnlyList<(double T, LayerFrame Frame)> frames, TimeSpan duration)
+    {
+        var linear = compositor.CreateLinearEasingFunction();
+        SetFrame(element, frames[0].Frame, stop: true);
+        var opacity = compositor.CreateScalarKeyFrameAnimation();
+        opacity.Target = "Opacity";
+        opacity.Duration = duration;
+        foreach (var (t, f) in frames)
+            opacity.InsertKeyFrame((float)t, (float)f.Opacity, linear);
+        Start(element, opacity);
+        if (frames.Any(f => f.Frame.Scale != 1))
+        {
+            var scale = compositor.CreateVector3KeyFrameAnimation();
+            scale.Target = "Scale";
+            scale.Duration = duration;
+            foreach (var (t, f) in frames)
+                scale.InsertKeyFrame((float)t, new Vector3((float)f.Scale, (float)f.Scale, 1), linear);
+            Start(element, scale);
+        }
+        if (frames.Any(f => f.Frame.OffsetX != 0 || f.Frame.OffsetY != 0) && element is FrameworkElement fe)
+        {
+            var move = compositor.CreateVector3KeyFrameAnimation();
+            move.Target = "Translation";
+            move.Duration = duration;
+            foreach (var (t, f) in frames)
+                move.InsertKeyFrame((float)t, new Vector3((float)(f.OffsetX * fe.ActualWidth), (float)(f.OffsetY * fe.ActualHeight), 0), linear);
+            Start(element, move);
+        }
+    }
+
+    private void Start(UIElement element, CompositionAnimation animation)
+    {
+        element.StartAnimation(animation);
+        _running.Add((element, animation));
+    }
+
+    // Stops the element's animations, so the values set next hold (an animation running would win over them).
+    private void SetFrame(UIElement element, LayerFrame frame, bool stop)
+    {
+        if (stop)
+        {
+            foreach (var running in _running.Where(r => ReferenceEquals(r.Element, element)).ToList())
+            {
+                try
+                {
+                    element.StopAnimation(running.Animation);
+                }
+                catch (Exception ex)
+                {
+                    App.Trace($"slideshow stop animation: {ex.Message}");
+                }
+                _running.Remove(running);
+            }
+        }
+        element.Opacity = frame.Opacity;
+        element.Scale = new Vector3((float)frame.Scale, (float)frame.Scale, 1);
+        var size = (element as FrameworkElement)?.ActualSize ?? Vector2.Zero;
+        element.Translation = new Vector3((float)(frame.OffsetX * size.X), (float)(frame.OffsetY * size.Y), 0);
+    }
+
+    private void Root_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        var center = new Vector3((float)e.NewSize.Width / 2, (float)e.NewSize.Height / 2, 0);
+        LayerA.CenterPoint = center;
+        LayerB.CenterPoint = center;
+        // Photos are decoded at the screen's size, not the camera's.
+        var scale = XamlRoot?.RasterizationScale ?? 1.0;
+        _maxSize = (uint)Math.Clamp(Math.Max(e.NewSize.Width, e.NewSize.Height) * scale, 800, 4096);
+    }
+
+    // ---- Ending ----
+
+    private async Task CloseAsync()
+    {
+        var version = ++_version;
+        var last = _session?.Current.Path;
+        _ticker.Stop();
+        ShowBar(false);
+        var closing = SlideTransitions.Closing(_animations);
+        if (_front is { } front && closing.Duration > TimeSpan.Zero)
+        {
+            front.Player.Pause();
+            var faded = new TaskCompletionSource();
+            RunTransition(closing, front, null, () => faded.TrySetResult());
+            await faded.Task;
+            if (version != _version)
+                return; // a new show started meanwhile
+        }
+        StopEverything();
+        Visibility = Visibility.Collapsed;
+        Ended?.Invoke(last);
+    }
+
+    private void StopEverything()
+    {
+        FinishTransition();
+        _ticker.Stop();
+        _barHider.Stop();
+        ClearLayer(_a);
+        ClearLayer(_b);
+        LayerA.Opacity = 0;
+        LayerB.Opacity = 0;
+        _front = null;
+        _decoded.Clear();
+        _session = null;
+        _loading = false;
+        ControlBar.Opacity = 0;
+        ControlBar.IsHitTestVisible = false;
+    }
+
+    private static void ClearLayer(Layer layer)
+    {
+        layer.Player.Pause();
+        if (layer.Player.Source is MediaSource source)
+        {
+            layer.Player.Source = null;
+            source.Dispose();
+        }
+        layer.Video.Visibility = Visibility.Collapsed;
+        layer.Image.Source = null;
+        layer.Error.Text = "";
+    }
+
+    // ---- Controls ----
+
+    private void TogglePause()
+    {
+        if (_session is not { } session)
+            return;
+        session.TogglePause();
+        if (_front is { } front && session.Current.IsVideo && front.Player.Source is not null)
+        {
+            if (session.IsPaused)
+                front.Player.Pause();
+            else
+                front.Player.Play();
+        }
+        UpdatePauseButton();
+        ShowBar(true);
+    }
+
+    private void UpdatePauseButton()
+    {
+        var paused = _session?.IsPaused ?? false;
+        PauseIcon.Glyph = paused ? "" : "";
+        AutomationProperties.SetName(PauseButton, paused ? Tr("Play") : Tr("Pause"));
+    }
+
+    private void UpdateCount()
+    {
+        if (_session is { } session)
+            CountText.Text = Tr("{0} of {1}", session.Index + 1, session.Slides.Count);
+    }
+
+    private void ShowBar(bool show)
+    {
+        _barHider.Stop();
+        ControlBar.Opacity = show ? 1 : 0;
+        ControlBar.IsHitTestVisible = show;
+        // It stays while paused or under the mouse.
+        if (show && _session is { IsPaused: false } && !_pointerOnBar)
+            _barHider.Start();
+    }
+
+    private Windows.Foundation.Point? _lastPointer;
+
+    private void Root_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        // A pointer that didn't move (Windows sends one when the layout changes) doesn't bring the controls up.
+        var at = e.GetCurrentPoint(this).Position;
+        if (_lastPointer is { } was && Math.Abs(was.X - at.X) < 2 && Math.Abs(was.Y - at.Y) < 2)
+            return;
+        _lastPointer = at;
+        if (IsPlaying)
+            ShowBar(true);
+    }
+
+    private void ControlBar_PointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        _pointerOnBar = true;
+        _barHider.Stop();
+    }
+
+    private void ControlBar_PointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        _pointerOnBar = false;
+        ShowBar(ControlBar.Opacity > 0);
+    }
+
+    // The buttons take no focus (IsTabStop off), so Space always pauses rather than pressing the last one clicked.
+    private void Back_Click(object sender, RoutedEventArgs e) => Apply(_session?.Back() ?? SlideStep.Stay);
+
+    private void Next_Click(object sender, RoutedEventArgs e) => Apply(_session?.Next() ?? SlideStep.Stay);
+
+    private void Pause_Click(object sender, RoutedEventArgs e) => TogglePause();
+
+    private void Close_Click(object sender, RoutedEventArgs e) => End();
+
+    // ---- Keys ----
+
+    private static readonly VirtualKey[] Keys =
+    [
+        VirtualKey.Escape, VirtualKey.Space, VirtualKey.K, VirtualKey.Left, VirtualKey.Right, VirtualKey.PageUp,
+        VirtualKey.PageDown, VirtualKey.A, VirtualKey.D, VirtualKey.Up, VirtualKey.Down,
+    ];
+
+    private void AddKeyAccelerators()
+    {
+        KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
+        foreach (var key in Keys)
+        {
+            var accelerator = new KeyboardAccelerator { Key = key, Modifiers = VirtualKeyModifiers.None };
+            accelerator.Invoked += (_, args) =>
+            {
+                if (Visibility != Visibility.Visible)
+                    return;
+                args.Handled = true;
+                if (_keyHandledByPreview == key)
+                    return;
+                HandleKey(key);
+            };
+            KeyboardAccelerators.Add(accelerator);
+        }
+    }
+
+    private void Root_PreviewKeyDown(object sender, KeyRoutedEventArgs e) => PreviewKey(e);
+
+    /// <summary>
+    /// A key pressed while the show runs, from the window's PreviewKeyDown (wherever the focus is) or the show's own.
+    /// Every key is taken, so the gallery underneath gets none.
+    /// </summary>
+    public void PreviewKey(KeyRoutedEventArgs e)
+    {
+        if (e.Handled)
+            return;
+        _keyHandledByPreview = null;
+        if (Visibility != Visibility.Visible)
+            return;
+        e.Handled = true; // the gallery underneath gets no keys while the show runs
+        if (Array.IndexOf(Keys, e.Key) < 0)
+            return;
+        _keyHandledByPreview = e.Key;
+        HandleKey(e.Key);
+    }
+
+    private void HandleKey(VirtualKey key)
+    {
+        switch (key)
+        {
+            case VirtualKey.Escape:
+                End();
+                break;
+            case VirtualKey.Space or VirtualKey.K:
+                TogglePause();
+                break;
+            case VirtualKey.Right or VirtualKey.PageDown or VirtualKey.D or VirtualKey.Down:
+                Apply(_session?.Next() ?? SlideStep.Stay);
+                break;
+            case VirtualKey.Left or VirtualKey.PageUp or VirtualKey.A or VirtualKey.Up:
+                Apply(_session?.Back() ?? SlideStep.Stay);
+                break;
+        }
+    }
+
+    private void OnUi(Layer layer, Action action)
+    {
+        var version = layer.Version;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (layer.Version == version && version == _version && Visibility == Visibility.Visible)
+                action();
+        });
+    }
+}

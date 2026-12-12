@@ -1,0 +1,111 @@
+namespace PhotoGallery.Core.Slideshow;
+
+/// <summary>What a slideshow did after a tick or a key.</summary>
+public enum SlideStep
+{
+    /// <summary>The same slide stays on show.</summary>
+    Stay,
+
+    /// <summary>Another slide is to be shown (<see cref="SlideshowSession.Current"/>).</summary>
+    Moved,
+
+    /// <summary>The show is over: it ran past its last slide, or was ended.</summary>
+    Finished,
+}
+
+/// <summary>
+/// The running order of a slideshow (AL-3), without any screen: which slide is on show, how long it has been, and
+/// what pause, next and back do. The app feeds it the time that passes and the end of each video; a video made
+/// from a show later (export) can feed it frame times in the same way, so both run the same show.
+/// <para>
+/// A photo stays for <see cref="PhotoTime"/>; a video plays to its end (<see cref="VideoEnded"/>), and one that
+/// can't be played counts as a photo (<see cref="VideoFailed"/>). Paused, the time stands still; next and back
+/// still move and the show stays paused. Back on the first slide shows it again from the start. After the last
+/// slide the show is finished.
+/// </para>
+/// </summary>
+public sealed class SlideshowSession
+{
+    public const int MinSeconds = 1, MaxSeconds = 60, DefaultSeconds = 5;
+
+    private TimeSpan _shown;
+    private bool _videoFailed;
+
+    public SlideshowSession(IReadOnlyList<Slide> slides, TimeSpan photoTime, int startAt = 0)
+    {
+        if (slides.Count == 0)
+            throw new ArgumentException("A slideshow needs at least one slide.", nameof(slides));
+        Slides = slides;
+        PhotoTime = PhotoTimeOf((int)Math.Round(photoTime.TotalSeconds));
+        Index = Math.Clamp(startAt, 0, slides.Count - 1);
+    }
+
+    /// <summary>The time per photo for a number of seconds from the settings, kept between 1 and 60 seconds.</summary>
+    public static TimeSpan PhotoTimeOf(int seconds) => TimeSpan.FromSeconds(Math.Clamp(seconds, MinSeconds, MaxSeconds));
+
+    public IReadOnlyList<Slide> Slides { get; }
+
+    public TimeSpan PhotoTime { get; }
+
+    public int Index { get; private set; }
+
+    public Slide Current => Slides[Index];
+
+    public bool IsPaused { get; private set; }
+
+    public bool IsFinished { get; private set; }
+
+    /// <summary>Whether the slide on show waits for its video to end rather than for the time per photo.</summary>
+    public bool WaitsForVideo => Current.IsVideo && !_videoFailed;
+
+    /// <summary>How far the photo on show is through its time, 0 to 1 (0 for a video playing).</summary>
+    public double Progress => WaitsForVideo ? 0 : Math.Clamp(_shown / PhotoTime, 0, 1);
+
+    /// <summary>Time passed while the slide was on show (e.g. since the last tick).</summary>
+    public SlideStep Tick(TimeSpan elapsed)
+    {
+        if (IsFinished || IsPaused || WaitsForVideo || elapsed <= TimeSpan.Zero)
+            return SlideStep.Stay;
+        _shown += elapsed;
+        return _shown >= PhotoTime ? MoveTo(Index + 1) : SlideStep.Stay;
+    }
+
+    /// <summary>The video on show played to its end.</summary>
+    public SlideStep VideoEnded() => !IsFinished && Current.IsVideo ? MoveTo(Index + 1) : SlideStep.Stay;
+
+    /// <summary>The video on show can't be played: it stays for the time per photo, like a photo.</summary>
+    public void VideoFailed()
+    {
+        if (Current.IsVideo)
+            _videoFailed = true;
+    }
+
+    public SlideStep Next() => IsFinished ? SlideStep.Stay : MoveTo(Index + 1);
+
+    public SlideStep Back() => IsFinished ? SlideStep.Stay : MoveTo(Math.Max(0, Index - 1));
+
+    public void TogglePause() => IsPaused = !IsPaused && !IsFinished;
+
+    public void Pause() => IsPaused = !IsFinished;
+
+    public void Resume() => IsPaused = false;
+
+    public SlideStep End()
+    {
+        if (IsFinished)
+            return SlideStep.Stay;
+        IsFinished = true;
+        IsPaused = false;
+        return SlideStep.Finished;
+    }
+
+    private SlideStep MoveTo(int index)
+    {
+        if (index >= Slides.Count)
+            return End();
+        Index = index;
+        _shown = TimeSpan.Zero;
+        _videoFailed = false;
+        return SlideStep.Moved;
+    }
+}

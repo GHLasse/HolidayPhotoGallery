@@ -1,0 +1,86 @@
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using PhotoGallery.App.ViewModels;
+using PhotoGallery.Core.Slideshow;
+
+namespace PhotoGallery.App;
+
+/// <summary>
+/// Slideshows (AL-3): the play button on an album tile, in the header of an open album or the photos found, and
+/// the selection (F12, the right-click menu, Ctrl+K). The show runs full screen in <see cref="Controls.SlideshowPlayer"/>;
+/// afterwards the window goes back to how it was, with the last photo shown selected in the grid.
+/// </summary>
+public sealed partial class MainWindow
+{
+    private AppWindowPresenterKind? _presenterBeforeSlideshow;
+
+    private bool IsSlideshowOn => SlideshowLayer.Visibility == Visibility.Visible;
+
+    /// <summary>Plays the selection when two or more photos are selected, else every photo listed.</summary>
+    private void PlaySlideshow()
+    {
+        var selected = SelectedPhotos;
+        var items = selected.Count > 1
+            ? ViewModel.Photos.Where(new HashSet<PhotoItemViewModel>(selected).Contains).ToList() // in the grid's order
+            : ViewModel.Photos.ToList();
+        StartSlideshow(ViewModel.SlidesOf(items));
+    }
+
+    private async Task PlayAlbumAsync(AlbumViewModel album)
+    {
+        try
+        {
+            StartSlideshow(await ViewModel.AlbumSlidesAsync(album.Folder));
+        }
+        catch (Exception ex)
+        {
+            App.Trace($"album slideshow: {ex.Message}");
+            ViewModel.Warn(ex.Message);
+        }
+    }
+
+    private void StartSlideshow(IReadOnlyList<Slide> slides)
+    {
+        if (IsSlideshowOn)
+            return;
+        if (slides.Count == 0)
+        {
+            ViewModel.Inform(ViewModel.NoSlidesText);
+            return;
+        }
+        if (IsViewerOpen)
+            CloseViewer();
+        _presenterBeforeSlideshow = AppWindow.Presenter.Kind;
+        if (AppWindow.Presenter.Kind != AppWindowPresenterKind.FullScreen)
+            AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
+        Native.KeepScreenOn.Set(true);
+        SlideshowLayer.Play(slides, ViewModel.SlideshowPhotoTime, s_animations);
+    }
+
+    private void Slideshow_Ended(string? lastPath)
+    {
+        Native.KeepScreenOn.Set(false);
+        if (_presenterBeforeSlideshow is { } before && before != AppWindowPresenterKind.FullScreen &&
+            AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen)
+        {
+            AppWindow.SetPresenter(before);
+        }
+        _presenterBeforeSlideshow = null;
+        // Back where the show ended: the last photo shown is selected, when it is in the grid.
+        if (lastPath is not null && !ViewModel.IsAlbumView &&
+            ViewModel.Photos.FirstOrDefault(p => string.Equals(p.Path, lastPath, StringComparison.OrdinalIgnoreCase)) is { } item)
+        {
+            PhotoGrid.SelectedItem = item;
+            PhotoGrid.ScrollIntoView(item);
+        }
+        PhotoGrid.Focus(FocusState.Programmatic);
+    }
+
+    private void PlaySlideshow_Click(object sender, RoutedEventArgs e) => PlaySlideshow();
+
+    private async void PlayAlbum_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is AlbumViewModel album)
+            await PlayAlbumAsync(album);
+    }
+}
