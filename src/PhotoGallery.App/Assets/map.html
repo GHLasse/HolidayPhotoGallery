@@ -107,8 +107,8 @@
 //                 {type:"style", accent, onAccent, dark} (dark: the night map and dark controls)
 //                 {type:"insets", top, left, bottom, animate} (pixels of the map the app's floating controls or its clip cover;
 //                 animate: glide there)
-//                 {type:"anchor"} (the next resize keeps the bottom right corner still; a fit soon after only if needed,
-//                 and a fit asked for before that resize is checked again once it has happened)
+//                 {type:"anchor"} (the next resize keeps the bottom right corner still; a move has begun: fits asked for
+//                 now wait for its settle)
 //                 {type:"settle"} (a move between the pane and the Map page has ended: the selected photos are brought
 //                 back into sight if the move left them out of it)
 //                 {type:"estimates", points:[{lat,lon,name}]} (red dots where photos without GPS probably were, G-3)
@@ -236,14 +236,30 @@ function start() {
   // When the app grows or shrinks the map between the side pane and the Map page ({type:"anchor"} first), what is in
   // the bottom right corner (the part both places share) stays put instead of the centre, and the vector map is
   // drawn at its new size straight away rather than a frame later (an empty frame looked like a stutter).
-  // A fit asked for before that resize (the app's messages arrive before the page learns its new size) is checked
-  // again after it: the corner kept still can push the selected photos out of the smaller map (Lasse 2026-11-08).
-  let anchorNext = false, gentleUntil = 0, fitAfterResize = false;
+  // A fit asked for while the map moves (the app's messages arrive before the page learns its new size, and the clip
+  // still covers most of it) waits until the move has ended ({type:"settle"}): first the photos or grid slide away and
+  // the map grows, then it fits its new space in one smooth motion (Lasse 2026-11-07/12-11). Fitting at once, on the
+  // old size with the clip counted as covered, made the map jump at the start of the move.
+  let anchorNext = false, gentleUntil = 0, moving = false, pendingFit = null, pendingTimer = 0;
+  const isMoving = () => moving && Date.now() < gentleUntil;
+  function deferFit(kind) {
+    if (pendingFit !== "all") pendingFit = kind;
+    clearTimeout(pendingTimer);
+    // A move that never reports its end still fits once the gentle time is over.
+    pendingTimer = setTimeout(endMove, Math.max(0, gentleUntil - Date.now()) + 50);
+  }
+  function endMove() {
+    clearTimeout(pendingTimer);
+    moving = false;
+    const kind = pendingFit;
+    pendingFit = null;
+    if (kind === "all") fitAll();
+    else fitSelection(true); // the move always ends with the selected photos in sight
+  }
   map.on("resize", e => {
     if (anchorNext && Date.now() < gentleUntil) {
       anchorNext = false;
       map.panBy([(e.oldSize.x - e.newSize.x) / 2, (e.oldSize.y - e.newSize.y) / 2], { animate: false });
-      if (fitAfterResize) { fitAfterResize = false; fitSelection(true); }
     }
     if (base.layer && base.gl) {
       try { base.layer._update(); base.gl.redraw(); } catch (err) { }
@@ -511,7 +527,10 @@ function start() {
   // The button under zoom out: the selected photos back in view, or all the photos when none is selected.
   function showSelectedOrAll() {
     if ([...selected].some(p => markers.has(p))) fitSelection(false);
-    else if (markers.size) map.fitBounds(L.latLngBounds([...markers.values()].map(x => x.getLatLng())), { ...pad(), maxZoom: 12 });
+    else fitAll();
+  }
+  function fitAll() {
+    if (markers.size) map.fitBounds(L.latLngBounds([...markers.values()].map(x => x.getLatLng())), { ...pad(), maxZoom: 12 });
   }
   const centreButton = L.DomUtil.create("a", "leaflet-control-centre", map.zoomControl.getContainer());
   centreButton.href = "#";
@@ -614,15 +633,17 @@ function start() {
         }
         restyle();
         titleCentreButton();
-        if (m.fitAll && markers.size)
-          map.fitBounds(L.latLngBounds([...markers.values()].map(x => x.getLatLng())), { ...pad(), maxZoom: 12 });
+        if (m.fitAll && markers.size) {
+          if (isMoving()) deferFit("all");
+          else fitAll();
+        }
       } else if (m.type === "selection") {
         selected = new Set(m.paths);
         restyle();
         titleCentreButton();
         if (m.fit) {
-          fitSelection(false);
-          if (anchorNext && Date.now() < gentleUntil) fitAfterResize = true;
+          if (isMoving()) deferFit("selection");
+          else fitSelection(false);
         }
       } else if (m.type === "pin") {
         setPin(m.lat, m.lon, false);
@@ -660,10 +681,10 @@ function start() {
         if (dark !== !!m.dark) { dark = !!m.dark; paintNight(); }
       } else if (m.type === "anchor") {
         anchorNext = true;
-        fitAfterResize = false;
+        moving = true;
         gentleUntil = Date.now() + 1500;
       } else if (m.type === "settle") {
-        fitSelection(true);
+        endMove();
       } else if (m.type === "insets") {
         // animate: the controls glide to their new places with the app's own (its Morph); otherwise they jump.
         const root = document.documentElement;

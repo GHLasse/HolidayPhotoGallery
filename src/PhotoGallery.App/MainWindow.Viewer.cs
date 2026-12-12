@@ -455,11 +455,40 @@ public sealed partial class MainWindow
     /// </summary>
     private void ViewerLayer_SizeChanged(object sender, SizeChangedEventArgs e) => ClipViewerLayer();
 
-    private void ClipViewerLayer() =>
+    private void ClipViewerLayer()
+    {
+        // While the photo glides beside a pane that slides in or out it may reach past the viewer's new edge: cut off
+        // there it jumped instead of sliding (Lasse 2026-12-11). The pane slides over it; the clip comes back after.
+        if (Environment.TickCount64 < _viewerClipHeldUntil)
+        {
+            ViewerLayer.Clip = null;
+            return;
+        }
         ViewerLayer.Clip = new RectangleGeometry
         {
             Rect = new Windows.Foundation.Rect(0, 0, Math.Max(0, ViewerLayer.ActualWidth), Math.Max(0, ViewerLayer.ActualHeight)),
         };
+    }
+
+    private long _viewerClipHeldUntil;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _viewerClipTimer;
+
+    /// <summary>No clip on the viewer while the photo, bars and filmstrip glide (MorphFollowers); back once they're done.</summary>
+    private void HoldViewerClip()
+    {
+        var ms = MorphMs + 100;
+        _viewerClipHeldUntil = Environment.TickCount64 + ms;
+        ViewerLayer.Clip = null;
+        if (_viewerClipTimer is null)
+        {
+            _viewerClipTimer = DispatcherQueue.CreateTimer();
+            _viewerClipTimer.IsRepeating = false;
+            _viewerClipTimer.Tick += (_, _) => ClipViewerLayer();
+        }
+        _viewerClipTimer.Stop();
+        _viewerClipTimer.Interval = TimeSpan.FromMilliseconds(ms + 20);
+        _viewerClipTimer.Start();
+    }
 
     // ---- Lights out ----
 
