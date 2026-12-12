@@ -343,6 +343,17 @@ public sealed partial class MainWindow
         PeopleLoadingRing.IsActive = loading;
         PeopleEmptyHint.Visibility = people.Count == 0 && ViewModel.HasLoaded ? Visibility.Visible : Visibility.Collapsed;
 
+        // The third view (DS-3): who appears together, as a graph instead of the cards.
+        var graph = ViewModel.PeopleSortIndex == 2 && people.Count > 0;
+        PeopleGraphHost.Visibility = graph ? Visibility.Visible : Visibility.Collapsed;
+        PeopleScroll.Visibility = graph ? Visibility.Collapsed : Visibility.Visible;
+        if (graph)
+        {
+            PeopleCards.Children.Clear();
+            await ShowPeopleGraphAsync();
+            return;
+        }
+
         // The cards come at once and the faces fill in one after another, in the page's order: a face not
         // found here (e.g. tagged in Windows Live Photo Gallery) is cut from its photo, which takes a moment.
         PeopleCards.Children.Clear();
@@ -398,7 +409,9 @@ public sealed partial class MainWindow
     // Enter on the People page opens the first person found; on the Map page it finds the place.
     private void SearchBox_QuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs e)
     {
-        if (_workspace == Workspace.People &&
+        if (_workspace == Workspace.People && IsPeopleGraphShown)
+            FocusFirstInGraph(_peopleQuery);
+        else if (_workspace == Workspace.People &&
             PeopleCards.Children.OfType<Button>().FirstOrDefault(b => b.Visibility == Visibility.Visible) is { } card)
             (card.Tag as Action)?.Invoke();
         else if (_workspace == Workspace.Map)
@@ -494,6 +507,7 @@ public sealed partial class MainWindow
         var none = shown == 0 && query.Length > 0 && PeopleCards.Children.Count > 0;
         PeopleNoMatch.Text = none ? Tr("Nobody whose name starts with “{0}”.", query) : "";
         PeopleNoMatch.Visibility = none ? Visibility.Visible : Visibility.Collapsed;
+        _peopleGraphView?.Highlight(query);
     }
 
     /// <param name="waiting">Takes the faces still to load, to be filled in after the cards are shown.</param>

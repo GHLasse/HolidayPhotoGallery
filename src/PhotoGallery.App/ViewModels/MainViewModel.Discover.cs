@@ -48,7 +48,9 @@ public sealed partial class MainViewModel
             return (all, spans);
         });
         var stackOf = await HighlightStacksAsync(photos.Where(p => Highlights.IsHighlight(p, minRating)).ToList());
-        var set = await Task.Run(() => Highlights.Build(photos, today, minRating, p => stackOf.GetValueOrDefault(p.Path), albums));
+        var hidden = HiddenPeople;
+        var set = await Task.Run(() => Highlights.Build(photos, today, minRating, p => stackOf.GetValueOrDefault(p.Path), albums,
+                                                        hiddenPeople: hidden));
         (_highlights, _highlightsKey) = (set, key);
         return set;
     }

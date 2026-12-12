@@ -67,13 +67,13 @@ public sealed partial class MainViewModel
         }
     }
 
-    /// <summary>The People view's order (X-1): 0 most photos first, 1 by name; kept in the settings.</summary>
+    /// <summary>The People view's order (X-1): 0 most photos first, 1 by name, 2 the graph of who appears together (DS-3); kept in the settings.</summary>
     public int PeopleSortIndex
     {
-        get => _settings.PeopleSort == "name" ? 1 : 0;
+        get => _settings.PeopleSort switch { "name" => 1, "graph" => 2, _ => 0 };
         set
         {
-            var key = value == 1 ? "name" : "count";
+            var key = value switch { 1 => "name", 2 => "graph", _ => "count" };
             if (key == _settings.PeopleSort)
                 return;
             _settings.PeopleSort = key;
