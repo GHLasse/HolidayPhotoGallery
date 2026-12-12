@@ -137,9 +137,10 @@ public static class PeopleGraph
         }
 
         var pairs = new Dictionary<(string, string), PairWork>();
+        static (string, string) Key(string a, string b) => string.CompareOrdinal(a, b) < 0 ? (a, b) : (b, a);
         PairWork Pair(string a, string b)
         {
-            var key = string.CompareOrdinal(a, b) < 0 ? (a, b) : (b, a);
+            var key = Key(a, b);
             if (!pairs.TryGetValue(key, out var work))
                 pairs[key] = work = new PairWork();
             return work;
@@ -172,21 +173,27 @@ public static class PeopleGraph
             if (everyone.Length < 2)
                 continue;
             var weight = NearbyWeight * GroupWeight(everyone.Length);
+            // The pairs already in one photo of this moment: counted as together, not again as near each other.
+            var together = new HashSet<(string, string)>();
+            foreach (var (_, names) in moment)
+            {
+                for (var i = 0; i < names.Length; i++)
+                {
+                    for (var j = i + 1; j < names.Length; j++)
+                        together.Add(Key(names[i], names[j]));
+                }
+            }
             for (var i = 0; i < everyone.Length; i++)
             {
                 for (var j = i + 1; j < everyone.Length; j++)
                 {
-                    var (a, b) = (everyone[i], everyone[j]);
-                    if (moment.Any(m => m.Names.Contains(a) && m.Names.Contains(b)))
-                        continue; // already counted as a photo together
-                    var work = Pair(a, b);
+                    var key = Key(everyone[i], everyone[j]);
+                    if (together.Contains(key))
+                        continue;
+                    var work = Pair(key.Item1, key.Item2);
                     work.Nearby++;
                     work.NearbyStrength += weight;
-                    foreach (var (photo, names) in moment)
-                    {
-                        if (names.Contains(a) || names.Contains(b))
-                            work.NearbyPhotos.Add(photo);
-                    }
+                    work.Moments.Add(moment); // its photos are picked out only when asked for
                 }
             }
         }
@@ -200,9 +207,8 @@ public static class PeopleGraph
                                     p.Value.Stacks.Count,
                                     p.Value.Nearby,
                                     Math.Round(p.Value.Stacks.Values.Sum() + p.Value.NearbyStrength, 6),
-                                    Highlights.BestFirst(p.Value.Together),
-                                    p.Value.NearbyPhotos.Distinct(ReferenceEqualityComparer.Instance).Cast<IndexedPhoto>()
-                                                        .OrderBy(x => x.DateTaken!.Value.Local).ToList()))
+                                    new LazyPhotos(() => Highlights.BestFirst(p.Value.Together)),
+                                    new LazyPhotos(() => NearbyPhotosOf(p.Key.Item1, p.Key.Item2, p.Value.Moments))))
                         .OrderByDescending(t => t.Strength)
                         .ThenBy(t => t.A, StringComparer.CurrentCultureIgnoreCase)
                         .ThenBy(t => t.B, StringComparer.CurrentCultureIgnoreCase)
@@ -269,12 +275,30 @@ public static class PeopleGraph
         };
     }
 
+    private static List<IndexedPhoto> NearbyPhotosOf(string a, string b, List<List<(IndexedPhoto Photo, string[] Names)>> moments) =>
+        moments.SelectMany(m => m)
+               .Where(m => m.Names.Contains(a) || m.Names.Contains(b))
+               .Select(m => m.Photo)
+               .Distinct(ReferenceEqualityComparer.Instance).Cast<IndexedPhoto>()
+               .OrderBy(x => x.DateTaken!.Value.Local)
+               .ToList();
+
+    /// <summary>A list worked out the first time it is read: most ties' photos are never looked at.</summary>
+    private sealed class LazyPhotos(Func<List<IndexedPhoto>> make) : IReadOnlyList<IndexedPhoto>
+    {
+        private readonly Lazy<List<IndexedPhoto>> _list = new(make);
+        public IndexedPhoto this[int index] => _list.Value[index];
+        public int Count => _list.Value.Count;
+        public IEnumerator<IndexedPhoto> GetEnumerator() => _list.Value.GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
     private sealed class PairWork
     {
         public readonly Dictionary<string, double> Stacks = new(StringComparer.OrdinalIgnoreCase);
         public readonly List<IndexedPhoto> Together = [];
         public int Nearby;
         public double NearbyStrength;
-        public readonly List<IndexedPhoto> NearbyPhotos = [];
+        public readonly List<List<(IndexedPhoto Photo, string[] Names)>> Moments = [];
     }
 }
