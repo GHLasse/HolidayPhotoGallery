@@ -197,7 +197,7 @@ public sealed partial class MapPanel : UserControl
     // The Map options menu: the page keeps the choices (and remembers them) and tells back what it shows.
     private void MapMode_Click(object sender, RoutedEventArgs e)
     {
-        _satellite = sender == SatelliteButton;
+        _satellite = ReferenceEquals(sender, SatelliteButton);
         ShowMode();
         Post(new JsonObject { ["type"] = "layers", ["mode"] = _satellite ? "satellite" : "map" });
     }

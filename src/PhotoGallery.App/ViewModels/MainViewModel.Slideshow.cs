@@ -11,7 +11,7 @@ namespace PhotoGallery.App.ViewModels;
 public sealed partial class MainViewModel
 {
     /// <summary>The times per photo offered in Settings, in seconds.</summary>
-    public static readonly IReadOnlyList<int> SlideshowSecondChoices = [2, 3, 5, 8, 10, 15, 20, 30];
+    public static readonly int[] SlideshowSecondChoices = [2, 3, 5, 8, 10, 15, 20, 30];
 
     public int SlideshowSeconds => _settings.SlideshowSeconds;
 

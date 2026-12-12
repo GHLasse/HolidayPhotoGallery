@@ -127,7 +127,7 @@ public static class TestImages
         using var bitmap = Bitmap(bgra, width, height);
         using var pixmap = bitmap.PeekPixels();
         using var data = pixmap.Encode(new SkiaSharp.SKJpegEncoderOptions(quality, downsample, SkiaSharp.SKJpegEncoderAlphaOption.Ignore));
-        return data.ToArray();
+        return data!.ToArray();
     }
 
     /// <summary>A one-channel (grey) JPEG.</summary>
@@ -137,7 +137,7 @@ public static class TestImages
         System.Runtime.InteropServices.Marshal.Copy(grey, 0, bitmap.GetPixels(), grey.Length);
         using var pixmap = bitmap.PeekPixels();
         using var data = pixmap.Encode(new SkiaSharp.SKJpegEncoderOptions(quality, SkiaSharp.SKJpegEncoderDownsample.Downsample444, SkiaSharp.SKJpegEncoderAlphaOption.Ignore));
-        return data.ToArray();
+        return data!.ToArray();
     }
 
     public static byte[] Png(byte[] bgra, int width, int height)
@@ -153,7 +153,7 @@ public static class TestImages
         using var pixmap = bitmap.PeekPixels();
         using var data = pixmap.Encode(new SkiaSharp.SKWebpEncoderOptions(
             lossless ? SkiaSharp.SKWebpEncoderCompression.Lossless : SkiaSharp.SKWebpEncoderCompression.Lossy, lossless ? 100 : 90));
-        return data.ToArray();
+        return data!.ToArray();
     }
 
     /// <summary>Decodes a picture (upright when it has an orientation) as 8-bit BGRA; null when it can't be read.</summary>

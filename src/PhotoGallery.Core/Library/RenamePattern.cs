@@ -78,7 +78,7 @@ public static partial class RenamePattern
     public static List<(IndexedPhoto Photo, string NewName)> Plan(string pattern, IReadOnlyList<IndexedPhoto> photos, int start = 1,
                                                                 Func<string, IEnumerable<string>>? filesIn = null)
     {
-        filesIn ??= folder => Directory.Exists(folder) ? Directory.EnumerateFiles(folder).Select(Path.GetFileName)! : [];
+        filesIn ??= folder => Directory.Exists(folder) ? Directory.EnumerateFiles(folder).Select(Path.GetFileName).OfType<string>() : [];
         var renamed = new HashSet<string>(photos.Select(p => p.Path), StringComparer.OrdinalIgnoreCase);
         var taken = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         HashSet<string> Taken(string folder)
