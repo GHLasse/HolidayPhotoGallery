@@ -153,9 +153,11 @@ public sealed partial class MainWindow
         }).ToList();
         // The straightened photo is a little smaller, so the same brush covers a little less of the original.
         var (w, h) = Straighten.Size(pixels.Width, pixels.Height, angle);
-        var radius = stroke.Radius * Math.Max(w, h) / Math.Max(pixels.Width, pixels.Height);
+        var shrink = (double)Math.Max(w, h) / Math.Max(pixels.Width, pixels.Height);
+        var radius = stroke.Radius * shrink;
+        var radii = stroke.Radii?.Select(r => r * shrink).ToList();
         var iris = tool == RetouchTool.RedEye ? ChosenIrisColour : EyeColour.Auto;
-        _strokesWaiting.Enqueue((new RetouchStroke(tool, points, radius, iris), stroke.Working));
+        _strokesWaiting.Enqueue((new RetouchStroke(tool, points, radius, iris, radii), stroke.Working));
         _ = RetouchWaitingStrokesAsync();
     }
 

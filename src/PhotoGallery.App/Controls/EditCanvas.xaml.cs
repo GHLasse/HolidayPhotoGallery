@@ -73,6 +73,8 @@ public sealed partial class EditCanvas : UserControl
     // ---- Retouch brush (E-11) ----
 
     private readonly List<Point> _stroke = [];
+    private readonly List<double> _strokeRadii = []; // the brush radius at each point, in the photo's own units
+    private Polyline? _pieceEdge, _pieceLine;       // the piece of the stroke drawn with the current brush size
     private bool _painting;
 
     /// <summary>A brush stroke ended: the points as fractions (0-1) of the shown photo, and the brush radius as a fraction of its longer side.</summary>
@@ -87,6 +89,7 @@ public sealed partial class EditCanvas : UserControl
             PaintLayer.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
             if (!value)
             {
+                StopEdgePan();
                 PanKeyHeld = false;
                 ClearStroke();
                 ClearWorking();
@@ -101,6 +104,9 @@ public sealed partial class EditCanvas : UserControl
         set
         {
             _brushSize = value;
+            // In the middle of a stroke the new size paints from here on, without lifting the button.
+            if (_painting && _stroke.Count > 0)
+                AddToStroke(_stroke[^1]);
             // [ and ] show the new size at once, not only once the mouse moves again.
             if (_brushAt is { } at && BrushRing.Visibility == Visibility.Visible)
                 ShowBrush(at);
@@ -136,8 +142,10 @@ public sealed partial class EditCanvas : UserControl
     public void ClearStroke()
     {
         _stroke.Clear();
-        StrokeLine.Points.Clear();
-        StrokeEdge.Points.Clear();
+        _strokeRadii.Clear();
+        StrokeEdges.Children.Clear();
+        StrokeLines.Children.Clear();
+        _pieceEdge = _pieceLine = null;
     }
 
     // The brush in the photo's own (unzoomed) units.
@@ -169,8 +177,6 @@ public sealed partial class EditCanvas : UserControl
         ClearStroke();
         _painting = true;
         PaintLayer.CapturePointer(e.Pointer);
-        StrokeLine.StrokeThickness = BrushRadius * 2;
-        StrokeEdge.StrokeThickness = BrushRadius * 2 + 3 / Math.Max(Zoom.ScaleX, 0.01);
         AddToStroke(point.Position);
     }
 
@@ -197,6 +203,13 @@ public sealed partial class EditCanvas : UserControl
         _brushAt = p;
         if (_panKeyHeld && !_painting)
             return; // the move cursor shows instead of the brush
+        FollowBrush(p);
+    }
+
+    // The brush ring goes to the point, and while painting the stroke goes along.
+    private void FollowBrush(Point p)
+    {
+        _brushAt = p;
         ShowBrush(p);
         // Points closer than a few screen pixels add nothing but work.
         if (_painting && (_stroke.Count == 0 || Distance(_stroke[^1], p) * Zoom.ScaleX >= 3))
@@ -210,27 +223,80 @@ public sealed partial class EditCanvas : UserControl
             return; // Host ends the move
         if (!_painting)
             return;
+        StopEdgePan();
         PaintLayer.ReleasePointerCapture(e.Pointer);
         EndStroke();
     }
 
-    // Painting close to the edge of the view, zoomed in, moves the photo along so the part beyond comes into view.
+    // ---- Painting close to the edge of the view, zoomed in, glides the photo along so the part beyond comes into view.
+    // It keeps going while the pointer rests there (once per frame, not per mouse move, so it is even), slowly at the
+    // inner side of the edge band and faster towards the edge and past it; the stroke follows under the pointer.
+
+    private Point? _edgePanAt;          // the pointer on Host while it is in the edge band
+    private long _edgePanLast;          // the time of the last step, for an even speed whatever the frame rate
+    private bool _edgePanning;
+
     private void PanTowardsEdge(Point at)
     {
-        if (Zoom.ScaleX <= 1)
+        if (Zoom.ScaleX <= 1 || EdgePush(at) == (0, 0))
+        {
+            StopEdgePan();
             return;
-        const double margin = 32, step = 14;
-        double dx = at.X < margin ? step : at.X > Host.ActualWidth - margin ? -step : 0;
-        double dy = at.Y < margin ? step : at.Y > Host.ActualHeight - margin ? -step : 0;
-        if (dx == 0 && dy == 0)
+        }
+        _edgePanAt = at;
+        if (_edgePanning)
             return;
-        Zoom.TranslateX += dx;
-        Zoom.TranslateY += dy;
+        _edgePanning = true;
+        _edgePanLast = System.Diagnostics.Stopwatch.GetTimestamp();
+        CompositionTarget.Rendering += EdgePan_Rendering;
+    }
+
+    private void StopEdgePan()
+    {
+        _edgePanAt = null;
+        if (!_edgePanning)
+            return;
+        _edgePanning = false;
+        CompositionTarget.Rendering -= EdgePan_Rendering;
+    }
+
+    // How hard the pointer pushes towards each side: 0 inside, rising to 1 at the edge and up to 1.5 past it.
+    private (double X, double Y) EdgePush(Point at)
+    {
+        var band = Math.Clamp(Math.Min(Host.ActualWidth, Host.ActualHeight) * 0.08, 24, 72);
+        static double Push(double distanceToEdge, double band) =>
+            distanceToEdge >= band ? 0 : Math.Min(1.5, 1 - distanceToEdge / band);
+        return (Push(at.X, band) - Push(Host.ActualWidth - at.X, band),
+                Push(at.Y, band) - Push(Host.ActualHeight - at.Y, band));
+    }
+
+    private void EdgePan_Rendering(object? sender, object e)
+    {
+        var now = System.Diagnostics.Stopwatch.GetTimestamp();
+        var seconds = Math.Min(0.05, (now - _edgePanLast) / (double)System.Diagnostics.Stopwatch.Frequency);
+        _edgePanLast = now;
+        if (!_painting || _edgePanAt is not { } at || Zoom.ScaleX <= 1)
+        {
+            StopEdgePan();
+            return;
+        }
+        const double fastest = 700; // screen pixels a second, right at the edge
+        var (px, py) = EdgePush(at);
+        // Eased, so the inner part of the band moves gently and the photo doesn't jump when the brush gets near.
+        double Speed(double push) => Math.Sign(push) * push * push * fastest * seconds;
+        var (oldX, oldY) = (Zoom.TranslateX, Zoom.TranslateY);
+        Zoom.TranslateX += Speed(px);
+        Zoom.TranslateY += Speed(py);
         KeepInside();
+        if (Zoom.TranslateX == oldX && Zoom.TranslateY == oldY)
+            return; // already at the photo's edge
+        // The photo moved under a pointer that stayed put: the stroke goes on to what is under it now.
+        FollowBrush(Host.TransformToVisual(PaintLayer).TransformPoint(at));
     }
 
     private void PaintLayer_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
     {
+        StopEdgePan();
         if (_painting)
             EndStroke();
     }
@@ -247,16 +313,42 @@ public sealed partial class EditCanvas : UserControl
     private void AddToStroke(Point p)
     {
         var inside = new Point(Math.Clamp(p.X, 0, Frame.Width), Math.Clamp(p.Y, 0, Frame.Height));
-        _stroke.Add(inside);
-        StrokeLine.Points.Add(inside);
-        StrokeEdge.Points.Add(inside);
-        // One point alone draws nothing; a second one in the same place shows the dot.
-        if (StrokeLine.Points.Count == 1)
+        var radius = BrushRadius;
+        // A new brush size (or zoom) starts a new piece of the stroke from where the last one ended.
+        if (_pieceLine is null || Math.Abs(_pieceLine.StrokeThickness - radius * 2) > 1e-6)
         {
-            StrokeLine.Points.Add(inside);
-            StrokeEdge.Points.Add(inside);
+            var scale = Math.Max(Zoom.ScaleX, 0.01);
+            _pieceEdge = StrokePiece((Brush)Resources["StrokeEdgeBrush"], radius * 2 + 3 / scale);
+            _pieceLine = StrokePiece((Brush)Resources["StrokeLineBrush"], radius * 2);
+            StrokeEdges.Children.Add(_pieceEdge);
+            StrokeLines.Children.Add(_pieceLine);
+            if (_stroke.Count > 0)
+            {
+                _pieceEdge.Points.Add(_stroke[^1]);
+                _pieceLine.Points.Add(_stroke[^1]);
+            }
+        }
+        _stroke.Add(inside);
+        _strokeRadii.Add(radius);
+        _pieceLine.Points.Add(inside);
+        _pieceEdge!.Points.Add(inside);
+        // One point alone draws nothing; a second one in the same place shows the dot.
+        if (_pieceLine.Points.Count == 1)
+        {
+            _pieceLine.Points.Add(inside);
+            _pieceEdge.Points.Add(inside);
         }
     }
+
+    private static Polyline StrokePiece(Brush stroke, double thickness) => new()
+    {
+        Stroke = stroke,
+        StrokeThickness = thickness,
+        StrokeStartLineCap = PenLineCap.Round,
+        StrokeEndLineCap = PenLineCap.Round,
+        StrokeLineJoin = PenLineJoin.Round,
+        IsHitTestVisible = false,
+    };
 
     private void EndStroke()
     {
@@ -264,8 +356,10 @@ public sealed partial class EditCanvas : UserControl
         if (_stroke.Count == 0 || Frame.Width <= 0 || Frame.Height <= 0)
             return;
         var points = _stroke.Select(p => (p.X / Frame.Width, p.Y / Frame.Height)).ToList();
+        var longer = Math.Max(Frame.Width, Frame.Height);
+        var radii = _strokeRadii.Select(r => r / longer).ToList();
         var id = ShowWorking();
-        Painted?.Invoke(this, new PaintedStroke(points, BrushRadius / Math.Max(Frame.Width, Frame.Height), id));
+        Painted?.Invoke(this, new PaintedStroke(points, radii.Max(), id, radii));
     }
 
     // ---- Strokes being worked on: they shimmer (a light sweeping along them and a gentle pulse) until applied ----
@@ -278,9 +372,11 @@ public sealed partial class EditCanvas : UserControl
     // The finished stroke moves to the working layer, so a new stroke can be painted while it waits.
     private int ShowWorking()
     {
-        var edge = CopyOf(StrokeEdge, StrokeEdge.Stroke);
-        var line = CopyOf(StrokeLine, ShimmerBrush());
-        var both = new Canvas { IsHitTestVisible = false, Children = { edge, line } };
+        var both = new Canvas { IsHitTestVisible = false };
+        foreach (var edge in StrokeEdges.Children.OfType<Polyline>())
+            both.Children.Add(CopyOf(edge, edge.Stroke));
+        foreach (var line in StrokeLines.Children.OfType<Polyline>())
+            both.Children.Add(CopyOf(line, ShimmerBrush()));
         var id = ++_nextWorking;
         _working[id] = both;
         WorkingLayer.Children.Add(both);
@@ -884,4 +980,6 @@ public sealed partial class EditCanvas : UserControl
 
 /// <summary>A finished brush stroke on the shown photo (see <see cref="EditCanvas.Painted"/>).</summary>
 /// <param name="Working">Its shimmer on the canvas, to end with <see cref="EditCanvas.FinishWorking"/>.</param>
-public sealed record PaintedStroke(IReadOnlyList<(double X, double Y)> Points, double Radius, int Working);
+/// <param name="Radii">The radius at each point, for a brush whose size was changed in the middle of the stroke.</param>
+public sealed record PaintedStroke(IReadOnlyList<(double X, double Y)> Points, double Radius, int Working,
+                                   IReadOnlyList<double>? Radii = null);

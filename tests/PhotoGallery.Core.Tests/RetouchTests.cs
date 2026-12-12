@@ -90,6 +90,19 @@ public sealed class RetouchTests
     }
 
     [Fact]
+    public void A_brush_made_larger_mid_stroke_covers_more_from_that_point_on()
+    {
+        // Painted left to right with a 5 px brush, made 15 px at the middle (the point repeats with the new size).
+        var stroke = new RetouchStroke(RetouchTool.Erase, [(0.2, 0.5), (0.5, 0.5), (0.5, 0.5), (0.8, 0.5)], 0.15,
+                                       Radii: [0.05, 0.05, 0.15, 0.15]);
+        var mask = Retouch.Mask(stroke, 100, 100);
+        Assert.Equal(0, mask[40 * 100 + 30]);     // 10 px above the thin part
+        Assert.Equal(255, mask[40 * 100 + 70]);   // 10 px above the wide part
+        Assert.Equal(255, mask[50 * 100 + 92]);   // the wide round end
+        Assert.Equal(new PixelRect(15, 35, 80, 30), Retouch.Bounds(mask, 100, 100));
+    }
+
+    [Fact]
     public void A_click_is_one_round_spot_that_scales_with_the_photo()
     {
         var click = new RetouchStroke(RetouchTool.Spot, [(0.5, 0.5)], 0.02);
