@@ -31,7 +31,27 @@ public sealed partial class MainWindow
                       : Workspace.Library;
         // The open photo would cover the Map or People page: it closes first, asking about an unsaved edit
         // (Lasse 2026-11-07). Cancel stays with the photo and puts the tab back.
-        if (IsViewerOpen && workspace != _workspace && !await LeaveViewerAskingAsync())
+        // The map beside the photo grows into the Map page from where it is (Lasse 2026-12-11: it used to vanish with the
+        // photo, the details flashed up beside the grid and slid away, and the big map just appeared). So its place is
+        // noted before the photo closes, and closing doesn't put the grid's own pane there in between.
+        Windows.Foundation.Point? mapWasAt = null;
+        (Windows.Foundation.Point?, Windows.Foundation.Point?) mapControlsWere = default;
+        if (IsViewerOpen && workspace == Workspace.Map && _workspace != Workspace.Map && IsMapOpen && MapView.ActualWidth > 0)
+        {
+            mapWasAt = MapView.TransformToVisual(Root).TransformPoint(default);
+            mapControlsWere = MapView.CaptureControls();
+        }
+        bool left;
+        _leavingViewerForMap = mapWasAt is not null;
+        try
+        {
+            left = !(IsViewerOpen && workspace != _workspace) || await LeaveViewerAskingAsync();
+        }
+        finally
+        {
+            _leavingViewerForMap = false;
+        }
+        if (!left)
         {
             _syncingWorkspace = true;
             try
@@ -44,17 +64,41 @@ public sealed partial class MainWindow
             }
             return;
         }
-        ShowWorkspace(workspace);
+        if (mapWasAt is not null && s_animations)
+            RaiseMapOverClosingViewer();
+        ShowWorkspace(workspace, mapWasAt, mapControlsWere);
     }
 
-    private async void ShowWorkspace(Workspace workspace)
+    // While the photo closes for the Map page, the map beside it would otherwise vanish under the fading viewer.
+    private bool _leavingViewerForMap;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _mapRaiseTimer;
+
+    /// <summary>The map lies over the fading viewer while it grows into the Map page; afterwards back in its layer.</summary>
+    private void RaiseMapOverClosingViewer()
+    {
+        Canvas.SetZIndex(MapView, 1);
+        if (_mapRaiseTimer is null)
+        {
+            _mapRaiseTimer = DispatcherQueue.CreateTimer();
+            _mapRaiseTimer.IsRepeating = false;
+            _mapRaiseTimer.Interval = TimeSpan.FromMilliseconds(PhotoGallery.App.Controls.MapPanel.MorphMs + 250);
+            _mapRaiseTimer.Tick += (_, _) => Canvas.SetZIndex(MapView, 0);
+        }
+        _mapRaiseTimer.Stop();
+        _mapRaiseTimer.Start();
+    }
+
+    private async void ShowWorkspace(Workspace workspace, Windows.Foundation.Point? mapWasAtBefore = null,
+                                     (Windows.Foundation.Point?, Windows.Foundation.Point?) mapControlsBefore = default)
     {
         App.Trace($"workspace: {workspace}");
         // Whether the map was on screen before, and where: the panes change at once in ApplyChrome below (and only then
-        // slide), so the map's place is noted first; ApplyMapLayoutAsync glides it from there.
-        var mapWasOpen = IsMapOpen;
-        var mapWasAt = mapWasOpen && MapView.ActualWidth > 0 ? MapView.TransformToVisual(Root).TransformPoint(default) : (Windows.Foundation.Point?)null;
-        var mapControlsWere = mapWasAt is null ? default : MapView.CaptureControls();
+        // slide), so the map's place is noted first; ApplyMapLayoutAsync glides it from there. Leaving the viewer for the
+        // Map page, the caller noted it before the photo closed.
+        var mapWasOpen = mapWasAtBefore is not null || IsMapOpen;
+        var mapWasAt = mapWasAtBefore
+                       ?? (mapWasOpen && MapView.ActualWidth > 0 ? MapView.TransformToVisual(Root).TransformPoint(default) : (Windows.Foundation.Point?)null);
+        var mapControlsWere = mapWasAtBefore is not null ? mapControlsBefore : mapWasAt is null ? default : MapView.CaptureControls();
         var photosWereHidden = PhotoArea.Visibility != Visibility.Visible;
         _workspace = workspace;
         _syncingWorkspace = true;
