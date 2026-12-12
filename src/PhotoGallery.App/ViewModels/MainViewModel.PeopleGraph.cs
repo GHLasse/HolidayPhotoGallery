@@ -60,26 +60,35 @@ public sealed partial class MainViewModel
                                                        PeopleGraph.AlbumOrFolder(albums), hidden));
     }
 
-    /// <summary>Lays out a graph in the background, from where everyone was last time (new people on a spiral).</summary>
-    public Task<ForceLayout> LayOutAsync(PeopleGraphData graph)
+    /// <summary>
+    /// Lays out a graph in the background, from where everyone was last time (new people on a spiral). A hub (linked to
+    /// nearly everyone) takes no part and ends up in the corner; the strongest links (the backbone) pull people
+    /// together and friend groups are kept together. <paramref name="aspect"/> is the pane's width over its height.
+    /// </summary>
+    public Task<ForceLayout> LayOutAsync(PeopleGraphData graph, double aspect = 1.6)
     {
-        var most = graph.People.Count == 0 ? 1 : graph.People.Max(p => p.Photos);
-        var radii = graph.People.Select(p => 16 + 18 * Math.Sqrt((double)p.Photos / most)).ToList();
-        var index = new Dictionary<string, int>(StringComparer.CurrentCultureIgnoreCase);
+        var all = graph.Links();
+        var hubs = GraphStructure.Hubs(graph.People.Count, all);
+        var most = 1;
         for (var i = 0; i < graph.People.Count; i++)
-            index[graph.People[i].Name] = i;
-        var links = graph.Ties.Where(t => index.ContainsKey(t.A) && index.ContainsKey(t.B))
-                         .Select(t => (index[t.A], index[t.B], t.Strength))
-                         .ToList();
+        {
+            if (!hubs[i])
+                most = Math.Max(most, graph.People[i].Photos);
+        }
+        var radii = graph.People.Select((p, i) => 12 + 22 * Math.Sqrt((double)(hubs[i] ? most : p.Photos) / most)).ToList();
+        var keep = GraphStructure.Backbone(graph.People.Count, all, hubs);
+        var links = all.Where((_, k) => keep[k]).ToList();
+        var groups = GraphStructure.Communities(graph.People.Count, all, hubs);
         var start = graph.People.Select(p => _graphPositions.TryGetValue(p.Name, out var at) ? at : ((double X, double Y)?)null).ToList();
         // Started from a known layout it only needs to settle the changes, not to unfold from the spiral.
         var known = start.Count(s => s is not null);
         return Task.Run(() =>
         {
-            var layout = new ForceLayout(radii, links, start);
+            var layout = new ForceLayout(radii, links, start, groups, hubs) { Aspect = aspect };
             if (known > 0 && known >= start.Count * 0.8)
                 layout.Alpha = 0.3;
             layout.Settle();
+            layout.PlaceExcluded();
             return layout;
         });
     }
@@ -101,6 +110,19 @@ public sealed partial class MainViewModel
             if (value == _settings.PeopleGraphMinShared)
                 return;
             _settings.PeopleGraphMinShared = value;
+            _settings.Save(SettingsPath);
+        }
+    }
+
+    /// <summary>The graph draws only the strongest links of each person, not every link.</summary>
+    public bool PeopleGraphStrongest
+    {
+        get => _settings.PeopleGraphStrongest;
+        set
+        {
+            if (value == _settings.PeopleGraphStrongest)
+                return;
+            _settings.PeopleGraphStrongest = value;
             _settings.Save(SettingsPath);
         }
     }

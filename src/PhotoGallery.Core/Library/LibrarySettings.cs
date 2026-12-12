@@ -167,6 +167,9 @@ public sealed class LibrarySettings
     /// <summary>The people graph draws everyone, not only the people on the most photos.</summary>
     public bool PeopleGraphEveryone { get; set; }
 
+    /// <summary>The people graph draws only each person's strongest links (default), not every link.</summary>
+    public bool PeopleGraphStrongest { get; set; } = true;
+
     /// <summary>People hidden from Discover and the people graph (e.g. an ex-partner); their photos are not changed.</summary>
     public List<string> DiscoverHiddenPeople { get; set; } = [];
 
