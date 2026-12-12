@@ -177,9 +177,16 @@ public sealed partial class MainWindow : Window
                 _ = ShowPeoplePageAsync();
             else if (e.PropertyName is nameof(MainViewModel.Photos))
             {
+                var renamed = _renamedPaths;
+                _renamedPaths = null;
                 var place = NoteSelectionPlace();
+                // Renamed photos are found again by their new paths.
+                place = (place.Paths.Select(p => PhotoOnShow.Now(p, renamed)).ToList(),
+                         place.Anchor is null ? null : PhotoOnShow.Now(place.Anchor, renamed), place.Y,
+                         place.Neighbours.Select(p => PhotoOnShow.Now(p, renamed)).ToList());
                 ShowPhotoGroups();
                 KeepSelectionPlace(place);
+                FollowViewerToNewList(renamed);
                 DispatcherQueue.TryEnqueue(RevealPendingPhoto);
                 ShowFilterBadges();
                 _ = ShowTopPeopleAsync();
@@ -188,6 +195,7 @@ public sealed partial class MainWindow : Window
             }
         };
         SyncCameraCombo();
+        ViewModel.PhotosRenamed += renamed => _renamedPaths = renamed;
         ViewModel.FacesChanged += () => _ = RefreshPeoplePanelAsync();
         ViewModel.FacesChanged += ForgetLatestFaces;
         ViewModel.Notices.CollectionChanged += (_, _) => ShowNotices();
@@ -1484,6 +1492,7 @@ public sealed partial class MainWindow : Window
         App.Trace("viewer: open");
         var tile = TileImageBounds(item); // before the viewer covers it
         _viewerItems = items ?? ViewModel.Photos.ToList();
+        _viewerFollowsGrid = items is null;
         _viewerIndex = Math.Max(0, _viewerItems.IndexOf(item));
         _viewerStepRapid = false;
         ViewerLayer.Visibility = Visibility.Visible;
@@ -1513,6 +1522,14 @@ public sealed partial class MainWindow : Window
             PhotoGrid.ScrollIntoView(current);
         }
         PhotoGrid.Focus(FocusState.Programmatic);
+        // The photo kept listed while it was on show leaves the list now if it no longer matches the filter; the
+        // grid then selects the next photo in its place.
+        ViewModel.KeptOnShow = null;
+        if (ViewModel.KeptOnShowAdded)
+        {
+            ViewModel.KeptOnShowAdded = false;
+            _ = ViewModel.SearchAsync();
+        }
         if (_viewerFromCompare)
         {
             _viewerFromCompare = false;
@@ -1533,6 +1550,8 @@ public sealed partial class MainWindow : Window
         ++_viewerLoadVersion;
         var item = _viewerItems[_viewerIndex];
         _viewerShownItem = item;
+        if (_viewerFollowsGrid)
+            ViewModel.KeptOnShow = item.Path;
         _lastViewerShownMs = _viewerClock.Elapsed.TotalMilliseconds;
         // The details beside the viewer show the photo being looked at.
         if (PhotoGrid.SelectedItems.Count != 1 || !ReferenceEquals(PhotoGrid.SelectedItem, item))
@@ -1733,6 +1752,57 @@ public sealed partial class MainWindow : Window
 
     // The photo ShowViewerImageAsync last went to: behind ViewerItem while a held arrow key steps faster than that.
     private PhotoItemViewModel? _viewerShownItem;
+
+    // Whether the viewer steps through the grid's photos (and so follows new search results), not a list of its own
+    // (e.g. the photos of a map marker).
+    private bool _viewerFollowsGrid;
+
+    // Old path to new path of the photos just renamed, until the new search results show them.
+    private IReadOnlyDictionary<string, string>? _renamedPaths;
+
+    /// <summary>
+    /// After new search results replaced the grid's photos: the viewer steps through the new list and stays on the
+    /// photo it shows, found by its path (its new one when it was renamed), and the filmstrip and the details stay
+    /// with it. The photo on show stays listed while the viewer is open (PhotoOnShow); only when it is gone (e.g.
+    /// deleted) the viewer moves to the photo the grid selected in its place. Before, the viewer kept the old list:
+    /// the details followed the grid to the next photo while the viewer still showed the old one (Lasse 2026-12-12).
+    /// </summary>
+    private void FollowViewerToNewList(IReadOnlyDictionary<string, string>? renamed)
+    {
+        if (!IsViewerOpen || !_viewerFollowsGrid || _viewerItems.Count == 0)
+            return;
+        var current = _viewerItems[Math.Clamp(_viewerIndex, 0, _viewerItems.Count - 1)];
+        var path = PhotoOnShow.Now(current.Path, renamed);
+        var items = ViewModel.Photos.ToList();
+        if (items.Count == 0)
+        {
+            CloseViewer();
+            return;
+        }
+        var index = items.FindIndex(i => string.Equals(i.Path, path, StringComparison.OrdinalIgnoreCase));
+        if (index < 0 && ViewModel.AllShown.Any(i => string.Equals(i.Path, path, StringComparison.OrdinalIgnoreCase)))
+            return; // folded into a stack of similar shots: the viewer keeps its list, as before
+        if (index < 0)
+            index = PhotoGrid.SelectedItem is PhotoItemViewModel chosen && items.IndexOf(chosen) is >= 0 and var at
+                ? at
+                : Math.Min(_viewerIndex, items.Count - 1);
+        var item = items[index];
+        var caughtUp = ReferenceEquals(_viewerShownItem, current);
+        _viewerItems = items;
+        _viewerIndex = index;
+        if (!caughtUp || !string.Equals(item.Path, current.Path, StringComparison.OrdinalIgnoreCase))
+        {
+            // Another file (renamed, or another photo): shown afresh, with the details and the strip.
+            _ = ShowViewerImageAsync();
+            return;
+        }
+        // The same file: the picture on screen stays; the strip and the details move to the new list's item.
+        _viewerShownItem = item;
+        if (PhotoGrid.SelectedItems.Count != 1 || !ReferenceEquals(PhotoGrid.SelectedItem, item))
+            PhotoGrid.SelectedItem = item;
+        UpdateViewerTitle();
+        SyncViewerStrip();
+    }
 
     /// <summary>Shows the photo the steps went to, if the viewer, filmstrip and details are still behind it.</summary>
     private void CatchUpViewerStep()
