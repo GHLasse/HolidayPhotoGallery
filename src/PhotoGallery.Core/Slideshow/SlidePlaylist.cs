@@ -1,0 +1,50 @@
+namespace PhotoGallery.Core.Slideshow;
+
+/// <summary>A photo or video offered for a slideshow, in the order it would be shown.</summary>
+/// <param name="StackKey">The similar-shot stack the photo is in (any key the caller likes), or null.</param>
+/// <param name="IsStackBest">Whether it is its stack's cover (the sharpest or the one picked).</param>
+public sealed record SlideCandidate(string Path, bool IsVideo, int Rating = 0, bool Rejected = false,
+                                    bool IsPrivate = false, string? StackKey = null, bool IsStackBest = false);
+
+/// <summary>One slide of a slideshow: a photo shown for the time per photo, or a video played to its end.</summary>
+public sealed record Slide(string Path, bool IsVideo);
+
+/// <summary>
+/// Which photos a slideshow shows (AL-3), from an album, the current filter or the selection. The same rules hold
+/// wherever a show starts, and later for the Discover page's ambient mode (DS-2) and a video made from a show:
+/// <list type="bullet">
+/// <item>rejected photos are never shown, whatever filter found them;</item>
+/// <item>private photos (P-1) only in private mode;</item>
+/// <item>similar shots count once: a stack shows its cover, or its first photo when the cover isn't among them;</item>
+/// <item>with a minimum rating, only photos and videos with at least that many stars.</item>
+/// </list>
+/// The order is kept as it came, so a show runs like the grid it was started from.
+/// </summary>
+public static class SlidePlaylist
+{
+    public static IReadOnlyList<Slide> Build(IEnumerable<SlideCandidate> candidates, int minRating = 0, bool showPrivate = false)
+    {
+        var kept = candidates
+            .Where(c => !c.Rejected && (showPrivate || !c.IsPrivate) && c.Rating >= Math.Clamp(minRating, 0, 5))
+            .ToList();
+        // A stack is shown by its cover; without the cover among the photos, by the first of the stack shown.
+        var stackShownBy = new Dictionary<string, SlideCandidate>(StringComparer.Ordinal);
+        foreach (var c in kept)
+        {
+            if (c.StackKey is not { } key)
+                continue;
+            if (!stackShownBy.TryGetValue(key, out var chosen) || (c.IsStackBest && !chosen.IsStackBest))
+                stackShownBy[key] = c;
+        }
+        var slides = new List<Slide>(kept.Count);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var c in kept)
+        {
+            if (c.StackKey is { } key && !ReferenceEquals(stackShownBy[key], c))
+                continue;
+            if (seen.Add(c.Path))
+                slides.Add(new Slide(c.Path, c.IsVideo));
+        }
+        return slides;
+    }
+}

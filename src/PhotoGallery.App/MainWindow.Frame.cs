@@ -325,6 +325,11 @@ public sealed partial class MainWindow
     private void Root_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
         _lastKeyWasTab = e.Key == VirtualKey.Tab;
+        if (IsSlideshowOn)
+        {
+            SlideshowLayer.PreviewKey(e);
+            return;
+        }
         if (HandlePanKey(e, down: true))
             return;
         if (CompareLayer.Visibility == Visibility.Visible)

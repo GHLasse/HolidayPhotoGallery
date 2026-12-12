@@ -94,6 +94,8 @@ public sealed partial class MainWindow
                     Run = () => { if (SelectedPhotos is [var first, ..]) OpenViewer(first); } },
             new() { Label = Tr("Compare"), Glyph = "\uE8A9", Group = CommandGroup.Look, Keys = "C", Enabled = Any, InViewer = false,
                     Tip = Tr("Show 1 to 4 selected photos side by side to rate them"), Run = () => OpenCompare(SelectedPhotos) },
+            new() { Label = Tr("Play slideshow"), Also = Tr("slide show presentation full screen"), Glyph = "\uE768", Group = CommandGroup.Look, Keys = "F12", InViewer = false,
+                    Tip = Tr("Show the selected photos full screen, one after another; with one or none selected, all photos listed"), Run = PlaySlideshow },
             new() { Label = Tr("Find similar photos"), Also = Tr("alike look-alikes same"), Glyph = AppIcons.FindSimilar, Group = CommandGroup.Look, Enabled = One, Gated = true,
                     Tip = Tr("Show the photos that look like this one, most alike first"), Run = () => _ = FindSimilarAsync() },
             new() { Label = Tr("Compare similar shots"), Also = Tr("burst series best sharpest cull"), Glyph = "\uE8A9", Group = CommandGroup.Look, Enabled = One, InViewer = false,
@@ -480,6 +482,7 @@ public sealed partial class MainWindow
                 && FocusManager.GetFocusedElement(Root.XamlRoot) is not (Microsoft.UI.Xaml.Controls.Primitives.ButtonBase or ComboBox) => () => SetCropping(false),
             (false, false, VirtualKey.Delete) when !viewer || !IsEditing => () => _ = RecycleSelectedAsync(),
             (false, false, VirtualKey.F5) when !viewer => () => Rescan_Click(this, new RoutedEventArgs()),
+            (false, false, VirtualKey.F12) when !viewer => PlaySlideshow,
             _ => null,
         };
         if (action is null)
