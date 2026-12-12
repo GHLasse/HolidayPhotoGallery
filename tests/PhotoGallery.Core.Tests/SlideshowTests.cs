@@ -185,9 +185,20 @@ public sealed class SlideshowTests
         var fade = SlideTransitions.Between(true);
         Assert.Equal("fade", fade.Key);
         Assert.Equal(0, fade.At(0).Incoming.Opacity, 6);
-        Assert.Equal(1, fade.At(0.5).Outgoing.Opacity); // the photo below stays: the picture never dims half-way
+        Assert.Equal(1, fade.At(0).Outgoing.Opacity, 6);
         Assert.Equal(0.5, fade.At(0.5).Incoming.Opacity, 6);
+        Assert.Equal(0.75, fade.At(0.5).Outgoing.Opacity, 6); // a little behind: the overlap hardly dims
         Assert.Equal(new TransitionFrame(LayerFrame.Hidden, LayerFrame.Shown), fade.At(1));
+    }
+
+    [Fact]
+    public void TheSlideGoingOutFadesSmoothlyToTheEnd()
+    {
+        // A landscape's sides beside a portrait coming in must fade, not vanish at the end (Lasse 2026-12-12).
+        var frames = SlideTransitions.Sample(SlideTransitions.Between(true), 41).Select(f => f.Frame.Outgoing.Opacity).ToList();
+        Assert.True(frames.Zip(frames.Skip(1)).All(p => p.Second <= p.First));
+        Assert.True(frames.Zip(frames.Skip(1)).Max(p => p.First - p.Second) < 0.1); // no jump between any two moments
+        Assert.Equal(0, frames[^1], 6);
     }
 
     [Fact]

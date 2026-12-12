@@ -62,8 +62,10 @@ public sealed class CutTransition : ISlideTransition
 }
 
 /// <summary>
-/// A dissolve: the next slide fades in over the one before, which stays fully shown underneath until the end. Unlike
-/// fading both at once, the picture never dims half-way through.
+/// A dissolve: the next slide fades in over the one before while that one fades out, both smoothly to the end.
+/// The one going out fades a little behind the one coming in (1 - e², e = the incoming opacity), so where both
+/// photos overlap the picture hardly dims half-way. It must fade all the way, not just vanish at the end: a portrait
+/// after a landscape leaves the landscape's sides uncovered, and those would disappear at once (Lasse 2026-12-12).
 /// </summary>
 public sealed class FadeTransition(TimeSpan duration) : ISlideTransition
 {
@@ -71,9 +73,11 @@ public sealed class FadeTransition(TimeSpan duration) : ISlideTransition
 
     public TimeSpan Duration => duration;
 
-    public TransitionFrame At(double t) => t >= 1
-        ? new(LayerFrame.Hidden, LayerFrame.Shown)
-        : new(LayerFrame.Shown, new LayerFrame(Easing.SineInOut(t)));
+    public TransitionFrame At(double t)
+    {
+        var e = Easing.SineInOut(t);
+        return new(new LayerFrame(1 - e * e), new LayerFrame(e));
+    }
 }
 
 /// <summary>The first slide fading in from black at the start of a show.</summary>
