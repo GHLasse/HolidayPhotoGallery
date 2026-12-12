@@ -166,13 +166,53 @@ public sealed class GraphStructureTests
         Assert.Equal(210, GraphColours.HueOf(128, 128, 128));
         Assert.Equal((255, 0, 0), GraphColours.FromHsl(0, 1, 0.5));
         Assert.Equal((0, 0, 255), GraphColours.FromHsl(240, 1, 0.5));
-        Assert.Equal(GraphColours.GroupHue(0, 200) + 30, GraphColours.GroupHue(1, 200));
-        var (rd, gd, bd) = GraphColours.Group(0, 200, dark: true);
-        var (rl, gl, bl) = GraphColours.Group(0, 200, dark: false);
+        Assert.Equal(200, GraphColours.GroupHue(0, 200));
+        Assert.Equal(215, GraphColours.GroupHue(1, 200));
+        Assert.Equal(185, GraphColours.GroupHue(2, 200));
+        Assert.All(Enumerable.Range(0, GraphColours.Palette), i => Assert.InRange(GraphColours.GroupHue(i, 200), 100, 300)); // stays near the accent
+        var (rd, gd, bd) = GraphColours.Group(1, 200, dark: true);
+        var (rl, gl, bl) = GraphColours.Group(1, 200, dark: false);
         Assert.True(rd + gd + bd > rl + gl + bl); // lighter on a dark window
 
         // Groups: 7 has three people, 2 has two, 5 has one, 3 is nobody's.
         var colours = GraphColours.ColourOf([7, 2, 7, -1, 5, 7, 2]);
         Assert.Equal([0, 1, 0, -1, -1, 0, 1], colours);
+    }
+
+    [Fact]
+    public void PeopleInNoPhotoWithAnyoneAreLooseAndStillShown_InARowUnderEveryoneElse()
+    {
+        var (count, links, photos) = Library([20, 15, 12]);
+        var total = count + 7; // seven people with no link at all
+        var loose = Enumerable.Range(0, total).Select(i => i >= count).ToArray();
+        var radii = Enumerable.Repeat(20.0, total).ToList();
+        // Many loose people must not hide the hub: they do not count among the people one is linked to.
+        Assert.True(GraphStructure.Hubs(total, links)[0]);
+        var layout = new ForceLayout(radii, links, null, GraphStructure.Communities(total, links, GraphStructure.Hubs(total, links)), GraphStructure.Hubs(total, links), loose) { Aspect = 2.5 };
+        layout.Settle();
+        layout.FitAspect();
+        var linkedBottom = Enumerable.Range(1, count - 1).Max(i => layout.Y[i] + 20);
+        var width = layout.X.Take(count).Max() - layout.X.Take(count).Min();
+        layout.PlaceLoose();
+        layout.PlaceExcluded();
+        for (var i = count; i < total; i++)
+            Assert.True(layout.Y[i] > linkedBottom, "loose people sit under the others");
+        Assert.True(width > 0 && layout.X.Skip(count).Distinct().Count() == 7);
+        Assert.All(layout.X.Concat(layout.Y), v => Assert.True(double.IsFinite(v)));
+    }
+
+    [Fact]
+    public void ARoundCloudIsStretchedToTheShapeOfAWidePane()
+    {
+        var (count, links, photos) = Library([30, 25, 20, 15]);
+        var hubs = GraphStructure.Hubs(count, links);
+        var keep = GraphStructure.Backbone(count, links, hubs);
+        var radii = Enumerable.Repeat(20.0, count).ToList();
+        var layout = new ForceLayout(radii, links.Where((_, k) => keep[k]).ToList(), null, GraphStructure.Communities(count, links, hubs), hubs) { Aspect = 2.2 };
+        layout.Settle();
+        layout.FitAspect();
+        var xs = layout.X.Skip(1);
+        var ys = layout.Y.Skip(1);
+        Assert.True((xs.Max() - xs.Min()) / (ys.Max() - ys.Min()) > 1.6);
     }
 }

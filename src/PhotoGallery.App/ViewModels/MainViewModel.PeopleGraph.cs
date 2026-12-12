@@ -79,15 +79,24 @@ public sealed partial class MainViewModel
         var keep = GraphStructure.Backbone(graph.People.Count, all, hubs);
         var links = all.Where((_, k) => keep[k]).ToList();
         var groups = GraphStructure.Communities(graph.People.Count, all, hubs);
+        var degree = new int[graph.People.Count];
+        foreach (var (a, b, _) in all)
+        {
+            degree[a]++;
+            degree[b]++;
+        }
+        var loose = degree.Select(d => d == 0).ToArray(); // in no photo with anyone else
         var start = graph.People.Select(p => _graphPositions.TryGetValue(p.Name, out var at) ? at : ((double X, double Y)?)null).ToList();
         // Started from a known layout it only needs to settle the changes, not to unfold from the spiral.
         var known = start.Count(s => s is not null);
         return Task.Run(() =>
         {
-            var layout = new ForceLayout(radii, links, start, groups, hubs) { Aspect = aspect };
+            var layout = new ForceLayout(radii, links, start, groups, hubs, loose) { Aspect = aspect };
             if (known > 0 && known >= start.Count * 0.8)
                 layout.Alpha = 0.3;
             layout.Settle();
+            layout.FitAspect();
+            layout.PlaceLoose();
             layout.PlaceExcluded();
             return layout;
         });

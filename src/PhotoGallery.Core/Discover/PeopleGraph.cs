@@ -44,9 +44,9 @@ public sealed record PeopleGraphData(IReadOnlyList<PersonNode> People, IReadOnly
     /// <summary>
     /// The part to draw: ties with at least <paramref name="minShared"/> shared photos, between the
     /// <paramref name="maxPeople"/> people on the most photos, at most <paramref name="maxTies"/> of the strongest
-    /// ties; people left with no tie are left out (the graph is about who appears together).
+    /// ties; people left with no tie are left out (the graph is about who appears together), except up to <paramref name="maxUnlinked"/> people who have no tie at all.
     /// </summary>
-    public PeopleGraphData Limit(int maxPeople, int minShared = 1, int maxTies = PeopleGraph.MaxTiesDrawn)
+    public PeopleGraphData Limit(int maxPeople, int minShared = 1, int maxTies = PeopleGraph.MaxTiesDrawn, int maxUnlinked = 0)
     {
         var withTies = new HashSet<string>(StringComparer.CurrentCultureIgnoreCase);
         foreach (var tie in Ties)
@@ -62,7 +62,14 @@ public sealed record PeopleGraphData(IReadOnlyList<PersonNode> People, IReadOnly
         var ties = Ties.Where(t => t.Shared >= minShared && shown.Contains(t.A) && shown.Contains(t.B)).Take(Math.Max(0, maxTies)).ToList();
         // A person whose only ties were cut by the tie limit would float alone: leave them out too.
         var linked = new HashSet<string>(ties.SelectMany(t => new[] { t.A, t.B }), StringComparer.CurrentCultureIgnoreCase);
-        return new PeopleGraphData(people.Where(p => linked.Contains(p.Name)).ToList(), ties);
+        var shownPeople = people.Where(p => linked.Contains(p.Name)).ToList();
+        if (maxUnlinked > 0)
+        {
+            // People named in photos but in none with anyone else: shown too, in a block of their own.
+            var tied = new HashSet<string>(Ties.SelectMany(t => new[] { t.A, t.B }), StringComparer.CurrentCultureIgnoreCase);
+            shownPeople.AddRange(People.Where(p => !tied.Contains(p.Name)).Take(maxUnlinked));
+        }
+        return new PeopleGraphData(shownPeople, ties);
     }
 
     /// <summary>The ties as (person, person, strength) by position in <see cref="People"/>; ties of people not listed are left out.</summary>

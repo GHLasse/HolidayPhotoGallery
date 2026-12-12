@@ -26,8 +26,6 @@ public static class GraphStructure
     public static bool[] Hubs(int count, IReadOnlyList<(int A, int B, double Weight)> links, double share = HubShare, int minPeople = HubMinPeople)
     {
         var hubs = new bool[count];
-        if (count < minPeople)
-            return hubs;
         var degree = new int[count];
         var seen = new HashSet<(int, int)>();
         foreach (var (a, b, weight) in links)
@@ -37,8 +35,11 @@ public static class GraphStructure
             degree[a]++;
             degree[b]++;
         }
+        var linked = degree.Count(d => d > 0); // people with no link at all do not count: they cannot make anyone a hub
+        if (linked < minPeople)
+            return hubs;
         for (var i = 0; i < count; i++)
-            hubs[i] = degree[i] > share * (count - 1);
+            hubs[i] = degree[i] > share * (linked - 1);
         return hubs;
     }
 

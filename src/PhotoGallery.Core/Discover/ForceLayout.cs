@@ -25,7 +25,7 @@ public sealed class ForceLayout
     private readonly double[] _linkDistance, _linkStrength, _linkBias;
 
     public ForceLayout(IReadOnlyList<double> radii, IReadOnlyList<(int A, int B, double Weight)> links,
-                       IReadOnlyList<(double X, double Y)?>? start = null, IReadOnlyList<int>? groups = null, IReadOnlyList<bool>? excluded = null)
+                       IReadOnlyList<(double X, double Y)?>? start = null, IReadOnlyList<int>? groups = null, IReadOnlyList<bool>? excluded = null, IReadOnlyList<bool>? loose = null)
     {
         Count = radii.Count;
         Radius = radii.ToArray();
@@ -35,10 +35,12 @@ public sealed class ForceLayout
         Vy = new double[Count];
         Fixed = new bool[Count];
         Excluded = new bool[Count];
+        Loose = new bool[Count];
         Groups = new int[Count];
         for (var i = 0; i < Count; i++)
         {
             Excluded[i] = excluded is not null && i < excluded.Count && excluded[i];
+            Loose[i] = loose is not null && i < loose.Count && loose[i] && !Excluded[i];
             Groups[i] = groups is not null && i < groups.Count ? groups[i] : -1;
         }
 
@@ -95,6 +97,11 @@ public sealed class ForceLayout
 
     /// <summary>Dots that take no part in the forces, like a hub linked to everyone; see <see cref="PlaceExcluded"/>.</summary>
     public bool[] Excluded { get; }
+
+    /// <summary>Dots with no link at all: out of the forces too, laid out in a block under everyone else (<see cref="PlaceLoose"/>).</summary>
+    public bool[] Loose { get; }
+
+    private bool Idle(int i) => Excluded[i] || Loose[i];
 
     /// <summary>Dots held in place, e.g. the one being dragged; the app sets its X and Y.</summary>
     public bool[] Fixed { get; }
@@ -170,7 +177,7 @@ public sealed class ForceLayout
         var cells = new Dictionary<(int, int), List<int>>();
         for (var i = 0; i < Count; i++)
         {
-            if (Excluded[i])
+            if (Idle(i))
                 continue;
             var key = ((int)Math.Floor(X[i] / cell), (int)Math.Floor(Y[i] / cell));
             if (!cells.TryGetValue(key, out var list))
@@ -180,7 +187,7 @@ public sealed class ForceLayout
         var near = new List<int>();
         for (var i = 0; i < Count; i++)
         {
-            if (Excluded[i])
+            if (Idle(i))
                 continue;
             near.Clear();
             var cx = (int)Math.Floor(X[i] / cell);
@@ -237,7 +244,7 @@ public sealed class ForceLayout
         var gravityX = Gravity / Math.Max(0.2, Aspect);
         for (var i = 0; i < Count; i++)
         {
-            if (Fixed[i] || Excluded[i])
+            if (Fixed[i] || Idle(i))
             {
                 Vx[i] = Vy[i] = 0;
                 continue;
@@ -259,7 +266,7 @@ public sealed class ForceLayout
         var sums = new Dictionary<int, (double X, double Y, int N)>();
         for (var i = 0; i < Count; i++)
         {
-            if (Groups[i] < 0 || Excluded[i])
+            if (Groups[i] < 0 || Idle(i))
                 continue;
             var (sx, sy, n) = sums.GetValueOrDefault(Groups[i]);
             sums[Groups[i]] = (sx + X[i], sy + Y[i], n + 1);
@@ -270,7 +277,7 @@ public sealed class ForceLayout
         var centre = ids.ToDictionary(g => g, g => (X: sums[g].X / sums[g].N, Y: sums[g].Y / sums[g].N, R: 26 * Math.Sqrt(sums[g].N)));
         for (var i = 0; i < Count; i++)
         {
-            if (Groups[i] >= 0 && centre.TryGetValue(Groups[i], out var c) && !Excluded[i])
+            if (Groups[i] >= 0 && centre.TryGetValue(Groups[i], out var c) && !Idle(i))
             {
                 Vx[i] += (c.X - X[i]) * Cohesion * alpha;
                 Vy[i] += (c.Y - Y[i]) * Cohesion * alpha;
@@ -296,7 +303,7 @@ public sealed class ForceLayout
                 var push = (room - distance) / distance * 0.12 * alpha;
                 for (var i = 0; i < Count; i++)
                 {
-                    if (Excluded[i])
+                    if (Idle(i))
                         continue;
                     if (Groups[i] == ids[p])
                     {
@@ -314,6 +321,76 @@ public sealed class ForceLayout
     }
 
     /// <summary>
+    /// Stretches the picture sideways (faces stay round, nothing can start to overlap) so it is about as wide as the
+    /// pane it is shown in, up to <paramref name="maxStretch"/> times; a round cloud in a wide pane leaves its sides empty.
+    /// </summary>
+    public void FitAspect(double maxStretch = 2.5)
+    {
+        double left = double.MaxValue, top = double.MaxValue, right = double.MinValue, bottom = double.MinValue;
+        for (var i = 0; i < Count; i++)
+        {
+            if (Idle(i))
+                continue;
+            left = Math.Min(left, X[i] - Radius[i]);
+            right = Math.Max(right, X[i] + Radius[i]);
+            top = Math.Min(top, Y[i] - Radius[i]);
+            bottom = Math.Max(bottom, Y[i] + Radius[i]);
+        }
+        if (left >= right || top >= bottom)
+            return;
+        var shape = (right - left) / (bottom - top);
+        var want = Math.Max(0.2, Aspect);
+        if (shape >= want * 0.9)
+            return;
+        var factor = Math.Min(maxStretch, want * 0.95 / shape);
+        var middle = (left + right) / 2;
+        for (var i = 0; i < Count; i++)
+        {
+            if (!Idle(i))
+                X[i] = middle + (X[i] - middle) * factor;
+        }
+    }
+
+    /// <summary>
+    /// Lays the dots with no link at all out in rows under everyone else, as wide as the rest of the picture, so
+    /// people who are in no photo with anyone are still there.
+    /// </summary>
+    public void PlaceLoose()
+    {
+        var loose = Enumerable.Range(0, Count).Where(i => Loose[i]).ToList();
+        if (loose.Count == 0)
+            return;
+        double left = double.MaxValue, right = double.MinValue, bottom = double.MinValue;
+        for (var i = 0; i < Count; i++)
+        {
+            if (Idle(i))
+                continue;
+            left = Math.Min(left, X[i] - Radius[i]);
+            right = Math.Max(right, X[i] + Radius[i]);
+            bottom = Math.Max(bottom, Y[i] + Radius[i]);
+        }
+        if (left >= right)
+        {
+            left = 0;
+            right = 600;
+            bottom = 0;
+        }
+        var cell = loose.Max(i => Radius[i]) * 2 + 10;
+        var columns = Math.Max(1, (int)Math.Floor((right - left) / cell));
+        var rows = (loose.Count + columns - 1) / columns;
+        var used = Math.Min(columns, loose.Count);
+        var start = (left + right) / 2 - used * cell / 2 + cell / 2;
+        var top = bottom + 60 + cell / 2; // room for the name of the block above it
+        for (var n = 0; n < loose.Count; n++)
+        {
+            X[loose[n]] = start + n % columns * cell;
+            Y[loose[n]] = top + n / columns * cell;
+            Vx[loose[n]] = Vy[loose[n]] = 0;
+        }
+        _ = rows;
+    }
+
+    /// <summary>
     /// Puts the dots left out of the layout (hubs) in the top-left corner of everyone else, one under the other, so
     /// "you" are in the picture without being the middle of it.
     /// </summary>
@@ -322,7 +399,7 @@ public sealed class ForceLayout
         double left = double.MaxValue, top = double.MaxValue;
         for (var i = 0; i < Count; i++)
         {
-            if (Excluded[i])
+            if (Idle(i))
                 continue;
             left = Math.Min(left, X[i] - Radius[i]);
             top = Math.Min(top, Y[i] - Radius[i]);
