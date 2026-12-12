@@ -47,6 +47,8 @@ public sealed partial class MainWindow
     /// <summary>The column has its new width and all is laid out anew: everything glides from where it was.</summary>
     private void MorphFollowers()
     {
+        if (IsViewerOpen && (_photoWas is not null || _stripWas is not null || _barsWere is { Count: > 0 }))
+            HoldViewerClip();
         if (_photoWas is { } was && CanGlidePhoto)
         {
             var now = PhotoOnScreen(CanvasOnScreen());

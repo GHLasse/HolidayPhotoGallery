@@ -134,7 +134,7 @@ public sealed partial class MainWindow
                 SidePane.Edit => RightPane.Edit,
                 _ => RightPane.Info,
             };
-        if (_panesHidden || _chromeHidden || _workspace is not (Workspace.Library or Workspace.Map))
+        if (_panesHidden || _chromeHidden || _leavingViewerForMap || _workspace is not (Workspace.Library or Workspace.Map))
             return RightPane.None;
         if (_workspace == Workspace.Map)
             return _infoForced == true && PaneUsable(SidePane.Info) ? RightPane.Info : RightPane.None;
