@@ -10,6 +10,7 @@ using PhotoGallery.Core.Cloud;
 using PhotoGallery.Core.Editing;
 using PhotoGallery.Core.Library;
 using PhotoGallery.Core.Localization;
+using PhotoGallery.Core.Slideshow;
 using PhotoGallery.Core.Tagging;
 using PhotoGallery.Core.Updates;
 using PhotoGallery.Core.Viewing;
@@ -2214,6 +2215,11 @@ public sealed partial class MainWindow : Window
         for (var minStars = 2; minStars <= 5; minStars++)
             discoverRating.Items.Add(minStars == 5 ? Tr("5 stars only") : Tr("{0} stars or more", minStars));
         discoverRating.SelectedIndex = ViewModel.DiscoverMinRating - 1;
+        var discoverCount = new ComboBox { Header = Tr("Photos in one play"), MinWidth = 320 };
+        foreach (var choice in SlideSampler.CountChoices)
+            discoverCount.Items.Add(Tr("{0} photos", choice));
+        discoverCount.SelectedIndex = Math.Max(0, SlideSampler.CountChoices.ToList().IndexOf(
+            SlideSampler.CountChoices.MinBy(choice => Math.Abs(choice - ViewModel.DiscoverPlayCount))));
         var slideshow = new StackPanel
         {
             Spacing = 12,
@@ -2230,6 +2236,7 @@ public sealed partial class MainWindow : Window
                 },
                 new TextBlock { Text = Tr("Discover"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], Margin = new Thickness(0, 8, 0, 0) },
                 discoverRating,
+                discoverCount,
                 new TextBlock
                 {
                     Text = Tr("Discover shows these photos as highlights, best rated first and flagged ones ahead of others. Rejected photos never show, and similar shots only once."),
@@ -2609,6 +2616,7 @@ public sealed partial class MainWindow : Window
         ViewModel.SaveAutoAdvance(autoAdvance.IsOn);
         ViewModel.SaveSlideshow(MainViewModel.SlideshowSecondChoices[Math.Max(0, slideSeconds.SelectedIndex)], Math.Max(0, slideRating.SelectedIndex));
         ViewModel.SaveDiscoverMinRating(Math.Max(0, discoverRating.SelectedIndex) + 1);
+        ViewModel.SaveDiscoverPlayCount(SlideSampler.CountChoices[Math.Max(0, discoverCount.SelectedIndex)]);
         if (_workspace == Workspace.Discover)
             _ = ShowDiscoverPageAsync();
         ViewModel.SaveSendWithoutGps(withoutGps.IsOn);

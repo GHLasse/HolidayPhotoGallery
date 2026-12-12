@@ -18,6 +18,18 @@ public sealed partial class MainViewModel
     /// <summary>The choices for the fewest stars a highlight needs, as Settings lists them.</summary>
     public int DiscoverMinRating => Math.Clamp(_settings.DiscoverMinRating, 1, 5);
 
+    /// <summary>How many photos one play from Discover shows (a longer list is sampled at random).</summary>
+    public int DiscoverPlayCount => SlideSampler.ClampCount(_settings.DiscoverPlayCount);
+
+    public void SaveDiscoverPlayCount(int count)
+    {
+        count = SlideSampler.ClampCount(count);
+        if (count == _settings.DiscoverPlayCount)
+            return;
+        _settings.DiscoverPlayCount = count;
+        _settings.Save(SettingsPath);
+    }
+
     public void SaveDiscoverMinRating(int stars)
     {
         stars = Math.Clamp(stars, 1, 5);

@@ -1001,6 +1001,7 @@
     "Photos and videos": "照片和视频",
     "Photos and videos also get the same dates. Left as they are: photos without a date taken, read-only files and videos whose details are kept in a separate file (AVI, MTS). Many files change at once, so cloud folders such as OneDrive upload them again.": "照片和视频都会使用相同的日期。保持不变的有：没有拍摄日期的照片、只读文件，以及详细信息保存在单独文件中的视频（AVI、MTS）。由于会同时更改许多文件，OneDrive 等云文件夹会重新上传它们。",
     "Photos found": "找到的照片",
+    "Photos in one play": "每次播放的照片数",
     "Photos nobody has looked at for faces yet, to find the people in them. Looking for people in new photos by itself is off in Settings › App.": "尚未查找面部的照片，可在其中查找人物。“设置 › 应用”中的自动在新照片中查找人物已关闭。",
     "Photos not looked at for faces yet": "尚未查找面部的照片",
     "Photos not looked at yet are searched quietly whenever nothing else is running. Turning this on downloads the face models first if they aren't there yet.": "尚未查看的照片会在没有其他任务运行时在后台查找。开启此项时，如果还没有人脸模型，会先下载它们。",

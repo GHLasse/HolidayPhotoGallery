@@ -1001,6 +1001,7 @@
     "Photos and videos": "",
     "Photos and videos also get the same dates. Left as they are: photos without a date taken, read-only files and videos whose details are kept in a separate file (AVI, MTS). Many files change at once, so cloud folders such as OneDrive upload them again.": "",
     "Photos found": "",
+    "Photos in one play": "",
     "Photos nobody has looked at for faces yet, to find the people in them. Looking for people in new photos by itself is off in Settings › App.": "",
     "Photos not looked at for faces yet": "",
     "Photos not looked at yet are searched quietly whenever nothing else is running. Turning this on downloads the face models first if they aren't there yet.": "",

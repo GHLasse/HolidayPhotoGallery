@@ -3,10 +3,12 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
+using PhotoGallery.App.Controls;
 using PhotoGallery.App.Imaging;
 using PhotoGallery.App.ViewModels;
 using PhotoGallery.Core.Discover;
 using PhotoGallery.Core.Library;
+using PhotoGallery.Core.Slideshow;
 using static PhotoGallery.Core.Localization.Strings;
 
 namespace PhotoGallery.App;
@@ -23,7 +25,8 @@ public sealed partial class MainWindow
     private int _discoverVersion;
     private DispatcherTimer? _heroTimer;
     private int _discoverYear;
-    private bool _discoverAllTimePeople, _discoverCities;
+    private bool _discoverAllTimePeople;
+    private bool _discoverCities = true; // top destinations by city, unless the country was chosen
 
     /// <summary>Builds the page from the highlights; quick when nothing changed since the last visit.</summary>
     private async Task ShowDiscoverPageAsync()
@@ -67,7 +70,7 @@ public sealed partial class MainWindow
             DiscoverShelves.Children.Add(HeroOnThisDay(set.OnThisDay));
         if (set.Trips.Count > 0)
         {
-            DiscoverShelves.Children.Add(Shelf(Tr("Your trips"), set.Trips.Take(40).Select(TripCard),
+            DiscoverShelves.Children.Add(Shelf(Tr("Your trips"), set.Trips.Select(TripCard),
                                                () => PlayShelf(set.Trips.SelectMany(t => t.Photos))));
         }
         else
@@ -129,6 +132,7 @@ public sealed partial class MainWindow
             _heroFront.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(800) };
         }
         _heroCaption = new TextBlock { Foreground = new SolidColorBrush(Microsoft.UI.Colors.White), TextTrimming = TextTrimming.CharacterEllipsis };
+        _heroFront.Tag = _heroPhotos[0];
         LoadInto(_heroFront, _heroPhotos[0].Path, 1024);
         _heroCaption.Text = HeroCaption(_heroPhotos[0]);
 
@@ -178,6 +182,13 @@ public sealed partial class MainWindow
             Background = ThemeBrush("CardBackgroundFillColorSecondaryBrush"),
             Children = { _heroBack, _heroFront, bar },
         };
+        hero.SizeChanged += (_, e) =>
+        {
+            _heroWidth = e.NewSize.Width;
+            hero.Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };
+            FrameHeroImage(_heroBack);
+            FrameHeroImage(_heroFront);
+        };
         var button = new Button
         {
             Content = hero,
@@ -192,6 +203,39 @@ public sealed partial class MainWindow
         button.Click += (_, _) => PlayShelf(all, all.IndexOf(_heroPhotos[_heroIndex]));
         button.ContextFlyout = PhotoMenu(() => _heroPhotos[_heroIndex]);
         return button;
+    }
+
+    private double _heroWidth;
+
+    /// <summary>
+    /// Fills the banner's width and shows the band of a tall photo with the most faces; photos without faces, or
+    /// whose size is unknown, keep the plain fill that cuts evenly (DS-1).
+    /// </summary>
+    private void FrameHeroImage(Image? image)
+    {
+        if (image is null)
+            return;
+        var plain = true;
+        if (image.Tag is IndexedPhoto photo && _heroWidth > 0 && photo.People.Count > 0 && FaceFocus.UprightAspect(photo) is { } aspect
+            && aspect < _heroWidth / HeroHeight)
+        {
+            var height = _heroWidth / aspect; // the photo's height with its width filling the banner
+            var alignment = FaceFocus.Alignment(photo, _heroWidth / HeroHeight);
+            image.Stretch = Stretch.Fill;
+            image.Width = _heroWidth;
+            image.Height = height;
+            image.VerticalAlignment = VerticalAlignment.Top;
+            image.Margin = new Thickness(0, -(height - HeroHeight) * alignment, 0, 0);
+            plain = false;
+        }
+        if (plain)
+        {
+            image.Stretch = Stretch.UniformToFill;
+            image.Width = double.NaN;
+            image.Height = double.NaN;
+            image.VerticalAlignment = VerticalAlignment.Stretch;
+            image.Margin = new Thickness(0);
+        }
     }
 
     private static string HeroCaption(IndexedPhoto photo)
@@ -225,6 +269,8 @@ public sealed partial class MainWindow
             return;
         var next = (_heroIndex + 1) % _heroPhotos.Count;
         var back = _heroBack;
+        back.Tag = _heroPhotos[next];
+        FrameHeroImage(back);
         if (!await LoadInto(back, _heroPhotos[next].Path, 1024))
             return;
         if (back != _heroBack)
@@ -240,7 +286,7 @@ public sealed partial class MainWindow
 
     // ---- Shelves ----
 
-    /// <summary>A shelf: its title, extra choices and Play in a row, the cards in a row below that scrolls sideways.</summary>
+    /// <summary>A shelf: its title, extra choices and Play in a row, the cards in one row below that shows as many as fit.</summary>
     private StackPanel Shelf(string title, IEnumerable<UIElement> cards, Action play, params UIElement[] extras)
     {
         var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
@@ -254,19 +300,12 @@ public sealed partial class MainWindow
         foreach (var extra in extras)
             header.Children.Add(extra);
         header.Children.Add(PlayButton(Tr("Play"), play));
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Padding = new Thickness(0, 4, 0, 12) };
+        // One row that shows as many cards as fit the window's width: no sideways scrolling.
+        var row = new OneRowPanel { Spacing = 12, Margin = new Thickness(0, 4, 0, 12) };
         foreach (var card in cards)
             row.Children.Add(card);
-        var scroll = new ScrollViewer
-        {
-            HorizontalScrollMode = ScrollMode.Enabled,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            VerticalScrollMode = ScrollMode.Disabled,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Content = row,
-        };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(scroll, title);
-        return new StackPanel { Spacing = 8, Children = { header, scroll } };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(row, title);
+        return new StackPanel { Spacing = 8, Children = { header, row } };
     }
 
     private UIElement ShelfHint(string title, string hint) => new StackPanel
@@ -299,13 +338,15 @@ public sealed partial class MainWindow
     private void PlayShelf(IEnumerable<IndexedPhoto> photos, int startAt = 0)
     {
         StopDiscoverHero();
-        var slides = MainViewModel.SlidesOf(photos);
-        if (slides.Count == 0)
+        var all = MainViewModel.SlidesOf(photos);
+        if (all.Count == 0)
         {
             ResumeDiscoverHero();
             return;
         }
-        StartSlideshow(slides, Math.Clamp(startAt, 0, slides.Count - 1));
+        // A long list (a trip with thousands of highlights) plays as a random but time-ordered pick of a few.
+        var (slides, start) = SlideSampler.Sample(all, ViewModel.DiscoverPlayCount, startAt);
+        StartSlideshow(slides, Math.Clamp(start, 0, slides.Count - 1));
     }
 
     /// <summary>A card with a picture, a title and a line under it; a click plays, right-click shows the menu.</summary>
@@ -447,7 +488,7 @@ public sealed partial class MainWindow
         period.SelectedIndex = allTime ? 1 : 0;
         period.IsEnabled = recent;
         var shelf = Shelf(Tr("Favourite people"), [], () => PlayShelf(Shown().SelectMany(p => p.Photos).Distinct()), period);
-        var cards = (StackPanel)((ScrollViewer)shelf.Children[1]).Content;
+        var cards = (Panel)shelf.Children[1];
         IReadOnlyList<FavouritePerson> Shown() => _discoverAllTimePeople || !recent ? set.People : set.PeopleLastYear;
         void Fill()
         {
@@ -524,7 +565,7 @@ public sealed partial class MainWindow
         picker.SelectedIndex = years.ToList().FindIndex(y => y.Year == _discoverYear);
         YearBest Shown() => years.First(y => y.Year == _discoverYear);
         var shelf = Shelf(Tr("Best of the year"), [], () => PlayShelf(Shown().Photos), picker);
-        var cards = (StackPanel)((ScrollViewer)shelf.Children[1]).Content;
+        var cards = (Panel)shelf.Children[1];
         void Fill()
         {
             cards.Children.Clear();
@@ -559,7 +600,7 @@ public sealed partial class MainWindow
         kind.SelectedIndex = _discoverCities && set.Cities.Count > 0 ? 1 : 0;
         IReadOnlyList<Destination> Shown() => (kind.SelectedIndex == 1 ? set.Cities : set.Countries).Where(d => d.Photos.Count > 0).Take(24).ToList();
         var shelf = Shelf(Tr("Top destinations"), [], () => PlayShelf(Shown().SelectMany(d => d.Photos.Take(10)).Distinct()), kind);
-        var cards = (StackPanel)((ScrollViewer)shelf.Children[1]).Content;
+        var cards = (Panel)shelf.Children[1];
         void Fill()
         {
             cards.Children.Clear();
