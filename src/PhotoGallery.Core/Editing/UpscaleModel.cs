@@ -2,7 +2,7 @@ using System.IO.Compression;
 
 namespace PhotoGallery.Core.Editing;
 
-/// <summary>The two Real-ESRGAN models for scaling a picture up 4×.</summary>
+/// <summary>The models for scaling a picture up 4×.</summary>
 public enum UpscaleQuality
 {
     /// <summary>realesr-general-x4v3: small (about 5 MB) and quick, a little softer.</summary>
@@ -10,10 +10,26 @@ public enum UpscaleQuality
 
     /// <summary>RealESRGAN_x4plus: about 62 MB and roughly ten times slower, the sharpest result.</summary>
     Best,
+
+    /// <summary>
+    /// 4xNomosWebPhoto (RealPLKSR, about 30 MB): trained on photos, keeps skin, hair and grass looking real where
+    /// Real-ESRGAN paints them smooth, but sharpens the flaws of an already blurry or heavily compressed picture;
+    /// see <see cref="ScaleUp.NeedsCleanup"/>. Scale up's faster model.
+    /// </summary>
+    Photo,
+
+    /// <summary>
+    /// 4xNomos8kDAT (DAT, about 65 MB, roughly seven times slower than <see cref="Photo"/> on the processor): trained on
+    /// sharp photos, keeps pores and fine lines on skin, draws hair as strands and turns night noise into fine grain
+    /// where the others paint it smooth or into blotches. Scale up's model for sharp photos (Lasse, 2026-12-04); like
+    /// <see cref="Photo"/>, it sharpens the flaws of a blurry or heavily compressed picture.
+    /// </summary>
+    Detail,
 }
 
 /// <summary>
-/// The Real-ESRGAN models (BSD 3-clause licence), converted to ONNX by Qualcomm AI Hub. They are downloaded
+/// The Real-ESRGAN models (BSD 3-clause licence), converted to ONNX by Qualcomm AI Hub, and 4xNomosWebPhoto by
+/// 4xNomos8kDAT by Philip Hofmann (CC BY 4.0, credited in Settings › Info and the README) from his GitHub releases. They are downloaded
 /// once into the app's data folder, the fast one when it is first needed and the best one only when the user
 /// asks for it; after that, upscaling works offline and no photo ever leaves the PC. Both take 128 × 128
 /// pixel tiles (RGB from 0 to 1) and give back 512 × 512.
@@ -27,10 +43,21 @@ public static class UpscaleModel
     public const int Tile = 128;
     public const int Scale = 4;
 
-    private sealed record Model(string Name, ModelFile Zip, long DownloadSize);
+    // Zipped: the Real-ESRGAN models come as a zip of the model and its weights (".data"); the Nomos ones are one plain file.
+    private sealed record Model(string Name, ModelFile Zip, long DownloadSize, bool Zipped = true);
 
     private static Model Of(UpscaleQuality quality) => quality switch
     {
+        UpscaleQuality.Detail => new("4xNomos8kDAT",
+            new("4xNomos8kDAT.onnx",
+                "https://github.com/Phhofm/models/releases/download/4xNomos8kDAT/4xNomos8kDAT_fp32_opset17.onnx",
+                "b135b3fd1a774e4570aecafee682d961279a2e84d19c700d299c514c71ce7ae3"),
+            64_515_025, Zipped: false),
+        UpscaleQuality.Photo => new("4xNomosWebPhoto_RealPLKSR",
+            new("4xNomosWebPhoto_RealPLKSR.onnx",
+                "https://github.com/Phhofm/models/releases/download/4xNomosWebPhoto_RealPLKSR/4xNomosWebPhoto_RealPLKSR_fp32_opset17.onnx",
+                "146669e66cd3b22a4b97b0cf83f9bb2bcf20cd4ffd51fe76f91b95a4a8002df6"),
+            29_805_849, Zipped: false),
         UpscaleQuality.Best => new("real_esrgan_x4plus",
             new("real_esrgan_x4plus.zip", BaseUrl + "real_esrgan_x4plus" + Release + "real_esrgan_x4plus-onnx-float.zip",
                 "05aa31323c6a7e831493171cac970e398697709cae7e7ae8e0760e6da4d64ca4"),
@@ -46,13 +73,13 @@ public static class UpscaleModel
 
     public static string DefaultFolder(string dataFolder, UpscaleQuality quality) => Path.Combine(dataFolder, "Models", Of(quality).Name);
 
-    /// <summary>The model file in <paramref name="folder"/>; its weights are in a ".data" file next to it.</summary>
+    /// <summary>The model file in <paramref name="folder"/>; a Real-ESRGAN model's weights are in a ".data" file next to it.</summary>
     public static string ModelPath(string folder, UpscaleQuality quality) => Path.Combine(folder, Of(quality).Name + ".onnx");
 
     public static bool IsInstalled(string folder, UpscaleQuality quality)
     {
         var model = ModelPath(folder, quality);
-        return File.Exists(model) && File.Exists(Path.ChangeExtension(model, ".data"));
+        return File.Exists(model) && (!Of(quality).Zipped || File.Exists(Path.ChangeExtension(model, ".data")));
     }
 
     /// <summary>Downloads the model and unpacks it; progress is a fraction from 0 to 1.</summary>
@@ -64,6 +91,8 @@ public static class UpscaleModel
             return;
         var model = Of(quality);
         await ModelDownloader.DownloadAsync(folder, [model.Zip], model.DownloadSize, progress, handler, cancellationToken).ConfigureAwait(false);
+        if (!model.Zipped)
+            return;
         var zipPath = Path.Combine(folder, model.Zip.File);
         Unpack(zipPath, folder);
         File.Delete(zipPath);

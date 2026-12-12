@@ -36,8 +36,10 @@ public sealed class PhotoItemViewModel(IndexedPhoto photo) : ObservableObject
                 OnPropertyChanged(nameof(IsFlagged));
                 OnPropertyChanged(nameof(RejectVisibility));
                 OnPropertyChanged(nameof(ThumbnailOpacity));
+                OnPropertyChanged(nameof(StripTileOpacity));
                 OnPropertyChanged(nameof(Tooltip));
                 OnPropertyChanged(nameof(DurationText));
+                OnPropertyChanged(nameof(PanoramaVisibility));
                 NotifyQualityHints();
             }
         }
@@ -190,6 +192,12 @@ public sealed class PhotoItemViewModel(IndexedPhoto photo) : ObservableObject
     public Microsoft.UI.Xaml.Visibility VideoVisibility =>
         Photo.IsVideo ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
 
+    /// <summary>A 360° photo (L-9): the tile shows "360°", and the viewer lets you look around in it.</summary>
+    public bool IsPanorama => Photo.IsPanorama;
+
+    public Microsoft.UI.Xaml.Visibility PanoramaVisibility =>
+        Photo.IsPanorama ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+
     /// <summary>A Live Photo (its clip is hidden with it) shows "LIVE" in the info pane, as on the iPhone.</summary>
     public bool IsLive => LivePhotos.Has(Path);
 
@@ -227,6 +235,27 @@ public sealed class PhotoItemViewModel(IndexedPhoto photo) : ObservableObject
 
     /// <summary>Rejected photos are dimmed in the grid, like in Lightroom.</summary>
     public double ThumbnailOpacity => Photo.Rejected ? 0.4 : 1;
+
+    private bool _isViewerCurrent;
+
+    /// <summary>True for the photo the viewer shows; its filmstrip tile gets a ring and the others fade back.</summary>
+    public bool IsViewerCurrent
+    {
+        get => _isViewerCurrent;
+        set
+        {
+            if (SetProperty(ref _isViewerCurrent, value))
+            {
+                OnPropertyChanged(nameof(StripRingOpacity));
+                OnPropertyChanged(nameof(StripTileOpacity));
+            }
+        }
+    }
+
+    public double StripRingOpacity => IsViewerCurrent ? 1 : 0;
+
+    // Rejected photos stay fainter, as in the grid.
+    public double StripTileOpacity => (IsViewerCurrent ? 1 : 0.5) * ThumbnailOpacity;
 
     public string Tooltip
     {
@@ -277,6 +306,7 @@ public sealed class PhotoItemViewModel(IndexedPhoto photo) : ObservableObject
     private static int _loading;
     private LinkedListNode<PhotoItemViewModel>? _loadedNode;
     private int _shown;
+    private int _failures; // tries in a row that failed for a lack of memory or a stuck call
 
     /// <summary>A grid or strip shows this tile now (or stopped showing it): its thumbnail is loaded or kept.</summary>
     public void SetShown(bool shown)
@@ -296,6 +326,12 @@ public sealed class PhotoItemViewModel(IndexedPhoto photo) : ObservableObject
         _ = LoadWaitingAsync();
     }
 
+    /// <summary>A photo's tile showed the decoded photo because Windows gave only its file-type icon.</summary>
+    public static event Action<PhotoItemViewModel>? WindowsThumbnailMissing;
+
+    // Noted once per session and tile, not each time the tile scrolls into view again.
+    private bool _windowsThumbnailNoted;
+
     private static async Task LoadWaitingAsync()
     {
         if (_loading >= Loaders)
@@ -312,12 +348,36 @@ public sealed class PhotoItemViewModel(IndexedPhoto photo) : ObservableObject
                 }
                 try
                 {
-                    item.Thumbnail = await ImageLoader.LoadShellThumbnailAsync(item.Path, ThumbnailSize);
+                    if (item.IsVideo)
+                        item.Thumbnail = await ImageLoader.LoadShellThumbnailAsync(item.Path, ThumbnailSize);
+                    else
+                    {
+                        var loaded = await ImageLoader.LoadPhotoThumbnailAsync(item.Path, ThumbnailSize, item.Photo.Width, item.Photo.Height,
+                                                                               item.Photo.Orientation);
+                        item.Thumbnail = loaded.Image;
+                        if (loaded.NoWindowsThumbnail && !item._windowsThumbnailNoted)
+                        {
+                            // The tile shows the decoded photo; Repair learns that Windows (Explorer and other programs) has no thumbnail.
+                            item._windowsThumbnailNoted = true;
+                            WindowsThumbnailMissing?.Invoke(item);
+                        }
+                    }
+                    item._failures = 0;
                     item.Keep();
                 }
-                catch (Exception)
+                catch (Exception ex)
                 {
-                    // Unreadable file or missing codec: the tile keeps its placeholder.
+                    // Unreadable file or missing codec: the tile keeps its placeholder, and is asked for again when it
+                    // next scrolls into view. A lack of memory (another app took it) or a call that got stuck passes,
+                    // so a tile on screen tries again by itself a little later.
+                    item._thumbnailRequested = false;
+                    if (MemoryTrouble.IsMemoryFailure(ex))
+                    {
+                        ForgetHidden();
+                        Native.SystemMemory.TrimSoon();
+                    }
+                    if (MemoryTrouble.IsPassing(ex))
+                        item.RetryLater();
                 }
             }
         }
@@ -325,6 +385,36 @@ public sealed class PhotoItemViewModel(IndexedPhoto photo) : ObservableObject
         {
             _loading--;
         }
+    }
+
+    private async void RetryLater()
+    {
+        var attempt = ++_failures;
+        if (attempt == 1)
+            App.Trace("A thumbnail could not be loaded for now (memory short or Windows not answering); trying again shortly.");
+        await Task.Delay(MemoryTrouble.RetryDelay(attempt));
+        if (_shown > 0 && _thumbnail is null)
+            EnsureThumbnail();
+    }
+
+    /// <summary>
+    /// Memory ran short, or the app has been left alone a while: lets go of every thumbnail no tile shows now (they
+    /// load again when scrolled to). Returns how many.
+    /// </summary>
+    public static int ForgetHidden()
+    {
+        var forgotten = 0;
+        for (var node = Loaded.First; node is not null;)
+        {
+            var next = node.Next;
+            if (node.Value._shown == 0)
+            {
+                node.Value.Forget();
+                forgotten++;
+            }
+            node = next;
+        }
+        return forgotten;
     }
 
     // Notes the thumbnail as the newest, and lets go of the oldest ones no tile shows.
@@ -369,9 +459,12 @@ public sealed class PhotoItemViewModel(IndexedPhoto photo) : ObservableObject
             Thumbnail = IsVideo ? await ImageLoader.LoadShellThumbnailAsync(Path, ThumbnailSize) : await ImageLoader.DecodeAsync(Path, ThumbnailSize);
             Keep();
         }
-        catch (Exception)
+        catch (Exception ex)
         {
             Thumbnail = null;
+            _thumbnailRequested = false; // asked for again when shown, or shortly when memory was short
+            if (MemoryTrouble.IsPassing(ex))
+                RetryLater();
         }
     }
 }

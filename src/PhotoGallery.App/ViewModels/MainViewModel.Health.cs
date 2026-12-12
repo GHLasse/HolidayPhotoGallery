@@ -42,7 +42,7 @@ public sealed partial class MainViewModel
         await Task.Run(() =>
         {
             var misnamed = File.Exists(item.Path) && FileCheck.IsMisnamed(item.Path);
-            _index.SaveCheck(item.Path, misnamed ? FileHealth.Misnamed : FileHealth.Whole, item.Photo.FileModifiedUtc);
+            _index.SaveCheck(item.Path, misnamed ? FileHealth.Misnamed : FileHealth.Whole, item.Photo.FileModifiedUtc, keepWindowsNote: false);
         });
         Inform(Tr("{0} is no longer marked as damaged.", item.FileName));
         if (DamagedOnly)
@@ -54,17 +54,20 @@ public sealed partial class MainViewModel
 
     /// <summary>
     /// Checks one file now and keeps the result in the index, e.g. after a save was refused for its wrong
-    /// extension, so the Damaged files filter and Repair know about it at once.
+    /// extension, so the Damaged files filter and Repair know about it at once. <paramref name="brokenDetails"/>: ExifTool
+    /// found its XMP details broken, which the check itself sees in JPEGs only.
     /// </summary>
-    public async Task<FileHealth> NoteHealthAsync(string path)
+    public async Task<FileHealth> NoteHealthAsync(string path, bool brokenDetails = false)
     {
         try
         {
             var health = await Task.Run(() =>
             {
                 var found = FileCheck.Check(path);
+                if (brokenDetails && found == FileHealth.Whole)
+                    found = FileHealth.BrokenDetails;
                 var misnamed = found is not (FileHealth.Whole or FileHealth.Misnamed) && FileCheck.IsMisnamed(path);
-                _index.SaveCheck(path, found, File.GetLastWriteTimeUtc(path), misnamed);
+                _index.SaveCheck(path, found, File.GetLastWriteTimeUtc(path), misnamed, PreviewCheck.Check(path));
                 return found;
             });
             HealthChanged?.Invoke();
@@ -127,6 +130,7 @@ public sealed partial class MainViewModel
         _checkingFiles = true;
         var unreadable = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var damagedBefore = await Task.Run(_index.CountDamaged);
+        var thumbnailsBefore = await Task.Run(_index.CountPreviewProblems);
         try
         {
             while (true)
@@ -136,16 +140,19 @@ public sealed partial class MainViewModel
                     .Where(p => !unreadable.Contains(p.Path)).Take(Batch).ToList();
                 if (todo.Count == 0)
                     break;
+                var progress = await Task.Run(_index.GetFileCheckProgress);
+                var n = 0;
                 foreach (var (path, modified) in todo)
                 {
-                    ShowBackground("files", Tr("Checking files for damage…"));
-                    while (IsBusy || HasPendingSaves)
-                        await Task.Delay(2000);
+                    ShowBackground("files", ProgressLabel.Of(Tr("Checking files for damage"), progress.Done + ++n, progress.Total));
+                    // One photo at a time among all the background jobs, and only while the user isn't busy (BackgroundTurnAsync).
+                    using var turn = await BackgroundTurnAsync();
                     try
                     {
                         var health = await Task.Run(() => FileCheck.Check(path));
                         var misnamed = health is not (FileHealth.Whole or FileHealth.Misnamed) && await Task.Run(() => FileCheck.IsMisnamed(path));
-                        await Task.Run(() => _index.SaveCheck(path, health, modified, misnamed));
+                        var preview = await Task.Run(() => PreviewCheck.Check(path));
+                        await Task.Run(() => _index.SaveCheck(path, health, modified, misnamed, preview));
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
@@ -161,8 +168,14 @@ public sealed partial class MainViewModel
         }
 
         var damaged = await Task.Run(_index.CountDamaged);
+        var thumbnails = await Task.Run(_index.CountPreviewProblems);
         DamagedCount = damaged;
-        if (damaged > damagedBefore)
+        // Only broken thumbnails were found: the photos themselves are fine, so the banner says that.
+        if (damaged - thumbnails <= damagedBefore - thumbnailsBefore && thumbnails > thumbnailsBefore)
+            Warn(thumbnails == 1
+                ? Tr("1 photo has a broken thumbnail. Choose Missing › Damaged files to see it, then select it and choose Repair.")
+                : Tr("{0} photos have a broken thumbnail. Choose Missing › Damaged files to see them, then select them and choose Repair.", thumbnails));
+        else if (damaged > damagedBefore)
             Warn(damaged == 1
                 ? Tr("1 photo file is damaged. Choose Missing › Damaged files to see it, then select it and choose Repair.")
                 : Tr("{0} photo files are damaged. Choose Missing › Damaged files to see them, then select one and choose Repair.", damaged));

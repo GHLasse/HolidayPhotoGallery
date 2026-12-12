@@ -58,9 +58,18 @@ needed.
 - Auto tags are plain keywords other apps understand, and can be removed together
 
 **Editing**
-- Crop freely or to common ratios (1:1, 4:3, 3:2, 16:9, print sizes and more)
-- Automatic brightness and contrast; rotate JPEG, HEIC, PNG, WebP, TIFF and GIF
-- Undo the last edit or go back to the original; save in the original format or as JPEG
+- An Edit pane beside the photo: enhance light and colours, rotate, flip, and fine-tune light and colour with sliders
+- Crop freely or to common ratios (1:1, 4:3, 3:2, 16:9, print sizes and more), and straighten by up to 45°
+- One-click looks (vivid, warm, matte, vintage, black and white and more) with a strength slider, including Beauty for portraits (smoother skin, brighter eyes, whiter teeth)
+- Remove spots and blemishes with a click, and erase people or things with the AI magic eraser, on your PC
+- Reduce noise in night and indoor shots instantly, or switch on AI for a cleaner result from a local model; a strength slider keeps skin's texture
+- Sharpen slightly soft photos instantly, or switch on AI to remove the blur of a shaking hand or a moving boat with a local model
+- Take out red eyes softly, also in group photos, and fix the glowing eyes of pets
+- Scale up to HD, 4K or 8K with AI, with faces drawn again in fine detail
+- Looks suggested for each photo, and pinned favourites on top
+- Edits keep the colour profile and HDR of iPhone and Pixel photos
+- Rotate JPEG, HEIC, PNG, WebP, TIFF and GIF
+- Undo the last edit or go back to the original; save in the original format, as JPEG or as a copy
 
 **Import, videos and tidying up**
 - Import from a phone, camera or SD card
@@ -101,7 +110,7 @@ Microsoft Store; most Windows 11 PCs already have them. Saving HEIC also needs t
 - Windows 10 version 1809 or later, or Windows 11, 64-bit (x64).
 - The installer is per user and needs no admin rights. The zip runs without installing.
 - The tagging model (about 750 MB), the face models (about 40 MB) and the upscaling models download the first time they are needed.
-- The internet is only used for map tiles, satellite pictures and place names (OpenStreetMap), those one-time model downloads, update checks on GitHub, and Google Photos or OneDrive once you link them.
+- The internet is only used for map tiles, satellite pictures and place names (OpenStreetMap), heights for photos without one (Open-Meteo), those one-time model downloads, update checks on GitHub, and Google Photos or OneDrive once you link them.
 - The app is not code-signed yet, so Windows SmartScreen may warn the first time ("More info", then "Run anyway").
 
 ## Downloads and branches
@@ -165,13 +174,21 @@ It builds on the work of others (Settings › Info lists the same):
 | [Microsoft.ML.Tokenizers](https://github.com/dotnet/machinelearning) | Text input for tagging | MIT |
 | [SigLIP 2](https://huggingface.co/google/siglip2-base-patch16-224) by Google ([ONNX version](https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX)) | Automatic tagging | Apache 2.0 |
 | [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) and [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) (OpenCV Zoo) | Finding and recognising faces | MIT, Apache 2.0 |
-| [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) by Xintao Wang et al. (versions from [Qualcomm AI Hub](https://huggingface.co/qualcomm)) | AI upscaling in the repair wizard | BSD 3-Clause |
+| [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) by Xintao Wang et al. (versions from [Qualcomm AI Hub](https://huggingface.co/qualcomm)) | AI upscaling in the repair wizard and Scale up in the Edit pane | BSD 3-Clause |
+| Big-[LaMa](https://github.com/advimman/lama) by Roman Suvorov et al., Samsung AI Center ([ONNX version by Carve](https://huggingface.co/Carve/LaMa-ONNX)) | The magic eraser in the Edit pane | Apache 2.0 |
+| [SCUNet](https://github.com/cszn/SCUNet) by Kai Zhang et al., ETH Zürich ([ONNX version by Heliosoph](https://huggingface.co/Heliosoph/scunet-onnx)) | Reduce noise with AI in the Edit pane | Apache 2.0 |
+| [4xNomos8kDAT](https://github.com/Phhofm/models/releases/tag/4xNomos8kDAT) by Philip Hofmann (his ONNX version, used unchanged) | AI upscaling for Scale up in the Edit pane (Real-ESRGAN takes over for blurry or heavily compressed photos) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| [4xNomosWebPhoto_RealPLKSR](https://github.com/Phhofm/models/releases/tag/4xNomosWebPhoto_RealPLKSR) by Philip Hofmann (his ONNX version, used unchanged) | Faster AI upscaling for Scale up, offered when a photo would take long | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| [GFPGAN](https://github.com/TencentARC/GFPGAN) 1.4 by Xintao Wang et al., Tencent ARC ([ONNX version from FaceFusion](https://github.com/facefusion/facefusion-assets)) | Drawing faces again after Scale up in the Edit pane | Apache 2.0 |
+| [RestoreFormer++](https://github.com/wzhouxiff/RestoreFormerPlusPlus) by Zhouxia Wang et al. ([ONNX version from FaceFusion](https://github.com/facefusion/facefusion-assets)) | Drawing faces again after Scale up, when chosen in Settings | Apache 2.0 |
+| [NAFNet](https://github.com/megvii-research/NAFNet) by Liangyu Chen et al., Megvii ([ONNX version from OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/main/models/deblurring_nafnet)) | Sharpen with AI (remove blur) in the Edit pane | MIT |
 | [Leaflet](https://leafletjs.com), [MapLibre GL JS](https://maplibre.org) | The map | BSD 2-Clause, BSD 3-Clause |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) | Map data, © OpenStreetMap contributors | ODbL |
 | [OpenFreeMap](https://openfreemap.org) | Map tiles | MIT, ODbL |
 | [Sentinel-2 cloudless](https://s2maps.eu) by EOX IT Services GmbH | Satellite pictures (contains modified Copernicus Sentinel data) | CC BY-NC-SA 4.0 |
 | [Esri World Imagery](https://www.esri.com/en-us/legal/terms/full-master-agreement) | Sharp satellite pictures, when the app has an Esri key | Esri terms of use |
 | [Nominatim](https://nominatim.org) | Place names and positions | GPL 2.0 (service), ODbL (data) |
+| [Open-Meteo](https://open-meteo.com) | The ground’s height for a position | CC BY 4.0 |
 | [Unicode CLDR](https://cldr.unicode.org) | Country names in many languages | Unicode License v3 |
 | [Inno Setup](https://jrsoftware.org/isinfo.php) by Jordan Russell | The installer | Inno Setup License |
 

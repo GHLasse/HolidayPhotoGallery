@@ -22,6 +22,9 @@ public sealed record PhotoQuery
 
     public int MinRating { get; init; }
 
+    /// <summary>Only photos without stars (rating 0, or a negative rating some apps write for rejected).</summary>
+    public bool UnratedOnly { get; init; }
+
     public bool FlaggedOnly { get; init; }
 
     /// <summary>Only rejected photos, e.g. to check them before they go to the Recycle Bin.</summary>
@@ -32,6 +35,15 @@ public sealed record PhotoQuery
 
     /// <summary>Only photos with nobody named in them.</summary>
     public bool WithoutPeople { get; init; }
+
+    /// <summary>
+    /// Only photos with a face found on them that has no name yet, even when others on the photo are named.
+    /// Hidden faces don't count, nor photos not looked at for faces yet.
+    /// </summary>
+    public bool WithUnnamedFaces { get; init; }
+
+    /// <summary>Only photos (not videos) the face finder has not looked at yet.</summary>
+    public bool NotFaceScanned { get; init; }
 
     /// <summary>Only photos without a GPS position, to place on the map.</summary>
     public bool WithoutLocation { get; init; }
@@ -66,7 +78,7 @@ public sealed record PhotoQuery
     /// <summary>Photos, videos or both.</summary>
     public MediaKind Media { get; init; }
 
-    /// <summary>Only photos whose file the health check found damaged (<see cref="FileCheck"/>).</summary>
+    /// <summary>Only photos whose file the health check found damaged (<see cref="FileCheck"/>), or whose thumbnail is broken (<see cref="PreviewCheck"/>).</summary>
     public bool DamagedOnly { get; init; }
 
     /// <summary>Only photos whose name claims the wrong format (<see cref="FileHealth.Misnamed"/>).</summary>

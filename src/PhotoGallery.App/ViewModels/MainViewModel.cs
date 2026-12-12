@@ -2,7 +2,9 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using System.Globalization;
 using PhotoGallery.App.Imaging;
+using PhotoGallery.Core.Housekeeping;
 using PhotoGallery.Core;
+using PhotoGallery.Core.Appearance;
 using PhotoGallery.Core.Editing;
 using PhotoGallery.Core.ExifTool;
 using PhotoGallery.Core.Faces;
@@ -10,6 +12,8 @@ using PhotoGallery.Core.Geocoding;
 using PhotoGallery.Core.Library;
 using PhotoGallery.Core.Metadata;
 using PhotoGallery.Core.Tagging;
+using PhotoGallery.Core.Tracks;
+using PhotoGallery.Core.Viewing;
 using static PhotoGallery.Core.Localization.Strings;
 
 namespace PhotoGallery.App.ViewModels;
@@ -32,10 +36,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private string _searchText = "";
     private string? _sort;
     private int _minRating;
+    private bool _unratedOnly;
     private bool _flaggedOnly;
     private MediaKind _media;
     private bool _withoutTags;
-    private bool _withoutPeople;
+    private bool _unnamedFacesOnly;
     private bool _withoutLocation;
     private bool _hasReadOnlyPhotos;
     private DateTimeOffset? _takenFrom;
@@ -52,7 +57,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private List<CameraFilterViewModel> _cameras = [AllCameras, NoCamera];
     private ReverseGeocoder? _geocoder;
     private readonly PhotoEditService? _photoEditor;
-    private ImageTagger? _tagger;
+    private readonly KeptModel<ImageTagger> _tagger = new("tagging");
     private float[][]? _labelVectors;
 
     public MainViewModel()
@@ -62,14 +67,24 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         // Copies without the GPS position left from the last run (a share keeps its copies until the next one).
         _ = Task.Run(() => Core.Cloud.OutgoingCopies.Clear(OutgoingFolder));
 
-        _exifTool = ExifToolProcess.TryStart();
+        _exifTool = ExifToolProcess.TryStart(ExifToolProcess.DefaultLanes);
         if (_exifTool is not null)
         {
+            _exifTool.Trouble += App.Trace;
             _metadata = new PhotoMetadataService(_exifTool);
             _metadata.WrongFormatFound += path => _uiContext?.Post(_ => _ = NoteHealthAsync(path), null);
+            // Noted at once, so the error banner that follows can offer Repair for it.
+            _metadata.BrokenXmpFound += path =>
+            {
+                NoteBrokenDetails(path);
+                _uiContext?.Post(_ => _ = NoteHealthAsync(path, brokenDetails: true), null);
+            };
             // M-6: a save first checks the file is as the index read it; another PC's change is merged in.
             _metadata.BasisFor = path => _index.GetPhoto(path);
             _metadata.ChangedElsewhere += (path, clashes) => _uiContext?.Post(_ => ChangedElsewhere(path, clashes), null);
+            // A video playing in the viewer holds its file open, so the viewer lets go of it while it is saved.
+            _metadata.ReleaseFile = path => ReleaseVideo?.Invoke(path) ?? Task.FromResult(false);
+            _metadata.Released += path => _uiContext?.Post(_ => VideoReleased?.Invoke(path), null);
             _indexer = new LibraryIndexer(_index, _metadata);
             _photoEditor = new PhotoEditService(_metadata);
         }
@@ -77,6 +92,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         foreach (var folder in _settings.Folders.Where(f => !PrivateMarks.IsFolderPrivate(f)))
             Folders.Add(new FolderNodeViewModel(folder, isRoot: true));
     }
+
+    /// <summary>"photo.jpg: why" for a list of failures, without naming the file twice when the reason already does.</summary>
+    private static string FailureLine(string fileName, Exception ex) =>
+        ex.Message.Contains(fileName, StringComparison.OrdinalIgnoreCase) ? ex.Message : $"{fileName}: {ex.Message}";
+
+    /// <summary>Asked before details are saved into a video; true when the viewer stopped playing it to let go of the file.</summary>
+    public Func<string, Task<bool>>? ReleaseVideo { get; set; }
+
+    /// <summary>The video let go of through <see cref="ReleaseVideo"/> is saved, so it can play again (on the UI thread).</summary>
+    public event Action<string>? VideoReleased;
 
     public ObservableCollection<FolderNodeViewModel> Folders { get; } = [];
 
@@ -196,8 +221,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         get => null;
         set
         {
-            if (!string.IsNullOrEmpty(value))
-                Notify(value, NoticeSeverity.Error);
+            if (string.IsNullOrEmpty(value))
+                return;
+            // Photos whose save failed for broken details get a Repair button on the banner that says so.
+            var broken = TakeBrokenDetails();
+            Notify(value, NoticeSeverity.Error, actions: broken.Count == 0 ? null : [new NoticeAction(Tr("Repair"), () => MendDetailsAsync(broken))]);
         }
     }
 
@@ -314,6 +342,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _settings.Save(SettingsPath);
     }
 
+    /// <summary>The main window's size, position and maximized state as it last closed (null on a first start).</summary>
+    public WindowPlacement? WindowPlacement => _settings.Window;
+
+    /// <summary>Remembers the main window's size, position and maximized state; saved as it closes.</summary>
+    public void SaveWindowPlacement(WindowPlacement placement)
+    {
+        var old = _settings.Window;
+        if (old is not null && old.X == placement.X && old.Y == placement.Y && old.Width == placement.Width
+            && old.Height == placement.Height && old.Scale == placement.Scale && old.Maximized == placement.Maximized)
+            return;
+        _settings.Window = placement;
+        _settings.Save(SettingsPath);
+    }
+
     /// <summary>Shows a folder's photos, as when it is picked in the folder tree.</summary>
     public void ShowFolder(string path)
     {
@@ -357,14 +399,57 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>Index into the rating filter list: 0 = any, 1-5 = at least that many stars.</summary>
+    /// <summary>At least this many stars; 0 = any rating.</summary>
     public int MinRating
     {
         get => _minRating;
         set
         {
-            if (SetProperty(ref _minRating, Math.Max(0, value)))
-                _ = SearchAsync();
+            if (!SetProperty(ref _minRating, Math.Clamp(value, 0, 5)))
+                return;
+            if (_minRating > 0 && _unratedOnly)
+            {
+                _unratedOnly = false; // "no stars" and "at least N stars" can't both hold
+                OnPropertyChanged(nameof(UnratedOnly));
+            }
+            OnPropertyChanged(nameof(RatingFilterIndex));
+            _ = SearchAsync();
+        }
+    }
+
+    /// <summary>Shows only photos without stars; set from the rating filter or from "Still to do".</summary>
+    public bool UnratedOnly
+    {
+        get => _unratedOnly;
+        set
+        {
+            if (!SetProperty(ref _unratedOnly, value))
+                return;
+            if (value && _minRating > 0)
+            {
+                _minRating = 0;
+                OnPropertyChanged(nameof(MinRating));
+            }
+            OnPropertyChanged(nameof(RatingFilterIndex));
+            _ = SearchAsync();
+        }
+    }
+
+    /// <summary>Index into the rating filter list: 0 = any, 1 = no rating, 2-6 = at least 1-5 stars.</summary>
+    public int RatingFilterIndex
+    {
+        get => _unratedOnly ? 1 : _minRating == 0 ? 0 : _minRating + 1;
+        set
+        {
+            if (value < 0 || value == RatingFilterIndex)
+                return;
+            if (value == 1)
+                UnratedOnly = true;
+            else
+            {
+                UnratedOnly = false;
+                MinRating = value == 0 ? 0 : value - 1;
+            }
         }
     }
 
@@ -401,13 +486,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>Shows only photos with nobody named in them.</summary>
-    public bool WithoutPeople
+    /// <summary>
+    /// The faces choice under Still to do. With Find people automatically on, shows only photos with a face
+    /// that has no name yet, even when others on them are named; photos without faces (landscapes) and hidden
+    /// faces don't count. With it off, shows the photos not looked at for faces yet (see <see cref="FacesToDoFilter"/>).
+    /// </summary>
+    public bool UnnamedFacesOnly
     {
-        get => _withoutPeople;
+        get => _unnamedFacesOnly;
         set
         {
-            if (SetProperty(ref _withoutPeople, value))
+            if (SetProperty(ref _unnamedFacesOnly, value))
                 _ = SearchAsync();
         }
     }
@@ -459,9 +548,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>How many filters "Clear filters" would reset: the search text, each tag and person, and every other filter set.</summary>
     public int ActiveFilterCount =>
         (string.IsNullOrWhiteSpace(SearchText) ? 0 : 1) + SelectedTags.Count + SelectedPeople.Count +
-        (MinRating > 0 ? 1 : 0) + (FlaggedOnly ? 1 : 0) + (RejectedOnly ? 1 : 0) + (_selectedCamera is null ? 0 : 1) + (_media == MediaKind.All ? 0 : 1) +
+        (MinRating > 0 || UnratedOnly ? 1 : 0) + (FlaggedOnly ? 1 : 0) + (RejectedOnly ? 1 : 0) + (_selectedCamera is null ? 0 : 1) + (_media == MediaKind.All ? 0 : 1) +
         (TakenFrom is null ? 0 : 1) + (TakenTo is null ? 0 : 1) +
-        (WithoutTags ? 1 : 0) + (WithoutPeople ? 1 : 0) + (WithoutLocation ? 1 : 0) + (WithoutDate ? 1 : 0) + (DamagedOnly ? 1 : 0) + (QualityHintsOnly ? 1 : 0) + (SelectedPlace is null ? 0 : 1) +
+        (WithoutTags ? 1 : 0) + (UnnamedFacesOnly ? 1 : 0) + (WithoutLocation ? 1 : 0) + (WithoutDate ? 1 : 0) + (DamagedOnly ? 1 : 0) + (QualityHintsOnly ? 1 : 0) + (SelectedPlace is null ? 0 : 1) +
         (OnGoogleOnly || NotOnGoogleOnly ? 1 : 0) + (OnOneDriveOnly || NotOnOneDriveOnly ? 1 : 0) + (_similarTo is null ? 0 : 1);
 
     /// <summary>
@@ -492,6 +581,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         await RescanAsync();
         _ = KeepBackgroundJobsGoingAsync();
+        _ = KeepMemoryTidyAsync();
     }
 
     public async Task AddFolderAsync(string path)
@@ -547,13 +637,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         await WaitForSavesAsync(); // the info pane's edits are in the files first
 
         IsBusy = true;
-        int read = 0, removed = 0;
+        int read = 0, removed = 0, added = 0, updated = 0;
         try
         {
             var progress = new Progress<IndexProgress>(p =>
-                StatusText = p.Total == 0
-                    ? Tr("Checking {0}…", p.Folder)
-                    : Tr("Reading {0} of {1} new or changed photos in {2}…", p.Processed, p.Total, p.Folder));
+                StatusText = p.Total == 0 ? Tr("Checking {0}…", p.Folder)
+                    // Unchanged photos read again after an app update: they are not new, so the text must not say so.
+                    : p.Updating ? ProgressLabel.Of(Tr("Updating photo details in {0} for this app version", p.Folder), p.Processed, p.Total)
+                    : ProgressLabel.Of(Tr("Reading new or changed photos in {0}", p.Folder), p.Processed, p.Total));
 
             foreach (var folder in folders)
             {
@@ -564,7 +655,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     var changes = await _indexer.SyncFolderAsync(folder, progress, fileFailed: (path, ex) =>
                         App.Trace($"Could not read {path}: {ex}"));
                     (read, removed) = (read + changes.Read, removed + changes.Removed);
-                    App.Trace($"Rescan of \"{folder}\": exists {Directory.Exists(folder)}, {changes.OnDisk} photos on disk, {changes.Known} in the index");
+                    (added, updated) = (added + changes.New, updated + changes.Updated);
+                    App.Trace($"Rescan of \"{folder}\": exists {Directory.Exists(folder)}, {changes.OnDisk} photos on disk, {changes.Known} in the index, " +
+                              $"read {changes.New} new, {changes.Changed} changed, {changes.Updated} unchanged for this app version");
                     if (!Directory.Exists(folder))
                         Warn(Tr("The library folder {0} can't be found. Is the drive connected?", folder));
                 }
@@ -581,10 +674,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             IsBusy = false;
         }
         RefreshFolderTree();
-        App.Trace($"Rescan of {folders.Count} folder(s): {read} new or changed, {removed} removed");
+        App.Trace($"Rescan of {folders.Count} folder(s): {added} new, {read - added - updated} changed, {updated} updated for this app version, {removed} removed");
         if (report)
-            Inform(read == 0 && removed == 0 ? Tr("No new, changed or deleted photos found.")
-                : Tr("Photos read: {0}. Photos no longer there: {1}.", read, removed));
+            Inform(read - updated == 0 && removed == 0 ? Tr("No new, changed or deleted photos found.")
+                : Tr("Photos read: {0}. Photos no longer there: {1}.", read - updated, removed));
         LivePhotos.Forget(); // new or moved clips
         await SearchAsync();
         await CheckReadOnlyAsync();
@@ -594,19 +687,42 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _ = RefreshLibraryCountsAsync();
     }
 
+    /// <summary>
+    /// The path of the photo open in the viewer, which stays in the list while it is open even when it no longer
+    /// matches the filter (e.g. repaired while Damaged files is chosen); null when the viewer is closed.
+    /// </summary>
+    public string? KeptOnShow { get; set; }
+
+    /// <summary>Whether a search put <see cref="KeptOnShow"/> into the list although it doesn't match the filter.</summary>
+    public bool KeptOnShowAdded { get; set; }
+
+    // Old path to new path of the photos renamed last, until the list shows their new paths.
+    private IReadOnlyDictionary<string, string>? _renamedPaths;
+
+    /// <summary>Photos were renamed (old path to new path), just before the list is searched again.</summary>
+    public event Action<IReadOnlyDictionary<string, string>>? PhotosRenamed;
+
+    private void NoteRenamed(IEnumerable<(string OldPath, string NewPath)> renames)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (oldPath, newPath) in renames)
+            map[oldPath] = newPath;
+        if (map.Count == 0)
+            return;
+        _renamedPaths = map;
+        if (KeptOnShow is { } kept)
+            KeptOnShow = PhotoOnShow.Now(kept, map);
+        PhotosRenamed?.Invoke(map);
+    }
+
     private async Task SearchSoonAsync()
     {
         _searchDelay?.Cancel();
         var cts = _searchDelay = new CancellationTokenSource();
-        try
-        {
-            await Task.Delay(300, cts.Token);
-            await SearchAsync();
-        }
-        catch (OperationCanceledException)
-        {
-            // A newer keystroke replaced this search.
-        }
+        await Task.Delay(300, cts.Token).ConfigureAwait(QuietlyOnUiThread);
+        if (cts.IsCancellationRequested)
+            return; // A newer keystroke replaced this search.
+        await SearchAsync();
     }
 
     public async Task SearchAsync()
@@ -620,11 +736,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             Tags = SelectedTags,
             People = SelectedPeople,
             MinRating = MinRating,
+            UnratedOnly = UnratedOnly,
             FlaggedOnly = FlaggedOnly,
             RejectedOnly = RejectedOnly,
             Media = _media,
             WithoutTags = WithoutTags,
-            WithoutPeople = WithoutPeople,
             WithoutLocation = WithoutLocation,
             WithoutDate = WithoutDate,
             DamagedOnly = DamagedOnly,
@@ -637,6 +753,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             TakenFrom = TakenFrom?.Date,
             TakenTo = TakenTo?.Date,
         };
+        query = FacesToDoFilter.Apply(query, UnnamedFacesOnly, FindPeopleAutomatically);
 
         var (photos, counts) = await Task.Run(() => (_index.Search(query), LibraryCounts(query.Folder)));
         if (version != _searchVersion)
@@ -647,6 +764,23 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var (tags, autoTagNames, cameras, people, dates, places) = counts;
 
         photos = FilterByCloud(photos);
+        // The photo open in the viewer stays listed, at its place, while it is open (PhotoOnShow).
+        var renamed = _renamedPaths;
+        var keptAdded = false;
+        if (KeptOnShow is { } kept)
+        {
+            var before = AllShown.Select(i => PhotoOnShow.Now(i.Path, renamed)).ToList();
+            var at = PhotoOnShow.InsertAt(before, photos.Select(p => p.Path).ToList(), kept);
+            if (at >= 0 && await Task.Run(() => _index.GetPhoto(kept)) is { } onShow)
+            {
+                if (version != _searchVersion)
+                    return;
+                var withIt = photos.ToList();
+                withIt.Insert(Math.Min(at, withIt.Count), onShow);
+                photos = withIt;
+                keptAdded = true;
+            }
+        }
         var wasSwitching = _switchingFolder;
         _switchingFolder = false; // before the photos change, so "no photos match" can show for an empty result
         MatchShares = shares; // before the photos, which the grid groups by it
@@ -661,7 +795,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (version != _searchVersion)
             return;
         AllShown = items;
+        KeptOnShowAdded = keptAdded;
         Photos = new ObservableCollection<PhotoItemViewModel>(stacked ?? items);
+        if (ReferenceEquals(_renamedPaths, renamed))
+            _renamedPaths = null; // the list now has the new paths
         if (stacked is null)
             _ = RestackAsync(version, items);
         if (wasSwitching)
@@ -708,9 +845,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var ticked = new HashSet<string>(Tags.Where(t => t.IsSelected).Select(t => t.Tag), StringComparer.OrdinalIgnoreCase);
         _isUpdatingTags = true;
         Tags.Clear();
-        foreach (var (tag, count) in tags)
+        for (var i = 0; i < tags.Count; i++)
         {
-            var item = new TagFilterViewModel(tag, count, OnTagSelectionChanged);
+            var (tag, count) = tags[i];
+            // The list is in tree order, so a level's tags follow right after it.
+            var item = new TagFilterViewModel(tag, count, OnTagSelectionChanged)
+            {
+                IsLevel = i + 1 < tags.Count && tags[i + 1].Tag.StartsWith(tag + PhotoGallery.Core.Metadata.TagTree.Separator, StringComparison.OrdinalIgnoreCase),
+            };
             if (ticked.Contains(tag))
                 item.IsSelected = true;
             Tags.Add(item);
@@ -785,7 +927,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             if (!Editor.TryBuildChanges(item, out var changes))
                 return Task.FromResult(false);
-            edits.Add((item, changes));
+            // Only what changes: a removed tag is written only to the photos that have it.
+            changes = PhotoEdits.WhatChanges(item.Photo, changes);
+            if (!changes.IsEmpty)
+                edits.Add((item, changes));
         }
 
         // What each photo had before, to put back with Undo.
@@ -805,31 +950,45 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         DateTaken = changes.DateTaken is null ? null : old.DateTaken,
     };
 
-    private async Task<List<string>> WriteChangesAsync(IReadOnlyList<(PhotoItemViewModel Item, MetadataChanges Changes)> edits)
+    /// <summary>
+    /// Writes many photos' edits behind a progress line, with Stop: the files are written side by side and read
+    /// back a group at a time, and the info pane shows each group once (Lasse 2026-12-07: big date shifts,
+    /// places and people edits wrote and re-read one file after another). Returns what failed.
+    /// </summary>
+    private async Task<List<string>> WriteChangesAsync(IReadOnlyList<(PhotoItemViewModel Item, MetadataChanges Changes)> edits,
+                                                       Func<int, int, string>? progress = null)
     {
         var failures = new List<string>();
-        if (_metadata is null || _indexer is null)
+        if (_metadata is null || _indexer is null || _exifTool is null)
             return failures;
+        var real = edits.Where(e => !e.Changes.IsEmpty).ToList();
+        if (real.Count == 0)
+            return failures;
+        progress ??= (n, total) => ProgressLabel.Of(Tr("Saving"), n, total);
         await WaitForSavesAsync(); // the info pane's edits are in the files first
         IsBusy = true;
         try
         {
-            for (var i = 0; i < edits.Count; i++)
+            var done = 0;
+            StatusText = progress(1, real.Count);
+            await foreach (var group in BatchWriter.WriteAsync(_metadata, _indexer,
+                               [.. real.Select(e => (e.Item.Path, e.Changes with { SyncOtherDates = e.Changes.DateTaken is not null && _settings.KeepDatesInSync }))],
+                               BatchWriter.SideBySide(_exifTool)))
             {
-                var (item, changes) = edits[i];
-                if (changes.IsEmpty)
-                    continue;
-                StatusText = Tr("Saving {0} of {1}…", i + 1, edits.Count);
-                try
+                using (Editor.HoldReloads())
                 {
-                    await _metadata.WriteAsync(item.Path, changes with { SyncOtherDates = changes.DateTaken is not null && _settings.KeepDatesInSync });
-                    if (await _indexer.RefreshFileAsync(item.Path) is { } updated)
-                        item.Photo = updated;
+                    foreach (var result in group)
+                    {
+                        var item = real[done++].Item;
+                        if (result.Photo is { } updated)
+                            item.Photo = updated;
+                        if (result.Error is { } ex)
+                            failures.Add(FailureLine(item.FileName, ex));
+                    }
                 }
-                catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
-                {
-                    failures.Add($"{item.FileName}: {ex.Message}");
-                }
+                StatusText = progress(done, real.Count);
+                if (_stopRequested)
+                    break; // Stop in the progress details: what is done stays done
             }
         }
         finally
@@ -851,6 +1010,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         var rotatable = items.Where(i => i.CanRotate).ToList();
         var skipped = items.Count - rotatable.Count;
+        var skippedVideos = items.Count(i => i.IsVideo && !i.CanRotate);
         var failed = 0;
 
         await WaitForSavesAsync(); // the info pane's edits are in the files first
@@ -864,10 +1024,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     break; // Stop in the progress details: what is done stays done
                 var item = rotatable[i];
                 if (rotatable.Count > 1)
-                    StatusText = Tr("Rotating {0} of {1}…", i + 1, rotatable.Count);
+                    StatusText = ProgressLabel.Of(Tr("Rotating photos"), i + 1, rotatable.Count);
                 try
                 {
-                    if (SupportedFormats.CanRotateLosslessly(item.Path))
+                    if (item.IsVideo)
+                    {
+                        // MP4 and MOV keep a turn in their track header, so the video isn't re-encoded.
+                        await _metadata.RotateVideoAsync(item.Path, clockwise);
+                        if (await _indexer.RefreshFileAsync(item.Path) is { } updated)
+                            item.Photo = updated;
+                        await item.ReloadThumbnailAsync();
+                    }
+                    else if (SupportedFormats.CanRotateLosslessly(item.Path))
                     {
                         var current = item.Photo.Orientation;
                         var next = clockwise ? Orientation.RotateClockwise(current) : Orientation.RotateCounterClockwise(current);
@@ -902,9 +1070,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (skipped == 0 && failed == 0 && done > 1)
             Inform(Tr("Rotated {0}.", PhotoCount(done)));
         else if (skipped > 0 && items.Count == 1)
-            Warn(PixelTurner.AnimatedWebpHint);
-        else if (skipped > 0)
+            Warn(PixelTurner.CantRotateHint(items[0].Path));
+        else if (skipped > 0 && skippedVideos == skipped)
+            Warn(Tr("Rotated {0}. {1} skipped: only MP4, MOV, M4V and 3GP videos can be rotated.", PhotoCount(done), skipped));
+        else if (skipped > 0 && skippedVideos == 0)
             Warn(Tr("Rotated {0}. {1} skipped: animated WebP pictures can't be rotated.", PhotoCount(done), skipped));
+        else if (skipped > 0)
+            Warn(Tr("Rotated {0}. {1} skipped: animated WebP pictures and AVI, MTS, MKV or WMV videos can't be rotated.", PhotoCount(done), skipped));
     }
 
     /// <summary>"1 photo" or "12 photos".</summary>
@@ -921,22 +1093,26 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             // Windows can't write WebP: SkiaSharp turns it, lossless staying lossless.
             var (width, height) = await Task.Run(() => WebpRotation.TurnedSize(path));
             newPath = await _photoEditor!.SaveEditAsync(path, Path.GetExtension(path), width, height,
-                                                        target => Task.Run(() => WebpRotation.Turn(path, target, clockwise)), turn: turn);
+                                                        target => Task.Run(() => WebpRotation.Turn(path, target, clockwise)), turn: turn,
+                                                        colourProfile: true);
         }
         else if (PixelTurner.Handles(path))
         {
             // GIF: every frame of an animation is turned with Windows' GIF codec.
             var (width, height) = await PixelTurner.TurnedSizeAsync(path);
             newPath = await _photoEditor!.SaveEditAsync(path, Path.GetExtension(path), width, height,
-                                                        target => PixelTurner.TurnAsync(path, target, clockwise), turn: turn);
+                                                        target => PixelTurner.TurnAsync(path, target, clockwise), turn: turn,
+                                                        colourProfile: true);
         }
         else
         {
             // PNG and HEIC: Windows decodes them upright, and its encoders save them again (HEIC needs the HEVC Video Extensions).
-            var image = await ImageLoader.DecodePixelsAsync(path, uint.MaxValue);
+            // With a colour profile, the pixels stay in its colours and it is kept (E-16).
+            var colourProfile = (await _photoEditor!.InspectAsync(path, Path.GetExtension(path))).ColourProfile;
+            var image = await ImageLoader.DecodePixelsAsync(path, uint.MaxValue, keepColours: colourProfile);
             var turned = await Task.Run(() => new DecodedImage(ImageMath.Rotate90(image.Pixels, image.Width, image.Height, clockwise), image.Height, image.Width));
             newPath = await _photoEditor!.SaveEditAsync(path, Path.GetExtension(path), turned.Width, turned.Height,
-                                                        target => ImageEncoder.EncodeAsync(turned, target), turn: turn);
+                                                        target => ImageEncoder.EncodeAsync(turned, target), turn: turn, colourProfile: colourProfile);
         }
         await AfterFileReplacedAsync(item, path, newPath);
     }
@@ -977,65 +1153,47 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>Sets one photo's star rating straight away, as the compare view does.</summary>
-    public async Task SetRatingAsync(PhotoItemViewModel item, int stars)
+    public Task SetRatingAsync(PhotoItemViewModel item, int stars)
     {
         var before = Marks([item]);
-        await WriteRatingAsync(item, stars);
+        QueueMarks([item], new MetadataChanges { Rating = stars });
         RememberMarks(Tr("rating of {0}", item.FileName), before);
-    }
-
-    private async Task WriteRatingAsync(PhotoItemViewModel item, int stars)
-    {
-        if (_metadata is null || _indexer is null || item.Photo.Rating == stars)
-            return;
-        try
-        {
-            await _metadata.WriteAsync(item.Path, new MetadataChanges { Rating = stars });
-            if (await _indexer.RefreshFileAsync(item.Path) is { } updated)
-                item.Photo = updated;
-        }
-        catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
-        {
-            ErrorMessage = Tr("Could not rate {0}: {1}", item.FileName, ex.Message);
-        }
+        return Task.CompletedTask;
     }
 
     /// <summary>Rates several photos at once, e.g. with the number keys in the grid.</summary>
-    public async Task SetRatingAsync(IReadOnlyList<PhotoItemViewModel> items, int stars)
+    public Task SetRatingAsync(IReadOnlyList<PhotoItemViewModel> items, int stars)
     {
         var before = Marks(items);
-        foreach (var item in items)
-            await WriteRatingAsync(item, stars);
+        QueueMarks(items, new MetadataChanges { Rating = stars });
         RememberMarks(Tr("rating of {0}", PhotoCount(items.Count)), before);
+        return Task.CompletedTask;
+    }
+
+    // Ratings, flags and reject marks show on the photos at once and are written in the background with the info
+    // pane's edits (Lasse 2026-12-07: rating 1,000 photos waited for every file, one after another). They get no
+    // banner; Ctrl+Z puts them back, and a file that can't be saved still says so.
+    private void QueueMarks(IReadOnlyList<PhotoItemViewModel> items, MetadataChanges changes)
+    {
+        if (_metadata is null || items.Count == 0)
+            return;
+        QueueSave([.. items.Select(i => (i, changes))], null);
+        FlagsChanged?.Invoke();
     }
 
     /// <summary>
     /// Flags the photos, or unflags them when all of them are flagged already (the P key, like Lightroom).
     /// The flag shows on the thumbnails straight away, so no banner is needed.
     /// </summary>
-    public async Task ToggleFlagAsync(IReadOnlyList<PhotoItemViewModel> items)
+    public Task ToggleFlagAsync(IReadOnlyList<PhotoItemViewModel> items)
     {
-        if (_metadata is null || _indexer is null || items.Count == 0)
-            return;
+        if (_metadata is null || items.Count == 0)
+            return Task.CompletedTask;
         var flag = items.Any(i => !i.Photo.Flagged);
         var before = Marks(items);
-        var failures = new List<string>();
-        foreach (var item in items.Where(i => i.Photo.Flagged != flag))
-        {
-            try
-            {
-                await _metadata.WriteAsync(item.Path, new MetadataChanges { Flagged = flag });
-                if (await _indexer.RefreshFileAsync(item.Path) is { } updated)
-                    item.Photo = updated;
-            }
-            catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
-            {
-                failures.Add($"{item.FileName}: {ex.Message}");
-            }
-        }
-        ErrorMessage = failures.Count == 0 ? null : (flag ? Tr("Some photos could not be flagged.") : Tr("Some flags could not be removed.")) + " " + string.Join(" ", failures);
-        FlagsChanged?.Invoke();
+        QueueMarks(items, new MetadataChanges { Flagged = flag });
         RememberMarks(flag ? Tr("flag on {0}", PhotoCount(items.Count)) : Tr("removing the flag from {0}", PhotoCount(items.Count)), before);
+        return Task.CompletedTask;
     }
 
     /// <summary>Raised after flags were written, so the info pane can show them.</summary>
@@ -1052,39 +1210,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
 
         var dated = items.Where(i => i.Photo.DateTaken is not null).ToList();
-        var failures = new List<string>();
-        await WaitForSavesAsync(); // the info pane's edits are in the files first
-        IsBusy = true;
-        try
+        var failures = await WriteChangesAsync([.. dated.Select(item =>
         {
-            for (var i = 0; i < dated.Count; i++)
+            var date = item.Photo.DateTaken!.Value;
+            return (item, new MetadataChanges
             {
-                if (_stopRequested)
-                    break; // Stop in the progress details: what is done stays done
-                var item = dated[i];
-                StatusText = Tr("Shifting {0} of {1}…", i + 1, dated.Count);
-                try
-                {
-                    var date = item.Photo.DateTaken!.Value;
-                    await _metadata.WriteAsync(item.Path, new MetadataChanges
-                    {
-                        DateTaken = date.Shifted(delta, newZone?.OffsetFor(date.Local + delta)),
-                        ShiftCreateDateBy = delta,
-                        SyncOtherDates = _settings.KeepDatesInSync,
-                    });
-                    if (await _indexer.RefreshFileAsync(item.Path) is { } updated)
-                        item.Photo = updated;
-                }
-                catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
-                {
-                    failures.Add($"{item.FileName}: {ex.Message}");
-                }
-            }
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+                DateTaken = date.Shifted(delta, newZone?.OffsetFor(date.Local + delta)),
+                ShiftCreateDateBy = delta,
+                SyncOtherDates = _settings.KeepDatesInSync,
+            });
+        })], (n, total) => ProgressLabel.Of(Tr("Shifting dates"), n, total));
 
         ErrorMessage = failures.Count == 0 ? null : Tr("Some dates could not be changed.") + " " + string.Join(" ", failures);
         // Re-sort, since the photos' dates have moved.
@@ -1108,40 +1243,55 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
 
         var items = placed.Select(p => p.Item).ToList();
-        var failures = new List<string>();
-        await WaitForSavesAsync(); // the info pane's edits are in the files first
-        IsBusy = true;
-        try
+        Dictionary<string, TrackMatch> fromTracks = removing ? [] : await TrackFactsAsync(placed);
+        var failures = await WriteChangesAsync([.. placed.Select(p =>
         {
-            for (var i = 0; i < items.Count; i++)
-            {
-                if (_stopRequested)
-                    break; // Stop in the progress details: what is done stays done
-                var item = items[i];
-                StatusText = Tr("Saving the location of {0} of {1}…", i + 1, items.Count);
-                try
-                {
-                    var changes = placed[i].Position is { } p ? new MetadataChanges { Location = p } : new MetadataChanges { RemoveLocation = true };
-                    await _metadata.WriteAsync(item.Path, changes);
-                    if (await _indexer.RefreshFileAsync(item.Path) is { } updated)
-                        item.Photo = updated;
-                }
-                catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
-                {
-                    failures.Add($"{item.FileName}: {ex.Message}");
-                }
-            }
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+            var changes = p.Position is { } position ? new MetadataChanges { Location = position } : new MetadataChanges { RemoveLocation = true };
+            if (fromTracks.TryGetValue(p.Item.Path, out var track))
+                changes = changes with { Altitude = track.Elevation, GpsTimeUtc = track.Utc };
+            return (p.Item, changes);
+        })], (n, total) => ProgressLabel.Of(Tr("Saving the location"), n, total));
 
         ErrorMessage = failures.Count == 0 ? null : Tr("Some locations could not be saved.") + " " + string.Join(" ", failures);
         var done = items.Count - failures.Count;
         Inform(removing
             ? Tr("Removed the location from {0} photo(s)", done)
             : Tr("Placed {0} photo(s) on the map", done));
+    }
+
+    /// <summary>Writes which way the camera looked into the photo (G-5), set with the map's arrow. Quietly, like a rating.</summary>
+    public Task SetDirectionAsync(PhotoItemViewModel item, double degrees)
+    {
+        // Written in the background like a rating; dragging the arrow again before it is saved joins that save.
+        if (_metadata is not null)
+            QueueSave([(item, new MetadataChanges { Direction = degrees })], null);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// The GPS tracks' facts for photos placed where a track was at the time (G-5): its height there and the
+    /// moment, so the photo gets the track's altitude and GPS time. A pin dragged away from the track (more than
+    /// 100 m) gets neither, since the track's height is then for another place.
+    /// </summary>
+    private async Task<Dictionary<string, TrackMatch>> TrackFactsAsync(IReadOnlyList<(PhotoItemViewModel Item, GeoPosition? Position)> placed)
+    {
+        try
+        {
+            var tracks = await TracksAsync();
+            if (tracks.Count == 0)
+                return [];
+            var options = TrackOptions with { ReplaceExisting = true };
+            var positions = placed.Where(p => p.Position is not null)
+                                  .ToDictionary(p => p.Item.Path, p => p.Position!.Value, StringComparer.OrdinalIgnoreCase);
+            return await Task.Run(() => TrackMatcher.Match(placed.Select(p => p.Item.Photo), tracks, options)
+                .Where(m => positions.TryGetValue(m.Path, out var at) && LocationEstimate.Kilometres(at, m.Position) <= 0.1)
+                .ToDictionary(m => m.Path, StringComparer.OrdinalIgnoreCase));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            App.Trace($"Track facts for the placed photos: {ex.Message}");
+            return [];
+        }
     }
 
     /// <summary>
@@ -1178,7 +1328,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 if (_stopRequested)
                     break; // Stop in the progress details: what is done stays done
                 var item = located[i];
-                StatusText = Tr("Looking up the place of {0} of {1}…", i + 1, located.Count);
+                StatusText = ProgressLabel.Of(Tr("Looking up places"), i + 1, located.Count);
                 try
                 {
                     var place = await _geocoder.LookUpAsync(item.Photo.Location!.Value);
@@ -1187,7 +1337,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                         unknown++;
                         continue;
                     }
-                    await _metadata.WriteAsync(item.Path, new MetadataChanges { Place = place });
+                    await _metadata.WriteAsync(item.Path, new MetadataChanges { Place = place, Altitude = await AltitudeToAddAsync(item.Path, item.Photo.Location!.Value) });
                     if (await _indexer.RefreshFileAsync(item.Path) is { } updated)
                         item.Photo = updated;
                 }
@@ -1199,7 +1349,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 }
                 catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException or TaskCanceledException)
                 {
-                    failures.Add($"{item.FileName}: {ex.Message}");
+                    failures.Add(FailureLine(item.FileName, ex));
                 }
             }
         }
@@ -1293,22 +1443,76 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// Recognises what is in each photo with the local model and writes the tags from the user's list
-    /// that fit well enough, as normal tags noted in the file as auto tags. Earlier auto tags are replaced;
-    /// the user's own tags stay.
+    /// that fit well enough, as normal tags noted in the file as auto tags. Earlier auto tags from the list are
+    /// replaced; the user's own tags and auto tags from "Auto-tag with other tags…" stay.
     /// </summary>
     public async Task AutoTagAsync(IReadOnlyList<PhotoItemViewModel> items)
+    {
+        var labels = AutoTagLabels;
+        if (labels.Count == 0 && items.Count > 0)
+        {
+            Warn(Tr("The auto-tag list is empty. Add tags to it in Settings."));
+            return;
+        }
+        await AutoTagWithAsync(items, labels, null, bestOnly: false);
+    }
+
+    /// <summary>The tag lists used with "Auto-tag with other tags…", newest first.</summary>
+    public IReadOnlyList<IReadOnlyList<string>> OtherTagLists => _settings.AutoTagging.OtherLists;
+
+    /// <summary>Whether "Auto-tag with other tags…" last gave each photo only its best-fitting tag.</summary>
+    public bool OtherTagsBestOnly => _settings.AutoTagging.OtherListBestOnly;
+
+    /// <summary>
+    /// "Auto-tag with other tags…" (Lasse, 2026-11-30): tags the photos with a list typed for this one job instead
+    /// of the settings list, e.g. "indoors, outdoors" to sort a trip (<paramref name="bestOnly"/>: one tag per
+    /// photo) or zoo animals (several per photo). The tags are auto tags like any other; running the same words
+    /// again replaces their earlier guesses, and other auto tags stay.
+    /// </summary>
+    public async Task AutoTagWithOtherTagsAsync(IReadOnlyList<PhotoItemViewModel> items, IReadOnlyList<string> labels, bool bestOnly)
+    {
+        if (labels.Count == 0)
+            return;
+        _settings.AutoTagging.RememberOtherList(labels);
+        _settings.AutoTagging.OtherListBestOnly = bestOnly;
+        _settings.Save(SettingsPath);
+        await AutoTagWithAsync(items, labels, labels, bestOnly);
+    }
+
+    /// <summary>
+    /// Removes the auto tags of a typed list from the photos (Lasse, 2026-12-01). Only the photos that have one
+    /// of them are written; the user's own tags and other auto tags stay.
+    /// </summary>
+    public async Task RemoveOtherTagsAsync(IReadOnlyList<PhotoItemViewModel> items, IReadOnlyList<string> labels)
+    {
+        if (_metadata is null || _indexer is null || labels.Count == 0)
+            return;
+        var todo = items.Select(i => (Item: i, New: AutoTags.RemoveFromList(i.Photo.Tags, i.Photo.AutoTags, labels)))
+                        .Where(x => x.New is not null).ToList();
+        if (todo.Count == 0)
+        {
+            Warn(Tr("None of the selected photos has these auto tags."));
+            return;
+        }
+
+        var failures = await WriteChangesAsync([.. todo.Select(x => (x.Item, new MetadataChanges { Tags = x.New!.Value.Tags, AutoTags = x.New!.Value.AutoTags }))],
+            (n, total) => ProgressLabel.Of(Tr("Removing auto tags"), n, total));
+        var done = todo.Count - failures.Count;
+
+        ErrorMessage = failures.Count == 0 ? null : Tr("Some auto tags could not be removed.") + " " + string.Join(" ", failures);
+        Inform(Tr("Removed auto tags from {0}", PhotoCount(done)));
+        await RefreshTagsAsync();
+    }
+
+    // Tags the photos with labels (the settings list when otherLabels is null, else those typed for this job).
+    private async Task AutoTagWithAsync(IReadOnlyList<PhotoItemViewModel> items, IReadOnlyList<string> labels,
+                                        IReadOnlyList<string>? otherLabels, bool bestOnly)
     {
         if (_metadata is null || _indexer is null)
             return;
         if (items.Count == 0)
         {
             Warn(Tr("Select the photos to tag."));
-            return;
-        }
-        var labels = AutoTagLabels;
-        if (labels.Count == 0)
-        {
-            Warn(Tr("The auto-tag list is empty. Add tags to it in Settings."));
             return;
         }
 
@@ -1320,24 +1524,34 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         IsBusy = true;
         try
         {
-            if (_tagger is null)
+            if (!_tagger.IsLoaded)
                 StatusText = Tr("Loading the tagging model…");
-            var vectors = await LabelVectorsAsync();
+            float[][] vectors;
+            if (otherLabels is null)
+                vectors = await LabelVectorsAsync();
+            else
+            {
+                using var tagger = await UseTaggerAsync();
+                var language = AutoTagLanguage;
+                var prompts = otherLabels.Select(l => AutoTags.Prompt(l, language)).ToList();
+                vectors = await Task.Run(() => tagger.Model.EmbedTexts(prompts));
+            }
 
             for (var i = 0; i < items.Count; i++)
             {
                 if (_stopRequested)
                     break; // Stop in the progress details: what is done stays done
                 var item = items[i];
-                StatusText = Tr("Tagging {0} of {1}…", i + 1, items.Count);
+                StatusText = ProgressLabel.Of(Tr("Auto-tagging photos"), i + 1, items.Count);
                 try
                 {
                     // The vector kept from an earlier look at the photo, so a new tag list needs no photo opened.
                     var scores = ImageTagger.Scores(await PictureVectorAsync(item.Path, item.IsVideo), vectors);
-                    var picked = AutoTags.Pick(labels, scores, threshold);
-                    var (tags, autoTags) = AutoTags.Replace(item.Photo.Tags, item.Photo.AutoTags, picked);
+                    var picked = bestOnly ? AutoTags.PickBest(labels, scores) : AutoTags.Pick(labels, scores, threshold);
+                    // Each list replaces only its own earlier guesses, so the two kinds of auto tags live side by side.
+                    var (tags, autoTags) = AutoTags.ReplaceFromList(item.Photo.Tags, item.Photo.AutoTags, labels, picked);
                     tagged++;
-                    added += autoTags.Count;
+                    added += picked.Count;
                     if (tags.SequenceEqual(item.Photo.Tags) && autoTags.SequenceEqual(item.Photo.AutoTags, StringComparer.OrdinalIgnoreCase))
                         continue;
                     await _metadata.WriteAsync(item.Path, new MetadataChanges { Tags = tags, AutoTags = autoTags });
@@ -1346,15 +1560,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 }
                 catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException)
                 {
-                    failures.Add($"{item.FileName}: {ex.Message}");
+                    failures.Add(FailureLine(item.FileName, ex));
                 }
             }
         }
         catch (Exception ex) when (ex is Microsoft.ML.OnnxRuntime.OnnxRuntimeException or IOException or InvalidDataException)
         {
             // Downloads are checked for completeness, so the files are kept; the next attempt loads them again.
-            _tagger?.Dispose();
-            _tagger = null;
+            _tagger.Drop();
             _labelVectors = null;
             failures.Add(Tr("The tagging model could not be loaded ({0}).", ex.Message));
         }
@@ -1380,34 +1593,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var failures = new List<string>();
-        await WaitForSavesAsync(); // the info pane's edits are in the files first
-        IsBusy = true;
-        try
+        var failures = await WriteChangesAsync([.. tagged.Select(item =>
         {
-            for (var i = 0; i < tagged.Count; i++)
-            {
-                if (_stopRequested)
-                    break; // Stop in the progress details: what is done stays done
-                var item = tagged[i];
-                StatusText = Tr("Removing auto tags from {0} of {1}…", i + 1, tagged.Count);
-                try
-                {
-                    var (tags, autoTags) = AutoTags.Replace(item.Photo.Tags, item.Photo.AutoTags, []);
-                    await _metadata.WriteAsync(item.Path, new MetadataChanges { Tags = tags, AutoTags = autoTags });
-                    if (await _indexer.RefreshFileAsync(item.Path) is { } updated)
-                        item.Photo = updated;
-                }
-                catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
-                {
-                    failures.Add($"{item.FileName}: {ex.Message}");
-                }
-            }
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+            var (tags, autoTags) = AutoTags.Replace(item.Photo.Tags, item.Photo.AutoTags, []);
+            return (item, new MetadataChanges { Tags = tags, AutoTags = autoTags });
+        })], (n, total) => ProgressLabel.Of(Tr("Removing auto tags"), n, total));
 
         ErrorMessage = failures.Count == 0 ? null : Tr("Some auto tags could not be removed.") + " " + string.Join(" ", failures);
         Inform(Tr("Removed auto tags from {0}", PhotoCount(tagged.Count - failures.Count)));
@@ -1415,33 +1605,85 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Writes a crop (fractions of the photo's width and height) and/or a brightness curve into the photo
-    /// at full resolution. The version before is kept in the hidden .originals folder.
+    /// Writes a crop (fractions of the photo's width and height), a brightness curve, the Edit pane's sliders and
+    /// flips into the photo at full resolution. <paramref name="straighten"/> turns the photo first (degrees,
+    /// clockwise, before the flips); the crop was drawn on the straightened, flipped preview. The version before is
+    /// kept in the hidden .originals folder.
     /// </summary>
-    public async Task<bool> SaveEditAsync(PhotoItemViewModel item, Windows.Foundation.Rect? crop, byte[]? curve, bool asJpeg)
+    public async Task<bool> SaveEditAsync(PhotoItemViewModel item, Windows.Foundation.Rect? crop, byte[]? curve,
+                                          Adjustments adjustments, bool flipHorizontal, bool flipVertical, double straighten,
+                                          Look? look, int lookStrength, IReadOnlyList<RetouchStroke> strokes,
+                                          IReadOnlyList<BeautyFace> faces, BeautyParts beautyParts, bool asJpeg,
+                                          bool asCopy = false, int noiseStrength = 0,
+                                          int deblurStrength = 0, int sharpenStrength = 0, int quickNoiseStrength = 0,
+                                          ScaleUpTarget scaleUp = ScaleUpTarget.None, UpscaleQuality scaleUpQuality = UpscaleQuality.Best,
+                                          bool scaleUpEvenIfSlow = false)
     {
         if (_photoEditor is null || _indexer is null)
             return false;
 
         var path = item.Path;
-        var extension = Path.GetExtension(path);
-        var isJpeg = extension.ToLowerInvariant() is ".jpg" or ".jpeg" or ".jpe";
-        if ((asJpeg && !isJpeg) || !ImageEncoder.CanEncode(extension))
-            extension = ".jpg";
+        var extension = EditedExtension(path, asJpeg);
 
+        // The banners shown while saving (the info pane's edits written first) give way to the one for the edit.
+        var noticesBefore = Notices.ToList();
         await WaitForSavesAsync(); // the info pane's edits are in the files first
 
         IsBusy = true;
         StatusText = Tr("Saving the edit of {0}…", item.FileName);
         try
         {
-            var image = await ImageLoader.DecodePixelsAsync(path, uint.MaxValue);
+            // A photo with a colour profile (Display P3 from iPhones, Adobe RGB…) is edited in its own colours, and the
+            // profile is kept; converted to sRGB, its strongest colours would be lost (E-16).
+            var colourProfile = (await _photoEditor.InspectAsync(path, extension)).ColourProfile;
+            var image = await ImageLoader.DecodePixelsAsync(path, uint.MaxValue, keepColours: colourProfile);
+            var (fullWidth, fullHeight) = (image.Width, image.Height);
+            // The grain the model took out for the Edit pane (worked out now if it isn't yet), before anything else (E-12).
+            DenoisedPhoto? denoised = null;
+            if (noiseStrength > 0)
+            {
+                denoised = await DenoiseAsync(path, new Progress<double>(p => StatusText = Tr("Reducing noise… {0:P0}", p)));
+                StatusText = Tr("Saving the edit of {0}…", item.FileName);
+                if (denoised.Noisy.Width != fullWidth || denoised.Noisy.Height != fullHeight)
+                    denoised = null;
+            }
+            // The same for the blur (E-17).
+            DeblurredPhoto? deblurred = null;
+            if (deblurStrength > 0)
+            {
+                deblurred = await DeblurAsync(path, new Progress<double>(p => StatusText = Tr("Removing blur… {0:P0}", p)));
+                StatusText = Tr("Saving the edit of {0}…", item.FileName);
+                if (deblurred.Blurry.Width != fullWidth || deblurred.Blurry.Height != fullHeight)
+                    deblurred = null;
+            }
             FaceBox? kept = null;
+            using var eraser = strokes.Any(k => k.Tool == RetouchTool.Erase) ? await Task.Run(() => UseEraser()) : null;
             image = await Task.Run(() =>
             {
+                // The fast noise reduction, or the AI model's (one or the other), first (E-12).
+                QuickNoiseReduction.Apply(image.Pixels, image.Width, image.Height, quickNoiseStrength);
+                if (denoised is not null)
+                    NoiseReduction.Apply(image.Pixels, denoised.Noisy.Pixels, denoised.Clean, noiseStrength);
+                if (deblurred is not null)
+                    BlurRemoval.Apply(image.Pixels, deblurred.Blurry.Pixels, deblurred.Sharp, deblurStrength);
+                // Retouching first, on the photo as it was, where the strokes were placed (E-11).
+                Retouch.Apply(image.Pixels, image.Width, image.Height, strokes, eraser?.Model);
+                // Beauty too, on the faces where they were found (E-10).
+                if (look is { Beauty: true })
+                    Beauty.Apply(image.Pixels, image.Width, image.Height, faces, lookStrength, beautyParts);
+                if (Math.Abs(straighten) >= 0.01)
+                {
+                    var (turned, tw, th) = Straighten.Apply(image.Pixels, image.Width, image.Height, straighten);
+                    image = new DecodedImage(turned, tw, th);
+                }
                 var result = image;
                 if (crop is { } c)
                 {
+                    // The frame was drawn on the flipped photo; on the photo as it is, it lies mirrored.
+                    if (flipHorizontal)
+                        c.X = Math.Max(0, 1 - c.X - c.Width);
+                    if (flipVertical)
+                        c.Y = Math.Max(0, 1 - c.Y - c.Height);
                     var x = (int)Math.Floor(c.X * image.Width);
                     var y = (int)Math.Floor(c.Y * image.Height);
                     var w = Math.Clamp((int)Math.Round(c.Width * image.Width), 1, image.Width - x);
@@ -1452,18 +1694,54 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 }
                 if (curve is not null)
                     ImageMath.ApplyCurve(result.Pixels, curve);
+                if (look is not null)
+                    Looks.Apply(result.Pixels, result.Width, result.Height, look, lookStrength);
+                ImageAdjust.Apply(result.Pixels, result.Width, result.Height, adjustments);
+                // Sharpening last, on the colours as they end up (E-17).
+                Sharpen.Apply(result.Pixels, result.Width, result.Height, sharpenStrength);
+                ImageAdjust.Flip(result.Pixels, result.Width, result.Height, flipHorizontal, flipVertical);
                 return result;
             });
+            // Scaled up last, so every edit is worked out at the photo's own size (see MainViewModel.ScaleUp.cs).
+            if (scaleUp != ScaleUpTarget.None)
+            {
+                var edited = image;
+                var scaling = new Progress<double>(p => StatusText = Tr("Scaling up… {0:P0}", p));
+                var restoring = new Progress<double>(p => StatusText = Tr("Restoring faces… {0:P0}", p));
+                StatusText = Tr("Scaling up… {0:P0}", 0);
+                image = await Task.Run(() => ScaleUpPhoto(path, edited, scaleUp, scaleUpQuality, scaleUpEvenIfSlow, scaling, restoring));
+                StatusText = Tr("Saving the edit of {0}…", item.FileName);
+            }
 
+            // A flip moves the people named in the photo too.
             var newPath = await _photoEditor.SaveEditAsync(path, extension, image.Width, image.Height,
-                                                           target => ImageEncoder.EncodeAsync(image, target), kept);
+                                                           target => ImageEncoder.EncodeAsync(image, target), kept,
+                                                           ImageAdjust.FlipOrientation(flipHorizontal, flipVertical),
+                                                           beforeCrop: Math.Abs(straighten) < 0.01 ? null
+                                                               : box => Straighten.Box(box, fullWidth, fullHeight, straighten),
+                                                           asCopy: asCopy, colourProfile: colourProfile,
+                                                           // An HDR JPEG's gain map gets the same shape (E-16).
+                                                           geometry: new EditGeometry(straighten, kept, flipHorizontal, flipVertical, Strokes: strokes));
+            if (asCopy)
+            {
+                // The photo stays as it was; the copy joins the library next to it (E-5).
+                await _indexer.RefreshFileAsync(newPath);
+                await AfterTransferAsync();
+                foreach (var notice in Notices.Except(noticesBefore).Where(n => n.Severity == NoticeSeverity.Info).ToList())
+                    Notices.Remove(notice);
+                Inform(Tr("Saved the edit as a copy: {0}.", Path.GetFileName(newPath)));
+                return true;
+            }
             await AfterFileReplacedAsync(item, path, newPath);
-            Inform(newPath == path
-                ? Tr("Saved the edit of {0}. The original is in the hidden .originals folder.", item.FileName)
-                : Tr("Saved the edit as {0}. The original is in the hidden .originals folder.", Path.GetFileName(newPath)));
+            foreach (var notice in Notices.Except(noticesBefore).Where(n => n.Severity == NoticeSeverity.Info).ToList())
+                Notices.Remove(notice);
+            // One banner, and its Undo takes the edit back.
+            Inform(newPath == path ? Tr("Saved the edit of {0}.", item.FileName) : Tr("Saved the edit as {0}.", Path.GetFileName(newPath)),
+                   () => UndoEditAsync(item));
             return true;
         }
-        catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException or NotSupportedException or System.Runtime.InteropServices.COMException)
+        catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException or NotSupportedException or System.Runtime.InteropServices.COMException
+                                       or Microsoft.ML.OnnxRuntime.OnnxRuntimeException or OutOfMemoryException)
         {
             ErrorMessage = Tr("Could not save the edit of {0}: {1}", item.FileName, ex.Message) +
                 (extension is ".heic" or ".heif" ? " " + Tr("Saving HEIC needs the HEVC Video Extensions from the Microsoft Store; you can save as JPEG instead.") : "");
@@ -1472,6 +1750,33 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         finally
         {
             IsBusy = false;
+        }
+    }
+
+    // HEIC stays HEIC unless JPEG is asked for; formats Windows can't write (WebP, GIF) become JPEG.
+    private static string EditedExtension(string path, bool asJpeg)
+    {
+        var extension = Path.GetExtension(path);
+        var isJpeg = extension.ToLowerInvariant() is ".jpg" or ".jpeg" or ".jpe";
+        return (asJpeg && !isJpeg) || !ImageEncoder.CanEncode(extension) ? ".jpg" : extension;
+    }
+
+    /// <summary>
+    /// What saving the edit would lose (HDR, Lightroom's edits), to ask first (E-16); null when the photo can't be
+    /// read, and then the save says what went wrong.
+    /// </summary>
+    public async Task<PhotoEditService.EditCheck?> CheckEditAsync(PhotoItemViewModel item, bool asJpeg)
+    {
+        if (_photoEditor is null)
+            return null;
+        await WaitForSavesAsync();
+        try
+        {
+            return await _photoEditor.InspectAsync(item.Path, EditedExtension(item.Path, asJpeg));
+        }
+        catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            return null;
         }
     }
 
@@ -1557,7 +1862,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _exifTool?.Dispose();
         _index.Dispose();
         _geocoder?.Dispose();
-        _tagger?.Dispose();
-        _faceAnalyzer?.Dispose();
+        _elevation?.Dispose();
+        _tagger.Dispose();
+        _eraser.Dispose();
+        _beautyAnalyzer.Dispose();
+        _faceAnalyzer.Dispose();
+        _denoiser.Dispose();
+        _deblurrer.Dispose();
     }
 }

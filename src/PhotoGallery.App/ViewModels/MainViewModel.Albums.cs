@@ -124,8 +124,7 @@ public sealed partial class MainViewModel
         SelectedFolder = new FolderNodeViewModel(album.Folder, isRoot: false);
     }
 
-    private static string AlbumName(string folder) =>
-        AlbumFile.Read(folder)?.Name is { Length: > 0 } name ? name : Album.DefaultName(folder);
+    private static string AlbumName(string folder) => MetadataEditorViewModel.AlbumName(folder);
 
     public string CurrentAlbumName(string folder) => AlbumName(folder);
 
@@ -237,11 +236,8 @@ public sealed partial class MainViewModel
     public bool IsCloudLinked(string folder) => AlbumFile.Read(folder) is { } info && (info.Google is not null || info.OneDrive is not null);
 
     /// <summary>The name without the characters Windows doesn't allow in a folder name (and no dot or space at the end).</summary>
-    private static string SafeFolderName(string name)
-    {
-        var invalid = new HashSet<char>(Path.GetInvalidFileNameChars()) { '<', '>', ':', '"', '/', '\\', '|', '?', '*' };
-        return new string(name.Where(c => !invalid.Contains(c)).ToArray()).Trim().TrimEnd('.', ' ');
-    }
+    // The same rules as a new album's folder: no characters Windows refuses, no device names, not too long.
+    private static string SafeFolderName(string name) => NewAlbum.FolderName(name);
 
     // Windows refuses a move to the same name in other letter case, so that goes through a temporary name.
     private static void MoveFolder(string from, string to)

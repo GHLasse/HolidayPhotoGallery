@@ -49,6 +49,15 @@
                 <Setter Property="Background" Value="{ThemeResource SystemFillColorCautionBackgroundBrush}" />
                 <Setter Property="Foreground" Value="{ThemeResource SystemFillColorCautionBrush}" />
             </Style>
+            <!-- The AI switch beside a slider in the Edit pane: a small pill with the AI sparkle (Lasse, 2026-11-27),
+                 palette tinted while on like the other pressed toggles. -->
+            <Style x:Key="AiPillStyle" TargetType="ToggleButton" BasedOn="{StaticResource DefaultToggleButtonStyle}">
+                <Setter Property="Padding" Value="9,3" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="CornerRadius" Value="11" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
         </Grid.Resources>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -196,25 +205,33 @@
                                                 <Setter Property="CornerRadius" Value="0,0,4,4" />
                                             </Style>
                                         </Flyout.FlyoutPresenterStyle>
-                                        <ListView x:Name="MorePeopleList" MaxHeight="480" Padding="0,4" SelectionMode="None" ItemsSource="{x:Bind ViewModel.PeopleByName, Mode=OneWay}"
-                                                  ContainerContentChanging="MorePeopleList_ContainerContentChanging">
-                                            <ListView.ItemTemplate>
-                                                <DataTemplate x:DataType="vm:TagFilterViewModel">
-                                                    <Grid ColumnSpacing="8">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="Auto" />
-                                                            <ColumnDefinition Width="*" />
-                                                            <ColumnDefinition Width="Auto" />
-                                                        </Grid.ColumnDefinitions>
-                                                        <!-- The person's face, filled from code like the faces in the filter bar. -->
-                                                        <Ellipse Width="24" Height="24" VerticalAlignment="Center" Fill="{ThemeResource CardBackgroundFillColorSecondaryBrush}" />
-                                                        <CheckBox Grid.Column="1" Content="{x:Bind Tag}" IsChecked="{x:Bind IsSelected, Mode=TwoWay}" MinWidth="0" />
-                                                        <TextBlock Grid.Column="2" VerticalAlignment="Center" Text="{x:Bind CountText}"
-                                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                                    </Grid>
-                                                </DataTemplate>
-                                            </ListView.ItemTemplate>
-                                        </ListView>
+                                        <!-- The search box shows only for more than 20 people (MainWindow.FilterSearch.cs). -->
+                                        <StackPanel x:Name="PeoplePanel">
+                                            <TextBox x:Name="PeopleSearch" Margin="8,8,8,4" Visibility="Collapsed"
+                                                     PlaceholderText="{local:Loc Text='Search people'}"
+                                                     AutomationProperties.Name="{local:Loc Text='Search people'}" />
+                                            <TextBlock x:Name="NoPersonMatch" Margin="12,8" Visibility="Collapsed" Text="{local:Loc Text='No one with that name'}"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            <ListView x:Name="MorePeopleList" MaxHeight="480" Padding="0,4" SelectionMode="None"
+                                                      ContainerContentChanging="MorePeopleList_ContainerContentChanging">
+                                                <ListView.ItemTemplate>
+                                                    <DataTemplate x:DataType="vm:TagFilterViewModel">
+                                                        <Grid ColumnSpacing="8">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <!-- The person's face, filled from code like the faces in the filter bar. -->
+                                                            <Ellipse Width="24" Height="24" VerticalAlignment="Center" Fill="{ThemeResource CardBackgroundFillColorSecondaryBrush}" />
+                                                            <CheckBox Grid.Column="1" Content="{x:Bind Tag}" IsChecked="{x:Bind IsSelected, Mode=TwoWay}" MinWidth="0" />
+                                                            <TextBlock Grid.Column="2" VerticalAlignment="Center" Text="{x:Bind CountText}"
+                                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                        </Grid>
+                                                    </DataTemplate>
+                                                </ListView.ItemTemplate>
+                                            </ListView>
+                                        </StackPanel>
                                     </Flyout>
                                 </FlyoutBase.AttachedFlyout>
                             </Button>
@@ -226,23 +243,31 @@
                             <TextBlock Text="{local:Loc Text='Tags'}" />
                         </StackPanel>
                         <DropDownButton.Flyout>
-                            <Flyout Placement="BottomEdgeAlignedLeft">
-                                <ListView Width="300" MaxHeight="480" SelectionMode="None" ItemsSource="{x:Bind ViewModel.Tags}">
-                                    <ListView.ItemTemplate>
-                                        <DataTemplate x:DataType="vm:TagFilterViewModel">
-                                            <Grid ColumnSpacing="8">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <CheckBox Content="{x:Bind Label}" Margin="{x:Bind Indent}" IsChecked="{x:Bind IsSelected, Mode=TwoWay}" MinWidth="0"
-                                                          ToolTipService.ToolTip="{x:Bind Tag}" />
-                                                <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{x:Bind CountText}"
-                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ListView.ItemTemplate>
-                                </ListView>
+                            <Flyout x:Name="TagsFlyout" Placement="BottomEdgeAlignedLeft">
+                                <!-- The search box shows only for more than 20 tags (MainWindow.FilterSearch.cs). -->
+                                <StackPanel Width="300">
+                                    <TextBox x:Name="TagsSearch" Margin="0,0,0,8" Visibility="Collapsed"
+                                             PlaceholderText="{local:Loc Text='Search tags'}"
+                                             AutomationProperties.Name="{local:Loc Text='Search tags'}" />
+                                    <TextBlock x:Name="NoTagMatch" Margin="4,4" Visibility="Collapsed" Text="{local:Loc Text='No matching tags'}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <ListView x:Name="TagsList" MaxHeight="480" SelectionMode="None">
+                                        <ListView.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:TagFilterViewModel">
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <CheckBox Content="{x:Bind Label, Mode=OneWay}" Margin="{x:Bind Indent, Mode=OneWay}" FontWeight="{x:Bind LabelWeight, Mode=OneWay}"
+                                                              IsChecked="{x:Bind IsSelected, Mode=TwoWay}" MinWidth="0" ToolTipService.ToolTip="{x:Bind Tag}" />
+                                                    <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{x:Bind CountText}"
+                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ListView.ItemTemplate>
+                                    </ListView>
+                                </StackPanel>
                             </Flyout>
                         </DropDownButton.Flyout>
                     </DropDownButton>
@@ -259,9 +284,10 @@
                     </ComboBox>
                     <ComboBox x:Name="RatingFilter" VerticalAlignment="Center" MinWidth="120"
                               PlaceholderText="{local:Loc Text='Rating'}"
-                              SelectedIndex="{x:Bind ViewModel.MinRating, Mode=TwoWay}"
+                              SelectedIndex="{x:Bind ViewModel.RatingFilterIndex, Mode=TwoWay}"
                               ToolTipService.ToolTip="{local:Loc Text='Minimum rating'}">
                         <ComboBoxItem Content="{local:Loc Text='Any rating'}" />
+                        <ComboBoxItem Content="{local:Loc Text='No rating'}" />
                         <ComboBoxItem Content="{local:Loc Text='★ and up'}" />
                         <ComboBoxItem Content="{local:Loc Text='★★ and up'}" />
                         <ComboBoxItem Content="{local:Loc Text='★★★ and up'}" />
@@ -316,8 +342,8 @@
                             </MenuFlyout>
                         </DropDownButton.Flyout>
                     </DropDownButton>
-                    <!-- Photos that still need work: no own tags, nobody named, no GPS position. -->
-                    <DropDownButton x:Name="MissingFilter" VerticalAlignment="Center" ToolTipService.ToolTip="{local:Loc Text='Find photos that still need tags, people or a place on the map'}">
+                    <!-- Photos that still need work: no own tags, a face without a name, no GPS position, no stars. -->
+                    <DropDownButton x:Name="MissingFilter" VerticalAlignment="Center" ToolTipService.ToolTip="{local:Loc Text='Find photos that still need tags, people, a place on the map or a rating'}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <FontIcon Glyph="&#xE9D5;" FontSize="14" />
                             <TextBlock Text="{local:Loc Text='Still to do'}" />
@@ -325,8 +351,11 @@
                         <DropDownButton.Flyout>
                             <MenuFlyout Placement="BottomEdgeAlignedLeft">
                                 <ToggleMenuFlyoutItem Text="{local:Loc Text='No tags of your own'}" IsChecked="{x:Bind ViewModel.WithoutTags, Mode=TwoWay}" />
-                                <ToggleMenuFlyoutItem Text="{local:Loc Text='No people named'}" IsChecked="{x:Bind ViewModel.WithoutPeople, Mode=TwoWay}" />
+                                <!-- Faces without a name, or with Find people automatically off, the photos not looked at for faces yet. -->
+                                <ToggleMenuFlyoutItem Text="{x:Bind ViewModel.FacesToDoLabel, Mode=OneWay}" IsChecked="{x:Bind ViewModel.UnnamedFacesOnly, Mode=TwoWay}"
+                                                      ToolTipService.ToolTip="{x:Bind ViewModel.FacesToDoTip, Mode=OneWay}" />
                                 <ToggleMenuFlyoutItem Text="{local:Loc Text='No location'}" IsChecked="{x:Bind ViewModel.WithoutLocation, Mode=TwoWay}" />
+                                <ToggleMenuFlyoutItem Text="{local:Loc Text='No rating'}" IsChecked="{x:Bind ViewModel.UnratedOnly, Mode=TwoWay}" />
                                 <MenuFlyoutSeparator />
                                 <ToggleMenuFlyoutItem Text="{local:Loc Text='Damaged files'}" IsChecked="{x:Bind ViewModel.DamagedOnly, Mode=TwoWay}" />
                                 <ToggleMenuFlyoutItem Text="{local:Loc Text='Possibly weak shots'}" IsChecked="{x:Bind ViewModel.QualityHintsOnly, Mode=TwoWay}"
@@ -742,6 +771,11 @@
                                         Visibility="{x:Bind IsOnOneDrive, Mode=OneWay}" ToolTipService.ToolTip="{local:Loc Text='In OneDrive'}">
                                     <controls:OneDriveLogo Width="12" Height="12" />
                                 </Border>
+                                <!-- A 360° photo (L-9). -->
+                                <Border Padding="5,1" CornerRadius="10" Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+                                        Visibility="{x:Bind PanoramaVisibility, Mode=OneWay}" ToolTipService.ToolTip="{local:Loc Text='360° photo: open it to look around'}">
+                                    <TextBlock Text="360°" FontSize="11" FontWeight="SemiBold" />
+                                </Border>
                             </StackPanel>
                             <!-- A video: play mark and length, on the picture's lower left corner (F-4). -->
                             <Border IsHitTestVisible="False" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="10,0,0,32"
@@ -887,10 +921,10 @@
                         Content="{local:Loc Text='Clear filters'}" />
             </StackPanel>
             <!-- While the photos or albums load for the first time, instead of an empty view (U-9). -->
-            <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="12" HorizontalAlignment="Center" VerticalAlignment="Center"
+            <StackPanel Grid.Row="1" Spacing="12" HorizontalAlignment="Center" VerticalAlignment="Center"
                         IsHitTestVisible="False" Visibility="{x:Bind ViewModel.IsLoading, Mode=OneWay}">
-                <ProgressRing IsActive="{x:Bind ViewModel.IsLoading, Mode=OneWay}" Width="20" Height="20" />
-                <TextBlock Text="{x:Bind ViewModel.LoadingText, Mode=OneWay}" VerticalAlignment="Center"
+                <controls:BusyPlane IsActive="{x:Bind ViewModel.IsLoading, Mode=OneWay}" ShowsStillLabel="False" />
+                <TextBlock Text="{x:Bind ViewModel.LoadingText, Mode=OneWay}" HorizontalAlignment="Center"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </StackPanel>
             <!-- Album view: one tile per album, opened with a click. -->
@@ -1060,6 +1094,13 @@
                         <TextBlock Text="{local:Loc Text='Name the people found…'}" />
                     </StackPanel>
                 </Button>
+                <Button Click="HiddenFaces_Click" local:Busy.Gate="True"
+                        ToolTipService.ToolTip="{local:Loc Text='Look through the faces hidden from naming and bring back any hidden by mistake'}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xED1A;" FontSize="14" />
+                        <TextBlock Text="{local:Loc Text='Hidden faces…'}" />
+                    </StackPanel>
+                </Button>
                 <ComboBox x:Name="PeopleSortCombo" MinWidth="170" SelectionChanged="PeopleSortCombo_SelectionChanged"
                           AutomationProperties.Name="{local:Loc Text='Order of the people'}"
                           ToolTipService.ToolTip="{local:Loc Text='Order of the people'}">
@@ -1067,7 +1108,7 @@
                     <ComboBoxItem Content="{local:Loc Text='By name'}" />
                 </ComboBox>
             </controls:WrapPanel>
-            <ScrollViewer Grid.Row="1">
+            <ScrollViewer x:Name="PeopleScroll" Grid.Row="1">
                 <StackPanel Spacing="12" Padding="0,0,8,16">
                     <TextBlock x:Name="PeopleEmptyHint" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Visibility="Collapsed"
                                Text="{local:Loc Text='Nobody is named yet. Find the people in your photos, then name the faces found.'}" />
@@ -1075,6 +1116,13 @@
                     <controls:WrapPanel x:Name="PeopleCards" />
                 </StackPanel>
             </ScrollViewer>
+            <!-- While the library is still loading, instead of an empty page (U-9). -->
+            <StackPanel x:Name="PeopleLoading" Grid.Row="1" Spacing="12" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        IsHitTestVisible="False" Visibility="Collapsed">
+                <controls:BusyPlane x:Name="PeopleLoadingRing" ShowsStillLabel="False" />
+                <TextBlock Text="{local:Loc Text='Loading the people…'}" HorizontalAlignment="Center"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
         </Grid>
 
         <controls:PaneSplitter x:Name="InfoSplitter" Grid.Row="3" Grid.Column="3" />
@@ -1111,9 +1159,19 @@
                             </StackPanel>
                         </Button>
                     </StackPanel>
-                    <TextBlock Text="{x:Bind ViewModel.Editor.Folder, Mode=OneWay}" TextWrapping="Wrap"
-                               Visibility="{x:Bind local:Ui.VisibleIfText(ViewModel.Editor.Folder), Mode=OneWay}" IsTextSelectionEnabled="True"
+                    <!-- The folder and album the photos are in, as links that open them in the Library with the photos
+                         selected (Lasse 2026-11-21: from All photos there was no way to the trip a photo is in). -->
+                    <HyperlinkButton Padding="0" Click="GoToFolder_Click" Visibility="{x:Bind ViewModel.Editor.IsOneFolder, Mode=OneWay}"
+                                     ToolTipService.ToolTip="{local:Loc Text='Show the folder the photo is in, with the photo selected (Ctrl+Shift+F)'}">
+                        <TextBlock Text="{x:Bind ViewModel.Editor.Folder, Mode=OneWay}" TextWrapping="Wrap" />
+                    </HyperlinkButton>
+                    <TextBlock Text="{x:Bind ViewModel.Editor.FolderCount, Mode=OneWay}" TextWrapping="Wrap"
+                               Visibility="{x:Bind local:Ui.VisibleIfText(ViewModel.Editor.FolderCount), Mode=OneWay}" IsTextSelectionEnabled="True"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <HyperlinkButton Padding="0" Click="GoToAlbum_Click" Visibility="{x:Bind ViewModel.Editor.HasAlbum, Mode=OneWay}"
+                                     ToolTipService.ToolTip="{local:Loc Text='Show the album the photo belongs to, with the photo selected (Ctrl+Shift+A)'}">
+                        <TextBlock Text="{x:Bind ViewModel.Editor.AlbumText, Mode=OneWay}" TextWrapping="Wrap" />
+                    </HyperlinkButton>
                 </StackPanel>
                 <!-- Camera, lens, exposure and author, read from the file when opened; which ones in Settings › App. -->
                 <Expander x:Name="MoreDetailsExpander" Header="{local:Loc Text='More details'}"
@@ -1186,16 +1244,47 @@
                         <!-- One label over two boxes: the local date and time, and its time zone (just the offset
                              while closed; the list names the places). -->
                         <TextBlock Text="{local:Loc Text='Date taken'}" Margin="0,0,0,4" />
-                        <Grid ColumnSpacing="8">
+                        <Grid ColumnSpacing="4">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBox PlaceholderText="2024-07-01 14:30:00" MinWidth="0"
+                            <TextBox x:Name="DateBox" PlaceholderText="2024-07-01 14:30:00" MinWidth="0"
+                                     GotFocus="DateBox_GotFocus" LostFocus="DateBox_LostFocus" PreviewKeyDown="DateBox_PreviewKeyDown"
                                      AutomationProperties.Name="{local:Loc Text='Date taken'}"
                                      Text="{x:Bind ViewModel.Editor.DateText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                            <!-- Typing stays the fast way; the calendar and clock write into the same box (MainWindow.DatePick.cs). -->
+                            <Button x:Name="DatePickButton" Grid.Column="1" VerticalAlignment="Stretch" Padding="8,0"
+                                    AutomationProperties.Name="{local:Loc Text='Pick date and time'}"
+                                    ToolTipService.ToolTip="{local:Loc Text='Pick the date and time from a calendar (Alt+Down)'}">
+                                <FontIcon Glyph="&#xE787;" FontSize="14" />
+                                <Button.Flyout>
+                                    <Flyout x:Name="DatePickFlyout" Placement="BottomEdgeAlignedRight" Opening="DatePickFlyout_Opening">
+                                        <StackPanel Spacing="12">
+                                            <CalendarView x:Name="DatePickCalendar" SelectionMode="Single" IsTodayHighlighted="False"
+                                                          AutomationProperties.Name="{local:Loc Text='Date'}" />
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TimePicker x:Name="DatePickTime" Header="{local:Loc Text='Time'}" MinuteIncrement="1" MinWidth="0"
+                                                            HorizontalAlignment="Stretch" />
+                                                <NumberBox x:Name="DatePickSeconds" Grid.Column="1" Header="{local:Loc Text='Seconds'}" Width="92"
+                                                           Minimum="0" Maximum="59" SmallChange="1" SpinButtonPlacementMode="Compact"
+                                                           ValidationMode="InvalidInputOverwritten" />
+                                            </Grid>
+                                            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                                                <Button Content="{local:Loc Text='Cancel'}" Click="DatePickCancel_Click" />
+                                                <Button Content="{local:Loc Text='Use this date'}" Click="DatePickApply_Click" Style="{StaticResource AccentButtonStyle}" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Flyout>
+                                </Button.Flyout>
+                            </Button>
                             <!-- Filled from code: binding both the list and the index let x:Bind set the index first, which crashed at startup. -->
-                            <ComboBox x:Name="TimeZoneCombo" Grid.Column="1" MinWidth="118"
+                            <ComboBox x:Name="TimeZoneCombo" Grid.Column="2" MinWidth="118"
                                       AutomationProperties.Name="{local:Loc Text='Time zone'}"
                                       ToolTipService.ToolTip="{local:Loc Text='Time zone'}"
                                       SelectionChanged="TimeZoneCombo_SelectionChanged">
@@ -1215,14 +1304,17 @@
                                 </ComboBox.ItemTemplateSelector>
                             </ComboBox>
                         </Grid>
-                        <TextBlock Text="{local:Loc Text='The camera’s local time, and where it was taken. Summer time is worked out from the date.'}"
+                        <HyperlinkButton Padding="0" Click="UseGpsTimeZone_Click" Visibility="{x:Bind ViewModel.Editor.HasGpsZoneHint, Mode=OneWay}">
+                            <TextBlock Text="{x:Bind ViewModel.Editor.GpsZoneHint, Mode=OneWay}" TextWrapping="Wrap" FontSize="12" />
+                        </HyperlinkButton>
+                        <TextBlock Text="{local:Loc Text='The camera’s local time, and where it was taken. Summer time is worked out from the date. Type a date or just a time, or use the arrow keys to change the part at the cursor.'}"
                                    TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
                     <TextBlock Text="{x:Bind ViewModel.Editor.ValidationError, Mode=OneWay}" TextWrapping="Wrap"
                                Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
                     <!-- Wraps when the pane is narrow or the words are long (German). -->
                     <controls:WrapPanel Spacing="8">
-                        <Button Content="{local:Loc Text='Show in folder'}" Click="ShowInFolder_Click" IsEnabled="{x:Bind ViewModel.Editor.IsSingle, Mode=OneWay}" />
+                        <Button Content="{local:Loc Text='Show in File Explorer'}" Click="ShowInFolder_Click" IsEnabled="{x:Bind ViewModel.Editor.IsSingle, Mode=OneWay}" />
                     </controls:WrapPanel>
                     <TextBlock Text="{local:Loc Text='Changes are saved as you make them: stars and tags at once, text when you leave the field or press Enter.'}"
                                TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -1230,16 +1322,515 @@
             </StackPanel>
         </ScrollViewer>
 
+        <!-- The Edit pane (E-13): quick fixes, crop, looks, retouch and the light and colour sliders for the photo in the
+             viewer, previewed until Save in the pane's footer (MainWindow.EditPane.cs). The footer stays put while the tools
+             scroll, so Save, Undo and Before are always at hand (Lasse, 2026-11-07). -->
+        <Grid x:Name="EditPane" Grid.Row="3" Grid.Column="4" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <ScrollViewer x:Name="EditScroll" Padding="8,0,16,8">
+            <StackPanel Spacing="12">
+                <TextBlock x:Name="EditPaneHint" TextWrapping="Wrap" FontStyle="Italic" Visibility="Collapsed"
+                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                <StackPanel x:Name="EditTools" Spacing="0">
+                    <!-- The sections (Lasse, 2026-11-27): light first, then shape, style, repairs and other apps. Each has a thin line
+                         above it instead of a box, folds away with a click on its name (remembered), and shows a dot while it holds
+                         changes not saved yet (MainWindow.EditSections.cs). -->
+                    <controls:EditSection x:Name="QuickFixSection" Key="quick-fixes" Header="{local:Loc Text='Quick fixes'}">
+                    <StackPanel Spacing="12" Margin="0,0,0,12">
+                    <!-- Equal widths, the icon beside the name (Lasse, 2026-11-27). -->
+                    <Grid ColumnSpacing="6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <ToggleButton x:Name="EditAutoButton" Click="EditAuto_Click" HorizontalAlignment="Stretch"
+                                      ToolTipService.ToolTip="{local:Loc Text='Adjust contrast and brightness automatically (Ctrl+U)'}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE706;" FontSize="16" />
+                                <TextBlock Text="{local:Loc Text='Enhance light'}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </ToggleButton>
+                        <ToggleButton x:Name="EditEnhanceButton" Grid.Column="1" Click="EditEnhance_Click" HorizontalAlignment="Stretch"
+                                      ToolTipService.ToolTip="{local:Loc Text='Make dull colours livelier; skin tones are spared (Ctrl+Shift+U)'}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE790;" FontSize="16" />
+                                <TextBlock Text="{local:Loc Text='Enhance colours'}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </ToggleButton>
+                    </Grid>
+                    <!-- Reduce noise and Sharpen (Lasse, 2026-11-26): each slider is a fast classic filter, instant to move; the small
+                         AI switch beside it hands the job to a local AI model instead (noise: SCUNet, MainWindow.Denoise.cs; blur:
+                         NAFNet, MainWindow.Deblur.cs), which works once per photo in the background.
+                         The rows never change height (Lasse, 2026-11-27, MainWindow.AiSliders.cs): the switch is a pill with the
+                         app's AI sparkle beside the value, so the slider gets the full width; while the model downloads or works,
+                         its progress and a Cancel link take the value's place and a thin bar fills the slot under the slider,
+                         which is always there. -->
+                    <StackPanel Spacing="0">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="NoiseLabel" Text="{local:Loc Text='Reduce noise'}" VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <TextBlock x:Name="NoiseHint" Visibility="Collapsed" VerticalAlignment="Center" FontSize="12"
+                                           Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.LiveSetting="Polite" />
+                                <HyperlinkButton x:Name="NoiseCancelButton" Visibility="Collapsed" Padding="4,0" FontSize="12" Click="NoiseCancel_Click"
+                                                 Content="{local:Loc Text='Cancel'}"
+                                                 ToolTipService.ToolTip="{local:Loc Text='Stop the AI and use the quick version'}" />
+                                <TextBlock x:Name="NoiseValue" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <ToggleButton x:Name="NoiseAiButton" Grid.Column="2" Style="{StaticResource AiPillStyle}" Click="NoiseAi_Click"
+                                          AutomationProperties.Name="{local:Loc Text='Reduce noise with AI'}"
+                                          ToolTipService.ToolTip="{local:Loc Text='Reduce noise with AI: a cleaner result that keeps more detail, but it takes a while. Works on this PC.'}">
+                                <controls:AiSparkle x:Name="NoiseAiSparkle" Width="14" Height="14" />
+                            </ToggleButton>
+                        </Grid>
+                        <Slider x:Name="NoiseSlider" Minimum="0" Maximum="100" StepFrequency="1" ValueChanged="NoiseSlider_ValueChanged"
+                                AutomationProperties.Name="{local:Loc Text='Reduce noise'}"
+                                ToolTipService.ToolTip="{local:Loc Text='Takes the grain out of night and indoor shots. Keep it low on faces so skin doesn’t look waxy.'}" />
+                        <ProgressBar x:Name="NoiseProgress" Minimum="0" Maximum="1" Opacity="0" IsTabStop="False"
+                                     AutomationProperties.AccessibilityView="Raw" />
+                    </StackPanel>
+                    <StackPanel Spacing="0">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="SharpenLabel" Text="{local:Loc Text='Sharpen'}" VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <TextBlock x:Name="DeblurHint" Visibility="Collapsed" VerticalAlignment="Center" FontSize="12"
+                                           Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.LiveSetting="Polite" />
+                                <HyperlinkButton x:Name="DeblurCancelButton" Visibility="Collapsed" Padding="4,0" FontSize="12" Click="DeblurCancel_Click"
+                                                 Content="{local:Loc Text='Cancel'}"
+                                                 ToolTipService.ToolTip="{local:Loc Text='Stop the AI and use the quick version'}" />
+                                <TextBlock x:Name="SharpenValue" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <ToggleButton x:Name="SharpenAiButton" Grid.Column="2" Style="{StaticResource AiPillStyle}" Click="SharpenAi_Click"
+                                          AutomationProperties.Name="{local:Loc Text='Remove blur with AI'}"
+                                          ToolTipService.ToolTip="{local:Loc Text='Remove blur with AI: takes out the blur of a shaking hand or a moving boat, e.g. in night shots, but it takes a while. Works on this PC.'}">
+                                <controls:AiSparkle x:Name="SharpenAiSparkle" Width="14" Height="14" />
+                            </ToggleButton>
+                        </Grid>
+                        <Slider x:Name="SharpenSlider" Minimum="0" Maximum="100" StepFrequency="1" ValueChanged="SharpenSlider_ValueChanged"
+                                AutomationProperties.Name="{local:Loc Text='Sharpen'}"
+                                ToolTipService.ToolTip="{local:Loc Text='Makes edges a little crisper. Best for photos that are only slightly soft.'}" />
+                        <ProgressBar x:Name="SharpenProgress" Minimum="0" Maximum="1" Opacity="0" IsTabStop="False"
+                                     AutomationProperties.AccessibilityView="Raw" />
+                    </StackPanel>
+                    </StackPanel>
+                    </controls:EditSection>
+                    <controls:EditSection x:Name="FineTuneSection" Key="fine-tune" Header="{local:Loc Text='Fine-tune light and colour'}" IsExpanded="False">
+                    <StackPanel Spacing="12" Margin="0,0,0,12">
+                    <!-- The sliders are for those who want them: folded away at first (Lasse, 2026-11-06).
+                         Each shows its value beside its name, in the palette colour once it is moved. -->
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="{local:Loc Text='Light and shade'}" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                <Slider x:Name="BrightnessSlider" Minimum="-100" Maximum="100" StepFrequency="1" ValueChanged="EditSlider_ValueChanged"
+                                        AutomationProperties.Name="{local:Loc Text='Brightness'}">
+                                    <Slider.Header>
+                                        <Grid>
+                                            <TextBlock Text="{local:Loc Text='Brightness'}" />
+                                            <TextBlock x:Name="BrightnessValue" HorizontalAlignment="Right" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </Grid>
+                                    </Slider.Header>
+                                </Slider>
+                                <Slider x:Name="ContrastSlider" Minimum="-100" Maximum="100" StepFrequency="1" ValueChanged="EditSlider_ValueChanged"
+                                        AutomationProperties.Name="{local:Loc Text='Contrast'}">
+                                    <Slider.Header>
+                                        <Grid>
+                                            <TextBlock Text="{local:Loc Text='Contrast'}" />
+                                            <TextBlock x:Name="ContrastValue" HorizontalAlignment="Right" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </Grid>
+                                    </Slider.Header>
+                                </Slider>
+                                <Slider x:Name="HighlightsSlider" Minimum="-100" Maximum="100" StepFrequency="1" ValueChanged="EditSlider_ValueChanged"
+                                        AutomationProperties.Name="{local:Loc Text='Highlights'}">
+                                    <Slider.Header>
+                                        <Grid>
+                                            <TextBlock Text="{local:Loc Text='Highlights'}" />
+                                            <TextBlock x:Name="HighlightsValue" HorizontalAlignment="Right" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </Grid>
+                                    </Slider.Header>
+                                </Slider>
+                                <Slider x:Name="ShadowsSlider" Minimum="-100" Maximum="100" StepFrequency="1" ValueChanged="EditSlider_ValueChanged"
+                                        AutomationProperties.Name="{local:Loc Text='Shadows'}">
+                                    <Slider.Header>
+                                        <Grid>
+                                            <TextBlock Text="{local:Loc Text='Shadows'}" />
+                                            <TextBlock x:Name="ShadowsValue" HorizontalAlignment="Right" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </Grid>
+                                    </Slider.Header>
+                                </Slider>
+                            <TextBlock Text="{local:Loc Text='Colour'}" Style="{ThemeResource BodyStrongTextBlockStyle}" Margin="0,8,0,0" />
+                                <Slider x:Name="SaturationSlider" Minimum="-100" Maximum="100" StepFrequency="1" ValueChanged="EditSlider_ValueChanged"
+                                        AutomationProperties.Name="{local:Loc Text='Saturation'}">
+                                    <Slider.Header>
+                                        <Grid>
+                                            <TextBlock Text="{local:Loc Text='Saturation'}" />
+                                            <TextBlock x:Name="SaturationValue" HorizontalAlignment="Right" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </Grid>
+                                    </Slider.Header>
+                                </Slider>
+                                <Slider x:Name="WarmthSlider" Minimum="-100" Maximum="100" StepFrequency="1" ValueChanged="EditSlider_ValueChanged"
+                                        AutomationProperties.Name="{local:Loc Text='Warmth'}">
+                                    <Slider.Header>
+                                        <Grid>
+                                            <TextBlock Text="{local:Loc Text='Warmth'}" />
+                                            <TextBlock x:Name="WarmthValue" HorizontalAlignment="Right" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </Grid>
+                                    </Slider.Header>
+                                </Slider>
+                        </StackPanel>
+                    </StackPanel>
+                    </controls:EditSection>
+                    <controls:EditSection x:Name="CropSection" Key="crop" Header="{local:Loc Text='Crop and turn'}">
+                    <StackPanel Spacing="12" Margin="0,0,0,12">
+                    <!-- Crop, rotate and flip: turning the photo, apart from the quick fixes. -->
+                    <!-- Crop and straighten, then rotate and flip as one group of four (Lasse, 2026-11-27). The four icon
+                         buttons have a fixed size, so they are never squeezed and their icons cut off (Lasse, 2026-12-08); on
+                         a narrow pane the crop button's name is shortened instead. -->
+                    <Grid ColumnSpacing="6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <ToggleButton x:Name="EditCropButton" HorizontalAlignment="Stretch" Click="EditCrop_Click" ToolTipService.ToolTip="{local:Loc Text='Crop and straighten (R)'}">
+                            <Grid ColumnSpacing="6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Glyph="&#xE7A8;" FontSize="16" />
+                                <TextBlock Grid.Column="1" Text="{local:Loc Text='Crop and straighten'}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                            </Grid>
+                        </ToggleButton>
+                        <Grid Grid.Column="1" ColumnSpacing="1">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                        <Button x:Name="EditRotateLeftButton" Width="40" Padding="0,5,0,6" CornerRadius="4,0,0,4" Click="ViewerRotateLeft_Click" AutomationProperties.Name="{local:Loc Text='Rotate left'}"
+                                ToolTipService.ToolTip="{local:Loc Text='Rotate left (Ctrl+,)'}">
+                            <FontIcon Glyph="&#xE7AD;" FontSize="16" RenderTransformOrigin="0.5,0.5">
+                                <FontIcon.RenderTransform>
+                                    <ScaleTransform ScaleX="-1" />
+                                </FontIcon.RenderTransform>
+                            </FontIcon>
+                        </Button>
+                        <Button x:Name="EditRotateRightButton" Grid.Column="1" Width="40" Padding="0,5,0,6" CornerRadius="0" Click="ViewerRotateRight_Click" AutomationProperties.Name="{local:Loc Text='Rotate right'}"
+                                ToolTipService.ToolTip="{local:Loc Text='Rotate right (Ctrl+.)'}">
+                            <FontIcon Glyph="&#xE7AD;" FontSize="16" />
+                        </Button>
+                        <ToggleButton x:Name="EditFlipHorizontalButton" Grid.Column="2" Width="40" Padding="0,5,0,6" CornerRadius="0" Click="EditFlip_Click" AutomationProperties.Name="{local:Loc Text='Flip left to right'}"
+                                      ToolTipService.ToolTip="{local:Loc Text='Flip left to right, like a mirror'}">
+                            <FontIcon Glyph="&#xE8AB;" FontSize="16" />
+                        </ToggleButton>
+                        <ToggleButton x:Name="EditFlipVerticalButton" Grid.Column="3" Width="40" Padding="0,5,0,6" CornerRadius="0,4,4,0" Click="EditFlip_Click" AutomationProperties.Name="{local:Loc Text='Flip upside down'}"
+                                      ToolTipService.ToolTip="{local:Loc Text='Flip upside down'}">
+                            <FontIcon Glyph="&#xE8AB;" FontSize="16" RenderTransformOrigin="0.5,0.5">
+                                <FontIcon.RenderTransform>
+                                    <RotateTransform Angle="90" />
+                                </FontIcon.RenderTransform>
+                            </FontIcon>
+                        </ToggleButton>
+                        </Grid>
+                    </Grid>
+                    <!-- The crop's own controls open here while cropping, so nothing appears under the photo. Filled from
+                         code (CropRatios), starting with the shape chosen in Settings. -->
+                    <Border x:Name="CropShapePanel" Visibility="Collapsed" Padding="10" CornerRadius="6"
+                            Background="{ThemeResource LayerFillColorDefaultBrush}" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                        <StackPanel Spacing="8">
+                            <TextBlock Text="{local:Loc Text='Crop and straighten'}" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                            <Grid ColumnSpacing="6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ComboBox x:Name="CropRatioCombo" HorizontalAlignment="Stretch" SelectionChanged="CropRatio_SelectionChanged"
+                                          AutomationProperties.Name="{local:Loc Text='Shape of the crop'}"
+                                          ToolTipService.ToolTip="{local:Loc Text='Shape of the crop'}" />
+                                <ToggleButton x:Name="CropTurnButton" Grid.Column="1" Click="CropTurn_Click"
+                                              AutomationProperties.Name="{local:Loc Text='Turn the crop between landscape and portrait'}"
+                                              ToolTipService.ToolTip="{local:Loc Text='Turn the crop between landscape and portrait'}">
+                                    <!-- Orientation, not the flip icon (E8AB) next to it. -->
+                                    <FontIcon Glyph="&#xE8B4;" FontSize="14" />
+                                </ToggleButton>
+                            </Grid>
+                            <!-- Straighten (E-14): turns the photo by up to 45° each way; the photo shrinks so no corner is empty.
+                                 The fine grid shows while it is turned. Double-click sets it back. -->
+                            <Slider x:Name="StraightenSlider" Minimum="-45" Maximum="45" StepFrequency="0.1" ValueChanged="Straighten_ValueChanged"
+                                    AutomationProperties.Name="{local:Loc Text='Straighten'}"
+                                    ToolTipService.ToolTip="{local:Loc Text='Turn the photo to level a tilted horizon. Double-click to set it back.'}">
+                                <Slider.Header>
+                                    <Grid>
+                                        <TextBlock Text="{local:Loc Text='Straighten'}" />
+                                        <TextBlock x:Name="StraightenValue" HorizontalAlignment="Right" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </Grid>
+                                </Slider.Header>
+                            </Slider>
+                            <TextBlock Text="{local:Loc Text='Drag the frame to move it and its corners to resize it.'}" TextWrapping="Wrap" FontSize="12"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <!-- Test 3.7 (Lasse, 2026-12-12): Apply keeps the crop and straightening and goes on editing (Save
+                                 writes it all); Cancel puts both back as they were when the card opened. Save stays the one
+                                 filled button, so neither is an accent button. -->
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="CropCancelButton" HorizontalAlignment="Stretch" Click="CropCancel_Click"
+                                        Content="{local:Loc Text='Cancel'}"
+                                        AutomationProperties.Name="{local:Loc Text='Cancel crop and straighten'}"
+                                        ToolTipService.ToolTip="{local:Loc Text='Put the crop and straightening back as they were (Esc)'}" />
+                                <Button x:Name="CropApplyButton" Grid.Column="1" HorizontalAlignment="Stretch" Click="CropApply_Click"
+                                        AutomationProperties.Name="{local:Loc Text='Apply crop and straighten'}"
+                                        ToolTipService.ToolTip="{local:Loc Text='Keep the crop and straightening and go on editing (Enter). Save writes it into the photo.'}">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon Glyph="&#xE73E;" FontSize="12" />
+                                        <TextBlock Text="{local:Loc Text='Apply'}" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                    </StackPanel>
+                    </controls:EditSection>
+                    <controls:EditSection x:Name="LookSection" Key="looks" Header="{local:Loc Text='Looks'}">
+                    <StackPanel Spacing="12" Margin="0,0,0,12">
+                    <!-- One-click looks (E-9), each a small preview of the photo; filled from code (MainWindow.EditPane.cs). -->
+                    <controls:WrapPanel x:Name="LookPanel" Spacing="6" />
+                    <!-- The looks that are neither pinned (right-click) nor suggested for this photo wait here. -->
+                    <!-- A slim row, not a box (Lasse, 2026-11-27); the header says how many looks wait inside. -->
+                    <controls:EditSection x:Name="MoreLooksExpander" Header="{local:Loc Text='More looks'}" IsSubsection="True" IsExpanded="False"
+                                          Visibility="Collapsed" Key="more-looks">
+                        <controls:WrapPanel x:Name="MoreLookPanel" Spacing="6" />
+                    </controls:EditSection>
+                    <Slider x:Name="LookStrengthSlider" Header="{local:Loc Text='Strength of the look'}" Minimum="0" Maximum="100" StepFrequency="1"
+                            Value="100" Visibility="Collapsed" ValueChanged="LookStrength_ValueChanged" />
+                    </StackPanel>
+                    </controls:EditSection>
+                    <controls:EditSection x:Name="RetouchSection" Key="retouch" Header="{local:Loc Text='Retouch'}">
+                    <StackPanel Spacing="12" Margin="0,0,0,12">
+                    <!-- Retouch (E-11): spots are healed instantly, the magic eraser uses a local AI model (MainWindow.Retouch.cs). -->
+                    <Grid ColumnSpacing="6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <ToggleButton x:Name="RetouchSpotButton" Click="RetouchTool_Click" HorizontalAlignment="Stretch" Padding="6,5"
+                                      ToolTipService.ToolTip="{local:Loc Text='Remove spots, dust and blemishes: click on one or brush over it (H)'}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE7E6;" FontSize="16" />
+                                <TextBlock Text="{local:Loc Text='Remove spots'}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </ToggleButton>
+                        <ToggleButton x:Name="RetouchEraseButton" Grid.Column="1" Click="RetouchTool_Click" HorizontalAlignment="Stretch" Padding="6,5"
+                                      ToolTipService.ToolTip="{local:Loc Text='Paint over people or things that should go; the gap is filled with matching background (Shift+H)'}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE75C;" FontSize="16" />
+                                <TextBlock Text="{local:Loc Text='Magic eraser'}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </ToggleButton>
+                        <!-- E-15: red eye, and animals' eyeshine; only the glowing pupil changes (Core/Editing/EyeFix.cs). -->
+                        <ToggleButton x:Name="RetouchEyeButton" Grid.Column="2" Click="RetouchTool_Click" HorizontalAlignment="Stretch" Padding="6,5"
+                                      ToolTipService.ToolTip="{local:Loc Text='Fix eyes the flash turned red, yellow, green or white: click on an eye (J)'}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE7B3;" FontSize="16" />
+                                <TextBlock Text="{local:Loc Text='Red eye'}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </ToggleButton>
+                    </Grid>
+                    <!-- The chosen retouch tool's card, like the crop's (Lasse, 2026-11-27): its name, Done (or Esc), its options. -->
+                    <Border x:Name="RetouchOptions" Visibility="Collapsed" Padding="10" CornerRadius="6"
+                            Background="{ThemeResource LayerFillColorDefaultBrush}" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                    <StackPanel Spacing="6">
+                        <Grid>
+                            <TextBlock x:Name="RetouchToolName" Style="{ThemeResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                            <HyperlinkButton HorizontalAlignment="Right" Padding="4,2" Click="EditToolDone_Click"
+                                             Content="{local:Loc Text='Done'}" ToolTipService.ToolTip="{local:Loc Text='Put the brush away (Esc)'}" />
+                        </Grid>
+                        <StackPanel x:Name="EyeOptions" Spacing="6" Visibility="Collapsed">
+                            <Button x:Name="FindRedEyesButton" Click="FindRedEyes_Click" HorizontalAlignment="Stretch"
+                                    ToolTipService.ToolTip="{local:Loc Text='Finds the faces on the photo and fixes the eyes that are red; one Undo takes them all back'}">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon x:Name="FindRedEyesIcon" Glyph="&#xE721;" FontSize="14" />
+                                    <TextBlock x:Name="FindRedEyesText" Text="{local:Loc Text='Find red eyes'}" />
+                                </StackPanel>
+                            </Button>
+                            <CheckBox x:Name="AnimalEyesCheck" Content="{local:Loc Text='Yellow or white glow'}" Click="EyeOption_Changed"
+                                      ToolTipService.ToolTip="{local:Loc Text='For eyes that glow yellow, green or white instead of red, as in animals and sometimes in people'}" />
+                            <ComboBox x:Name="IrisColourBox" Header="{local:Loc Text='Colour of the iris'}" SelectedIndex="0" HorizontalAlignment="Stretch"
+                                      SelectionChanged="IrisColour_SelectionChanged"
+                                      ToolTipService.ToolTip="{local:Loc Text='Used where the red covers the whole coloured part of the eye. Automatic keeps the colour that is left, or uses a dark neutral shade.'}">
+                                <ComboBoxItem Content="{local:Loc Text='Automatic'}" />
+                                <ComboBoxItem Content="{local:Loc Text='Blue'}" />
+                                <ComboBoxItem Content="{local:Loc Text='Green'}" />
+                                <ComboBoxItem Content="{local:Loc Text='Hazel'}" />
+                                <ComboBoxItem Content="{local:Loc Text='Brown'}" />
+                                <ComboBoxItem Content="{local:Loc Text='Grey'}" />
+                            </ComboBox>
+                        </StackPanel>
+                        <Slider x:Name="BrushSizeSlider" Header="{local:Loc Text='Brush size'}" Minimum="6" Maximum="200" StepFrequency="1"
+                                Value="40" ValueChanged="BrushSize_ValueChanged" />
+                        <TextBlock x:Name="RetouchHint" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                    </Border>
+                    </StackPanel>
+                    </controls:EditSection>
+                    <controls:EditSection x:Name="ScaleUpSection" Key="scale-up" Header="{local:Loc Text='Scale up'}">
+                    <!-- Scale up (Lasse, 2026-12-01): HD, 4K or 8K by the long edge, with AI, faces drawn again. It runs
+                         when saving (MainWindow.ScaleUp.cs). Clicking the chosen size again turns it off. Its own section
+                         below Retouch, as it changes the size, not what is in the photo; what it does is in the sparkle's
+                         tooltip, and the line below shows only what Save will make (Lasse, 2026-12-08). -->
+                    <StackPanel Spacing="6" Margin="0,0,0,12">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Border Background="Transparent" Padding="2,6" VerticalAlignment="Center"
+                                    ToolTipService.ToolTip="{local:Loc Text='Makes the photo larger with AI and draws faces again, e.g. to print it or show it on a big screen. Works on this PC.'}">
+                                <controls:AiSparkle Width="14" Height="14" />
+                            </Border>
+                            <Grid Grid.Column="1" ColumnSpacing="1">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <ToggleButton x:Name="ScaleUpHdButton" Tag="1920" HorizontalAlignment="Stretch" CornerRadius="4,0,0,4" Click="ScaleUp_Click"
+                                              Content="HD" AutomationProperties.Name="{local:Loc Text='Scale up to HD'}"
+                                              ToolTipService.ToolTip="{local:Loc Text='Scale up to HD: 1920 pixels on the long side'}" />
+                                <ToggleButton x:Name="ScaleUp4kButton" Grid.Column="1" Tag="3840" HorizontalAlignment="Stretch" CornerRadius="0" Click="ScaleUp_Click"
+                                              Content="4K" AutomationProperties.Name="{local:Loc Text='Scale up to 4K'}"
+                                              ToolTipService.ToolTip="{local:Loc Text='Scale up to 4K: 3840 pixels on the long side'}" />
+                                <ToggleButton x:Name="ScaleUp8kButton" Grid.Column="2" Tag="7680" HorizontalAlignment="Stretch" CornerRadius="0,4,4,0" Click="ScaleUp_Click"
+                                              Content="8K" AutomationProperties.Name="{local:Loc Text='Scale up to 8K'}"
+                                              ToolTipService.ToolTip="{local:Loc Text='Scale up to 8K: 7680 pixels on the long side'}" />
+                            </Grid>
+                        </Grid>
+                        <Grid x:Name="ScaleUpStatus" ColumnSpacing="6" Visibility="Collapsed">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="ScaleUpInfo" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <HyperlinkButton x:Name="ScaleUpCancel" Grid.Column="1" Padding="4,0" VerticalAlignment="Top" Visibility="Collapsed"
+                                             Content="{local:Loc Text='Cancel'}" Click="ScaleUpCancel_Click" />
+                        </Grid>
+                    </StackPanel>
+                    </controls:EditSection>
+                    <controls:EditSection x:Name="OtherAppSection" Key="other-apps" Header="{local:Loc Text='Edit in another app'}">
+                    <StackPanel Spacing="12" Margin="0,0,0,12">
+                    <!-- Bigger edits in a real editor: the favourite apps (Settings › Editing) and Windows' Open with. They are in the
+                         viewer's top bar too, for quick access (Lasse, 2026-11-07: ask again later whether to keep both). -->
+                    <controls:WrapPanel Spacing="6">
+                        <Button x:Name="EditFavourite1Button" Tag="0" Visibility="Collapsed" Click="ViewerFavouriteApp_Click" />
+                        <Button x:Name="EditFavourite2Button" Tag="1" Visibility="Collapsed" Click="ViewerFavouriteApp_Click" />
+                        <Button x:Name="EditOpenWithButton" Click="ViewerOpenWith_Click" ToolTipService.ToolTip="{local:Loc Text='Open this photo in another app, e.g. to edit it there.'}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE7AC;" FontSize="16" />
+                                <TextBlock Text="{local:Loc Text='Open with…'}" />
+                            </StackPanel>
+                        </Button>
+                    </controls:WrapPanel>
+                    </StackPanel>
+                    </controls:EditSection>
+                    <!-- Only for a photo saved with edits before: going all the way back (Undo last save is in the footer). -->
+                    <StackPanel x:Name="SavedEditsPanel" Orientation="Horizontal" Spacing="4" Visibility="Collapsed">
+                        <TextBlock x:Name="SavedEditsText" VerticalAlignment="Center" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <HyperlinkButton Click="ViewerRevert_Click" Padding="4,2" FontSize="12"
+                                         ToolTipService.ToolTip="{local:Loc Text='Go back to the original photo, before any edits'}">
+                            <TextBlock Text="{local:Loc Text='Back to original'}" />
+                        </HyperlinkButton>
+                    </StackPanel>
+                </StackPanel>
+            </StackPanel>
+            </ScrollViewer>
+
+            <!-- The footer: always there for an editable photo, so nothing jumps when the first change is made. Undo steps back
+                 one change at a time (then takes back the last save), Before shows the photo without the changes, Reset drops
+                 them (Undo brings them back), and Save is the one filled button; its arrow saves as JPEG or as a copy (E-5).
+                 Undo, Before and Reset have no box of their own, so Save stands out (Lasse, 2026-11-27). -->
+            <Border x:Name="EditFooter" Grid.Row="1" Padding="8,10,16,10" BorderThickness="0,1,0,0"
+                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
+                <StackPanel Spacing="8">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Button x:Name="EditUndoButton" Click="EditUndo_Click" IsEnabled="False" Background="Transparent" BorderThickness="0">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE7A7;" FontSize="16" />
+                                <TextBlock x:Name="EditUndoText" Text="{local:Loc Text='Undo'}" />
+                            </StackPanel>
+                        </Button>
+                        <ToggleButton x:Name="EditBeforeButton" Click="EditBefore_Click" Background="Transparent" BorderThickness="0"
+                                      ToolTipService.ToolTip="{local:Loc Text='Show the photo as it was before these changes (\)'}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE89A;" FontSize="16" />
+                                <TextBlock Text="{local:Loc Text='Before'}" />
+                            </StackPanel>
+                        </ToggleButton>
+                        <!-- Before and after side by side, with a divider to drag (Lasse, 2026-11-27; MainWindow.SplitBefore.cs). -->
+                        <ToggleButton x:Name="EditSplitButton" Click="EditSplit_Click" IsEnabled="False" Background="Transparent" BorderThickness="0"
+                                      AutomationProperties.Name="{local:Loc Text='Before and after side by side'}"
+                                      ToolTipService.ToolTip="{local:Loc Text='Before and after side by side: drag the line across the photo (Y)'}">
+                            <FontIcon Glyph="&#xE90C;" FontSize="16" />
+                        </ToggleButton>
+                        <Button x:Name="EditResetButton" Click="EditReset_Click" Background="Transparent" BorderThickness="0" Content="{local:Loc Text='Reset'}"
+                                ToolTipService.ToolTip="{local:Loc Text='Drop all changes not saved yet; Undo brings them back'}" />
+                    </StackPanel>
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="EditStatusText" VerticalAlignment="Center" TextWrapping="Wrap" FontSize="12"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="1" VerticalAlignment="Center">
+                            <!-- Both halves stretch to the taller one: a button centres itself, and the arrow half (a small icon,
+                                 no text line) came out lower than Save. -->
+                            <Button x:Name="EditSaveButton" Style="{ThemeResource AccentButtonStyle}" CornerRadius="4,0,0,4" MinWidth="72" VerticalAlignment="Stretch"
+                                    Click="ViewerSaveEdit_Click" IsEnabled="False">
+                                <TextBlock x:Name="EditSaveText" Text="{local:Loc Text='Save'}" />
+                            </Button>
+                            <Button x:Name="EditSaveMoreButton" Style="{ThemeResource AccentButtonStyle}" CornerRadius="0,4,4,0" Padding="8,5" IsEnabled="False" VerticalAlignment="Stretch"
+                                    AutomationProperties.Name="{local:Loc Text='More ways to save'}"
+                                    ToolTipService.ToolTip="{local:Loc Text='More ways to save'}">
+                                <FontIcon Glyph="&#xE70D;" FontSize="12" />
+                                <Button.Flyout>
+                                    <MenuFlyout Placement="TopEdgeAlignedRight">
+                                        <MenuFlyoutItem x:Name="SaveAsJpegItem" Text="{local:Loc Text='Save as JPEG'}" Click="SaveAsJpeg_Click" />
+                                        <MenuFlyoutItem x:Name="SaveCopyItem" Text="{local:Loc Text='Save as a copy'}" Click="SaveCopy_Click" />
+                                        <MenuFlyoutItem x:Name="SaveJpegCopyItem" Text="{local:Loc Text='Save as a JPEG copy'}" Click="SaveJpegCopy_Click" />
+                                    </MenuFlyout>
+                                </Button.Flyout>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </Grid>
+
         <!-- The map, next to the grid like in Geosetter, in the info pane's place (it takes its column); opened
              with the Map button and resized with its splitter. In the Map workspace it spans the photo area too. -->
+        <controls:MapPanel x:Name="MapView" Grid.Row="3" Grid.Column="4" Visibility="Collapsed" />
+        <!-- After the map, so it lies over it: beside the photos the map reaches under the splitter to the grid's edge. -->
         <controls:PaneSplitter x:Name="MapSplitter" Grid.Row="3" Grid.Column="3" Visibility="Collapsed" />
-        <controls:MapPanel x:Name="MapView" Grid.Row="3" Grid.Column="4" Margin="0,0,12,12" Visibility="Collapsed" />
 
         <!-- Above the right-hand pane: a switch whose blue thumb slides between the details (I) and the map (M),
              and a button that folds the pane to a strip of icons, like the left one (MainWindow.Frame.cs).
              It moves beside the viewer with the pane. -->
         <Grid x:Name="SidePaneHeader" Grid.Row="3" Grid.Column="4" Height="40" VerticalAlignment="Top" Padding="8,0,12,0" Visibility="Collapsed">
-            <Grid x:Name="SideSwitch" Width="74" Height="32" HorizontalAlignment="Left" VerticalAlignment="Center">
+            <Grid x:Name="SideSwitch" Width="108" Height="32" HorizontalAlignment="Left" VerticalAlignment="Center">
                 <Grid.Resources>
                     <!-- No hover or pressed fill of their own: the thumb shows which one is on. -->
                     <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="Transparent" />
@@ -1248,6 +1839,9 @@
                     <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="Transparent" />
                     <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="Transparent" />
                 </Grid.Resources>
+                <!-- Over the map (which reaches up under the switch) it floats on a card like the map's own controls. -->
+                <Border x:Name="SideSwitchCard" CornerRadius="16" BorderThickness="1" Visibility="Collapsed"
+                        Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}" BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}" />
                 <Border CornerRadius="16" BorderThickness="1" BorderBrush="{ThemeResource ToggleSwitchStrokeOff}" Background="{ThemeResource ToggleSwitchFillOff}" />
                 <Border x:Name="SideSwitchThumb" Width="34" Height="26" Margin="3,0,0,0" CornerRadius="13" HorizontalAlignment="Left"
                         Background="{ThemeResource ToggleSwitchFillOn}">
@@ -1288,27 +1882,51 @@
                             </FontIcon>
                         </Grid>
                     </Button>
+                    <Button x:Name="SideEditButton" Click="SideEdit_Click" Width="34" Height="26" Padding="0" CornerRadius="13"
+                            Background="Transparent" BorderThickness="0"
+                            AutomationProperties.Name="{local:Loc Text='Edit'}" ToolTipService.ToolTip="{local:Loc Text='Edit the photo: quick fixes, crop, light and colour (E in the viewer)'}">
+                        <Grid>
+                            <FontIcon x:Name="SideEditIconOff" Glyph="&#xE70F;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}">
+                                <FontIcon.OpacityTransition>
+                                    <ScalarTransition Duration="0:0:0.167" />
+                                </FontIcon.OpacityTransition>
+                            </FontIcon>
+                            <FontIcon x:Name="SideEditIconOn" Glyph="&#xE70F;" FontSize="14" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" Opacity="0">
+                                <FontIcon.OpacityTransition>
+                                    <ScalarTransition Duration="0:0:0.167" />
+                                </FontIcon.OpacityTransition>
+                            </FontIcon>
+                        </Grid>
+                    </Button>
                 </StackPanel>
             </Grid>
-            <Button Style="{StaticResource NavRailButton}" HorizontalAlignment="Right" Click="FoldSidePane_Click"
-                    AutomationProperties.Name="{local:Loc Text='Fold the pane'}" ToolTipService.ToolTip="{local:Loc Text='Fold the pane'}">
-                <FontIcon Glyph="&#xE89F;" FontSize="16" />
-            </Button>
+            <Grid HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Border x:Name="FoldCard" Width="36" Height="36" CornerRadius="18" BorderThickness="1" Visibility="Collapsed"
+                        Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}" BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}" />
+                <Button x:Name="FoldSideButton" Style="{StaticResource NavRailButton}" Click="FoldSidePane_Click"
+                        AutomationProperties.Name="{local:Loc Text='Fold the pane'}" ToolTipService.ToolTip="{local:Loc Text='Fold the pane'}">
+                    <FontIcon Glyph="&#xE89F;" FontSize="16" />
+                </Button>
+            </Grid>
         </Grid>
 
         <!-- The folded right-hand pane: a strip of icons, each opens the pane again. -->
         <StackPanel x:Name="SideRail" Grid.Row="3" Grid.Column="4" Visibility="Collapsed" Spacing="2" Padding="8,2,8,8" HorizontalAlignment="Center">
-            <Button Style="{StaticResource NavRailButton}" Click="UnfoldSidePane_Click"
+            <Button x:Name="SideRailUnfoldButton" Style="{StaticResource NavRailButton}" Click="UnfoldSidePane_Click"
                     AutomationProperties.Name="{local:Loc Text='Unfold the pane'}" ToolTipService.ToolTip="{local:Loc Text='Unfold the pane'}">
                 <FontIcon Glyph="&#xE8A0;" FontSize="16" />
             </Button>
-            <Button Style="{StaticResource NavRailButton}" Click="SideRailInfo_Click"
+            <Button x:Name="SideRailInfoButton" Style="{StaticResource NavRailButton}" Click="SideRailInfo_Click"
                     AutomationProperties.Name="{local:Loc Text='Details'}" ToolTipService.ToolTip="{local:Loc Text='Show the details of the selected photos (I)'}">
                 <FontIcon Glyph="&#xE946;" FontSize="16" />
             </Button>
             <Button x:Name="SideRailMapButton" Style="{StaticResource NavRailButton}" Click="SideRailMap_Click"
                     AutomationProperties.Name="{local:Loc Text='Map'}" ToolTipService.ToolTip="{local:Loc Text='Show where the photos were taken, and place the selected photos on the map (M)'}">
                 <FontIcon Glyph="&#xE800;" FontSize="16" />
+            </Button>
+            <Button x:Name="SideRailEditButton" Style="{StaticResource NavRailButton}" Click="SideRailEdit_Click"
+                    AutomationProperties.Name="{local:Loc Text='Edit'}" ToolTipService.ToolTip="{local:Loc Text='Edit the photo: quick fixes, crop, light and colour (E in the viewer)'}">
+                <FontIcon Glyph="&#xE70F;" FontSize="16" />
             </Button>
         </StackPanel>
 
@@ -1326,7 +1944,7 @@
             </StackPanel.ChildrenTransitions>
         </StackPanel>
 
-        <Grid x:Name="ViewerLayer" Grid.Row="1" Grid.RowSpan="3" Grid.ColumnSpan="5" Visibility="Collapsed"
+        <Grid x:Name="ViewerLayer" Grid.Row="1" Grid.RowSpan="3" Grid.ColumnSpan="5" Visibility="Collapsed" SizeChanged="ViewerLayer_SizeChanged"
               Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
@@ -1355,6 +1973,15 @@
                 </Grid>
                 <!-- The buttons drop their labels when the window is too narrow, then leave the bar one by one; More actions and Close always stay (FitViewerToolbar). -->
                 <StackPanel x:Name="ViewerTools" Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <!-- A 360° photo (L-9): look around in it, or see it flat (to edit it). -->
+                    <ToggleButton x:Name="ViewerLookAroundButton" Visibility="Collapsed" Click="ViewerLookAround_Click"
+                                  AutomationProperties.Name="{local:Loc Text='Look around'}"
+                                  ToolTipService.ToolTip="{local:Loc Text='Look around in this 360° photo: drag to turn, scroll to zoom, double-click to look straight ahead again. Off shows it flat.'}">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock Text="360°" FontWeight="SemiBold" />
+                            <TextBlock Text="{local:Loc Text='Look around'}" />
+                        </StackPanel>
+                    </ToggleButton>
                     <Button x:Name="ViewerRotateLeftButton" Click="ViewerRotateLeft_Click" ToolTipService.ToolTip="{local:Loc Text='Rotate left (Ctrl+,)'}">
                         <FontIcon Glyph="&#xE7AD;" RenderTransformOrigin="0.5,0.5">
                             <FontIcon.RenderTransform>
@@ -1366,35 +1993,15 @@
                         <FontIcon Glyph="&#xE7AD;" />
                     </Button>
                     <AppBarSeparator x:Name="ViewerEditSeparator" />
-                    <ToggleButton x:Name="ViewerCropButton" Click="ViewerCrop_Click" ToolTipService.ToolTip="{local:Loc Text='Crop (R)'}">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon Glyph="&#xE7A8;" FontSize="16" />
-                            <TextBlock Text="{local:Loc Text='Crop'}" />
-                        </StackPanel>
-                    </ToggleButton>
-                    <ToggleButton x:Name="ViewerAutoButton" Click="ViewerAuto_Click" ToolTipService.ToolTip="{local:Loc Text='Adjust contrast and brightness automatically (Ctrl+U)'}">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon Glyph="&#xE706;" FontSize="16" />
-                            <TextBlock Text="{local:Loc Text='Auto adjust'}" />
-                        </StackPanel>
-                    </ToggleButton>
                     <Button x:Name="ViewerRepairButton" Click="ViewerRepair_Click"
                             AutomationProperties.Name="{local:Loc Text='Repair…'}"
                             ToolTipService.ToolTip="{local:Loc Text='Repair damaged file'}">
                         <FontIcon Glyph="&#xE90F;" FontSize="16" />
                     </Button>
-                    <Button x:Name="ViewerUndoButton" Click="ViewerUndo_Click" IsEnabled="False" ToolTipService.ToolTip="{local:Loc Text='Undo the last saved edit of this photo'}">
-                        <FontIcon Glyph="&#xE7A7;" />
-                    </Button>
-                    <Button x:Name="ViewerRevertButton" Click="ViewerRevert_Click" IsEnabled="False" ToolTipService.ToolTip="{local:Loc Text='Go back to the original photo, before any edits'}">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon Glyph="&#xE81C;" FontSize="16" />
-                            <TextBlock Text="{local:Loc Text='Back to original'}" />
-                        </StackPanel>
-                    </Button>
+                    <!-- Crop, Enhance light, Undo and Back to original are in the Edit pane (Lasse, 2026-11-07). -->
                     <Button x:Name="ViewerFavourite1Button" Tag="0" Visibility="Collapsed" Click="ViewerFavouriteApp_Click" />
                     <Button x:Name="ViewerFavourite2Button" Tag="1" Visibility="Collapsed" Click="ViewerFavouriteApp_Click" />
-                    <Button x:Name="ViewerOpenWithButton" Click="ViewerOpenWith_Click" ToolTipService.ToolTip="{local:Loc Text='Open this photo in another app, e.g. to edit it there. A copy is kept in .originals first, so Back to original still works.'}">
+                    <Button x:Name="ViewerOpenWithButton" Click="ViewerOpenWith_Click" ToolTipService.ToolTip="{local:Loc Text='Open this photo in another app, e.g. to edit it there.'}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <FontIcon Glyph="&#xE7AC;" FontSize="16" />
                             <TextBlock Text="{local:Loc Text='Open with…'}" />
@@ -1419,10 +2026,16 @@
                 </StackPanel>
             </Grid>
             <controls:EditCanvas x:Name="ViewerCanvas" Grid.Row="1" Margin="56,0,56,16" />
+            <!-- A 360° photo is looked around in here (L-9). The mouse goes to the layer on top, so the keyboard stays with the viewer. -->
+            <WebView2 x:Name="ViewerPano" Grid.Row="1" Margin="56,0,56,16" Visibility="Collapsed" IsHitTestVisible="False" IsTabStop="False" />
+            <Grid x:Name="ViewerPanoInput" Grid.Row="1" Margin="56,0,56,16" Visibility="Collapsed" Background="Transparent"
+                  PointerPressed="ViewerPano_PointerPressed" PointerMoved="ViewerPano_PointerMoved"
+                  PointerReleased="ViewerPano_PointerReleased" PointerCanceled="ViewerPano_PointerReleased" PointerCaptureLost="ViewerPano_PointerReleased"
+                  PointerWheelChanged="ViewerPano_PointerWheelChanged" DoubleTapped="ViewerPano_DoubleTapped" />
             <!-- Videos play here instead (F-4), with Windows' own play, seek and volume controls. -->
             <MediaPlayerElement x:Name="ViewerVideo" Grid.Row="1" Margin="56,0,56,16" Visibility="Collapsed"
                                 AreTransportControlsEnabled="True" AutoPlay="True" Stretch="Uniform" />
-            <ProgressRing x:Name="ViewerProgress" Grid.Row="1" IsActive="False" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
+            <controls:BusyPlane x:Name="ViewerProgress" Grid.Row="1" />
             <TextBlock x:Name="ViewerError" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="480" />
             <Button x:Name="ViewerPreviousButton" Grid.Row="1" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8" Click="ViewerPrevious_Click" ToolTipService.ToolTip="{local:Loc Text='Previous (Left arrow)'}">
                 <SymbolIcon Symbol="Back" />
@@ -1436,41 +2049,11 @@
                     <KeyboardAccelerator Key="Right" Invoked="ViewerAccelerator_Invoked" />
                 </Button.KeyboardAccelerators>
             </Button>
-            <!-- Shown while a crop or auto adjust is being previewed; nothing is written before Save. -->
-            <Grid x:Name="ViewerEditBar" Grid.Row="2" Padding="12,8" ColumnSpacing="8" Visibility="Collapsed"
-                  Background="{ThemeResource LayerFillColorDefaultBrush}">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <!-- Filled from code (CropRatios), starting with the shape chosen in Settings. -->
-                <StackPanel x:Name="CropShapePanel" Orientation="Horizontal" Spacing="4">
-                    <ComboBox x:Name="CropRatioCombo" VerticalAlignment="Center" MinWidth="130" MaxWidth="320"
-                              SelectionChanged="CropRatio_SelectionChanged" ToolTipService.ToolTip="{local:Loc Text='Shape of the crop'}" />
-                    <ToggleButton x:Name="CropTurnButton" VerticalAlignment="Center" Click="CropTurn_Click"
-                                  ToolTipService.ToolTip="{local:Loc Text='Turn the crop between landscape and portrait'}">
-                        <FontIcon Glyph="&#xE8AB;" FontSize="14" />
-                    </ToggleButton>
-                </StackPanel>
-                <TextBlock x:Name="ViewerEditHint" Grid.Column="1" VerticalAlignment="Center" TextWrapping="Wrap"
-                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                <ComboBox x:Name="SaveFormatCombo" Grid.Column="2" VerticalAlignment="Center" MinWidth="150" SelectedIndex="0"
-                          ToolTipService.ToolTip="{local:Loc Text='Save in the photo’s own format, or as JPEG for sharing'}">
-                    <ComboBoxItem Content="{local:Loc Text='Original format'}" />
-                    <ComboBoxItem Content="{local:Loc Text='Save as JPEG'}" />
-                </ComboBox>
-                <Button Grid.Column="3" Style="{ThemeResource AccentButtonStyle}" Content="{local:Loc Text='Save'}" Click="ViewerSaveEdit_Click"
-                        ToolTipService.ToolTip="{local:Loc Text='Write the edit into the photo; the original is kept in the hidden .originals folder'}" />
-                <Button Grid.Column="4" Content="{local:Loc Text='Cancel'}" Click="ViewerCancelEdit_Click" />
-            </Grid>
             <!-- The filmstrip: the photos around this one; a click shows it. -->
             <ListView x:Name="ViewerStrip" Grid.Row="3" Height="76" Padding="12,0,12,8" SelectionMode="Single"
                       ScrollViewer.HorizontalScrollMode="Enabled" ScrollViewer.HorizontalScrollBarVisibility="Hidden"
                       ScrollViewer.VerticalScrollMode="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled"
-                      SelectionChanged="ViewerStrip_SelectionChanged" ContainerContentChanging="PhotoGrid_ContainerContentChanging">
+                      SelectionChanged="ViewerStrip_SelectionChanged" SizeChanged="ViewerStrip_SizeChanged" ContainerContentChanging="PhotoGrid_ContainerContentChanging">
                 <ListView.OpacityTransition>
                     <ScalarTransition Duration="0:0:0.25" />
                 </ListView.OpacityTransition>
@@ -1479,17 +2062,30 @@
                         <ItemsStackPanel Orientation="Horizontal" />
                     </ItemsPanelTemplate>
                 </ListView.ItemsPanel>
+                <!-- The photo on show gets its own ring (below), so the list's thin selection line and grey fill stay hidden. -->
+                <ListView.Resources>
+                    <SolidColorBrush x:Key="ListViewItemSelectionIndicatorBrush" Color="Transparent" />
+                    <SolidColorBrush x:Key="ListViewItemSelectionIndicatorPointerOverBrush" Color="Transparent" />
+                    <SolidColorBrush x:Key="ListViewItemSelectionIndicatorPressedBrush" Color="Transparent" />
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="Transparent" />
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="Transparent" />
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="Transparent" />
+                </ListView.Resources>
                 <ListView.ItemContainerStyle>
                     <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
-                        <Setter Property="Padding" Value="2" />
+                        <Setter Property="Padding" Value="0" />
                         <Setter Property="MinWidth" Value="0" />
                         <Setter Property="Margin" Value="0,0,4,0" />
                     </Style>
                 </ListView.ItemContainerStyle>
                 <ListView.ItemTemplate>
                     <DataTemplate x:DataType="vm:PhotoItemViewModel">
-                        <Image Source="{x:Bind Thumbnail, Mode=OneWay}" Height="60" MaxWidth="100" Stretch="Uniform"
-                               Opacity="{x:Bind ThumbnailOpacity, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind FileName}" />
+                        <Grid ToolTipService.ToolTip="{x:Bind FileName}">
+                            <Image Source="{x:Bind Thumbnail, Mode=OneWay}" Height="60" MaxWidth="100" Stretch="Uniform" Margin="4"
+                                   Opacity="{x:Bind StripTileOpacity, Mode=OneWay}" />
+                            <Border BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" BorderThickness="3" CornerRadius="5"
+                                    IsHitTestVisible="False" Opacity="{x:Bind StripRingOpacity, Mode=OneWay}" />
+                        </Grid>
                     </DataTemplate>
                 </ListView.ItemTemplate>
             </ListView>

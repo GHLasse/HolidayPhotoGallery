@@ -52,18 +52,39 @@ public sealed class PhotoMetadataServiceTests : IAsyncLifetime
         Assert.Equal(date, m.DateTaken);
     }
 
+    [ExifToolTheory]
+    [InlineData(".jpg")]
+    [InlineData(".png")]
+    [InlineData(".webp")]
+    public async Task A_photo_from_a_website_keeps_its_address(string extension)
+    {
+        var path = _temp.CopySample(extension);
+        await Service.WriteAsync(path, new MetadataChanges { SourceUrl = "https://example.com/holiday/full/beach.jpg" });
+        var result = await _exifTool!.RunAsync(["-s3", "-XMP-dc:Source", path]);
+        Assert.Equal("https://example.com/holiday/full/beach.jpg", result.Output.Trim());
+    }
+
     [ExifToolFact]
     public async Task Keeping_dates_in_sync_sets_the_other_dates_and_the_file_date_too()
     {
         var path = _temp.CopySample(".jpg");
         DateTaken.TryParse("2019-05-04 13:14:15+02:00", out var date);
 
+        var modifyBefore = (await _exifTool!.RunAsync(["-s3", "-IFD0:ModifyDate", path])).Output.Trim();
         await Service.WriteAsync(path, new MetadataChanges { DateTaken = date, SyncOtherDates = true });
 
-        var dates = (await _exifTool!.RunAsync(["-s3", "-ExifIFD:CreateDate", "-IFD0:ModifyDate", "-XMP-xmp:CreateDate", path])).Output;
-        Assert.Equal(["2019:05:04 13:14:15", "2019:05:04 13:14:15", "2019:05:04 13:14:15+02:00"],
+        var modified = File.GetLastWriteTimeUtc(path);
+        var dates = (await _exifTool!.RunAsync(["-s3", "-ExifIFD:CreateDate", "-XMP-xmp:CreateDate", path])).Output;
+        Assert.Equal(["2019:05:04 13:14:15", "2019:05:04 13:14:15+02:00"],
                      dates.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        // The modified dates say when the pixels last changed: they stay (Lasse, 2026-11-08).
+        Assert.Equal(modifyBefore, (await _exifTool.RunAsync(["-s3", "-IFD0:ModifyDate", path])).Output.Trim());
+
+        // Unless they are earlier than the date taken.
+        await Service.WriteAsync(path, new MetadataChanges { DateTaken = date, SyncOtherDates = true, RaiseModifyDates = true });
+        Assert.Equal("2019:05:04 13:14:15", (await _exifTool.RunAsync(["-s3", "-IFD0:ModifyDate", path])).Output.Trim());
         Assert.Equal(new DateTimeOffset(2019, 5, 4, 11, 14, 15, TimeSpan.Zero), new DateTimeOffset(File.GetLastWriteTimeUtc(path)));
+        Assert.NotEqual(modified, File.GetLastWriteTimeUtc(path));
 
         // Without it, only the date taken changes.
         DateTaken.TryParse("2020-01-01 10:00:00", out var other);
@@ -193,6 +214,33 @@ public sealed class PhotoMetadataServiceTests : IAsyncLifetime
         await Service.WriteAsync(path, new MetadataChanges { Rating = 3 });
 
         Assert.Equal(stamp, File.GetLastWriteTimeUtc(path));
+    }
+
+    [ExifToolFact]
+    public async Task Rotating_moves_the_modified_date_on_so_Windows_renews_its_thumbnail()
+    {
+        // Windows keeps thumbnails by file and modified date: a rotation that kept the old date left the
+        // thumbnail from before the turn in the grid after every restart.
+        var path = _temp.CopySample(".jpg");
+        var stamp = new DateTime(2020, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(path, stamp);
+
+        await Service.WriteAsync(path, new MetadataChanges { Orientation = 6 });
+
+        Assert.NotEqual(stamp, File.GetLastWriteTimeUtc(path));
+    }
+
+    [ExifToolFact]
+    public async Task Rotating_removes_a_disagreeing_xmp_orientation()
+    {
+        var path = _temp.CopySample(".jpg");
+        await _exifTool!.RunAsync(["-overwrite_original", "-XMP-tiff:Orientation#=8", path]);
+
+        await Service.WriteAsync(path, new MetadataChanges { Orientation = 6 });
+
+        Assert.Equal("6", (await _exifTool!.RunAsync(["-s3", "-IFD0:Orientation#", path])).Output.Trim());
+        Assert.Equal("", (await _exifTool!.RunAsync(["-s3", "-XMP-tiff:Orientation#", path])).Output.Trim());
+        Assert.Equal(6, (await Service.ReadAsync(path)).Orientation);
     }
 
     [ExifToolFact]

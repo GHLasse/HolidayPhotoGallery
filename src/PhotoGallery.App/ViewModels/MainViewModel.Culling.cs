@@ -121,6 +121,8 @@ public sealed partial class MainViewModel
 
     public async Task<string> FaceScanProgressText() => ProgressText(await Task.Run(_index.GetFaceScanProgress));
 
+    public async Task<string> PictureHashProgressText() => ProgressText(await Task.Run(_index.GetPictureHashProgress));
+
     public async Task<string> QualityProgressText() => ProgressText(await Task.Run(_index.GetQualityProgress));
 
     private static string ProgressText(JobProgress progress) =>
@@ -164,9 +166,9 @@ public sealed partial class MainViewModel
                 var n = 0;
                 foreach (var (path, orientation) in todo)
                 {
-                    ShowBackground("quality", Tr("Checking photo quality: {0:N0} of {1:N0}", Math.Min(progress.Done + n++, progress.Total), progress.Total));
-                    while (IsBusy || HasPendingSaves)
-                        await Task.Delay(2000);
+                    ShowBackground("quality", ProgressLabel.Of(Tr("Checking photo quality"), progress.Done + ++n, progress.Total));
+                    // One photo at a time among all the background jobs, and only while the user isn't busy (BackgroundTurnAsync).
+                    using var turn = await BackgroundTurnAsync();
                     if (!_settings.CheckQualityAutomatically)
                         break;
                     QualityMeasure? measure = null;
@@ -349,6 +351,20 @@ public sealed partial class MainViewModel
             .Where(i => i != item && ShotMarkOf(i).Mark == ShotMark.Cover)
             .Select(i => (i, key is null ? new ShotMarkRow(ShotMark.None) : new ShotMarkRow(ShotMark.Joined, key)));
         return ChangeStacksAsync([.. others, (item, new ShotMarkRow(ShotMark.Cover, key))]);
+    }
+
+    /// <summary>
+    /// After a photo of a stack was rated in Compare: the highest rated photo goes on top of the stack, kept the
+    /// same way as "Show on top of the stack". Gives the new top, or null when the top stayed.
+    /// </summary>
+    public async Task<PhotoItemViewModel?> TopStackByRatingAsync(PhotoItemViewModel rated)
+    {
+        if (StackOf(rated) is not { Count: > 1 } stack || stack.FirstOrDefault(i => i.IsBestShot) is not { } top)
+            return null;
+        if (SimilarShots.TopByRating(stack, i => i.Photo.Rating, top, rated) is not { } next)
+            return null;
+        await MakeStackCoverAsync(next);
+        return next;
     }
 
     /// <summary>The sharpest goes on top of the photo's stack again (a stack the user made stays as it is).</summary>

@@ -76,6 +76,23 @@ jobs:
             [ -f "$dir/$(basename $f)" ] || curl -sSfL --retry 3 -o "$dir/$(basename $f)" "$base/$f"
           done
           [ -f "$dir/cats.jpg" ] || curl -sSfL --retry 3 -o "$dir/cats.jpg" http://images.cocodataset.org/val2017/000000039769.jpg
+          # Photos from Wikimedia Commons for the suggested looks (LookSuggestionTests).
+          mkdir -p "$dir/look-scenes"
+          commons=https://upload.wikimedia.org/wikipedia/commons/thumb
+          while read -r name path; do
+            [ -f "$dir/look-scenes/$name" ] || curl -sSfL --retry 3 -A "HolidayPhotoGallery-CI/1.0 (https://github.com/GHLasse/HolidayPhotoGallery)" -o "$dir/look-scenes/$name" "$commons/$path"
+          done <<'EOF'
+          old-car-citroen-ds.jpg 8/84/1973_Citroen_DS23_Safari_%288408039598%29.jpg/960px-1973_Citroen_DS23_Safari_%288408039598%29.jpg
+          old-car-rusty.jpg 2/2b/Rusty_Vintage_Car_%282536702090%29.jpg/960px-Rusty_Vintage_Car_%282536702090%29.jpg
+          food-cake.jpg e/ef/Piece_of_chocolate_cake_on_a_white_plate_decorated_with_chocolate_sauce.jpg/960px-Piece_of_chocolate_cake_on_a_white_plate_decorated_with_chocolate_sauce.jpg
+          snow-mountain-lake.jpg 2/23/Mountain_lake%2C_Mylgval_mountain_cirque%2C_Western_Caucasus.jpg/960px-Mountain_lake%2C_Mylgval_mountain_cirque%2C_Western_Caucasus.jpg
+          modern-street.jpg b/ba/PITAM_modern_jeepneys_in_Colon_Street_%282025-05-17%29.jpg/960px-PITAM_modern_jeepneys_in_Colon_Street_%282025-05-17%29.jpg
+          typewriter.jpg 1/17/Olympia_Simplex.jpg/960px-Olympia_Simplex.jpg
+          vespa.jpg 5/57/Vespa_a_Todi.JPG/960px-Vespa_a_Todi.JPG
+          castle.jpg 5/56/Leeds_Castle%2C_Kent%2C_England_3_-_May_09.jpg/960px-Leeds_Castle%2C_Kent%2C_England_3_-_May_09.jpg
+          hiking-trail.jpg 3/3d/Hiking_trail_to_Biskupsk%C3%A1_kupa%2C_Czechia.jpg/960px-Hiking_trail_to_Biskupsk%C3%A1_kupa%2C_Czechia.jpg
+          sports-motorbike.jpg 4/4a/Maikel_Melero_-_Exhibici%C3%B3n_Freestyle_GP_Cami%C3%B3n_de_Espa%C3%B1a_2013_-_01.jpg/960px-Maikel_Melero_-_Exhibici%C3%B3n_Freestyle_GP_Cami%C3%B3n_de_Espa%C3%B1a_2013_-_01.jpg
+          EOF
           ls -l "$dir"
           # The same revision and hashes as TagModel.cs.
           printf '%s  %s\n' \
@@ -101,7 +118,7 @@ jobs:
           done
           ls -l "$dir"
           echo "PHOTOGALLERY_FACE_MODEL=$dir" >> "$GITHUB_ENV"
-      # The fast upscaling model (about 5 MB), so the tests scale a real picture up.
+      # The fast upscaling model (about 5 MB) and the photo and detail ones, so the tests scale a real picture up.
       - name: Download upscaling model
         run: |
           dir="$RUNNER_TEMP/upscale-model"
@@ -109,8 +126,78 @@ jobs:
           curl -sSfL --retry 3 -o "$dir/model.zip" https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/real_esrgan_general_x4v3/releases/v0.64.0/real_esrgan_general_x4v3-onnx-float.zip
           echo "fc094329b24a00c936ebc1cc4c51bc59633e7dc36f4a553344342171cbd3c7cf  $dir/model.zip" | sha256sum -c
           unzip -o -j -q "$dir/model.zip" '*.onnx' '*.data' -d "$dir"
+          # The photo model for Scale up (about 30 MB); the same file and hash as UpscaleModel.cs.
+          curl -sSfL --retry 3 -o "$dir/4xNomosWebPhoto_RealPLKSR.onnx" https://github.com/Phhofm/models/releases/download/4xNomosWebPhoto_RealPLKSR/4xNomosWebPhoto_RealPLKSR_fp32_opset17.onnx
+          echo "146669e66cd3b22a4b97b0cf83f9bb2bcf20cd4ffd51fe76f91b95a4a8002df6  $dir/4xNomosWebPhoto_RealPLKSR.onnx" | sha256sum -c
+          # The detail model Scale up uses for sharp photos (about 65 MB); the same file and hash as UpscaleModel.cs.
+          curl -sSfL --retry 3 -o "$dir/4xNomos8kDAT.onnx" https://github.com/Phhofm/models/releases/download/4xNomos8kDAT/4xNomos8kDAT_fp32_opset17.onnx
+          echo "b135b3fd1a774e4570aecafee682d961279a2e84d19c700d299c514c71ce7ae3  $dir/4xNomos8kDAT.onnx" | sha256sum -c
           ls -l "$dir"
           echo "PHOTOGALLERY_UPSCALE_MODEL=$dir" >> "$GITHUB_ENV"
+      # The magic eraser's model (Big-LaMa, about 210 MB), so the tests erase with it.
+      - name: Cache eraser model
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/erase-model
+          key: erase-model-big-lama-c3c0c9e4
+      - name: Download eraser model
+        run: |
+          dir="$RUNNER_TEMP/erase-model"
+          mkdir -p "$dir"
+          # The same revision and hash as EraseModel.cs.
+          [ -f "$dir/big-lama.onnx" ] || curl -sSfL --retry 3 -o "$dir/big-lama.onnx" https://huggingface.co/Carve/LaMa-ONNX/resolve/c3c0c9e468934d62e79c329e35d82dd09ff8c444/lama_fp32.onnx
+          echo "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6  $dir/big-lama.onnx" | sha256sum -c
+          echo "PHOTOGALLERY_ERASE_MODEL=$dir" >> "$GITHUB_ENV"
+      # The face restoration models of Scale up (GFPGAN 1.4 and RestoreFormer++, about 630 MB), so the tests restore real faces with them.
+      - name: Cache face restoration model
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/face-restore-model
+          key: face-restore-model-gfpgan-1.4-accc4757-restoreformer-164818b7
+      - name: Download face restoration model
+        run: |
+          dir="$RUNNER_TEMP/face-restore-model"
+          mkdir -p "$dir"
+          # The same file and hash as FaceRestoreModel.cs.
+          [ -f "$dir/gfpgan_1.4.onnx" ] || curl -sSfL --retry 3 -o "$dir/gfpgan_1.4.onnx" https://github.com/facefusion/facefusion-assets/releases/download/models-3.0.0/gfpgan_1.4.onnx
+          echo "accc4757b26bdb89b32b4d3500d4f79c9dff97c1dd7c7104bf9dcb95e3311385  $dir/gfpgan_1.4.onnx" | sha256sum -c
+          [ -f "$dir/restoreformer_plus_plus.onnx" ] || curl -sSfL --retry 3 -o "$dir/restoreformer_plus_plus.onnx" https://github.com/facefusion/facefusion-assets/releases/download/models-3.0.0/restoreformer_plus_plus.onnx
+          echo "164818b70d1745da4108a45c9263b05452236d14ac0ffab2202af0ac4a438195  $dir/restoreformer_plus_plus.onnx" | sha256sum -c
+          echo "PHOTOGALLERY_FACE_RESTORE_MODEL=$dir" >> "$GITHUB_ENV"
+      # The noise reduction model (SCUNet, about 77 MB), so the tests take grain out with it.
+      - name: Cache noise reduction model
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/denoise-model
+          key: denoise-model-scunet-color-real-psnr-6d11417e
+      - name: Download noise reduction model
+        run: |
+          dir="$RUNNER_TEMP/denoise-model"
+          mkdir -p "$dir"
+          # The same revision and hashes as DenoiseModel.cs.
+          base=https://huggingface.co/Heliosoph/scunet-onnx/resolve/6d11417ee2fbcc73783c502a238ac115097754fe
+          for f in scunet_color_real_psnr.onnx scunet_color_real_psnr.onnx.data; do
+            [ -f "$dir/$f" ] || curl -sSfL --retry 3 -o "$dir/$f" "$base/$f"
+          done
+          printf '%s  %s\n' \
+            231be201ab413dbc999d7951caa9844846b93a12a40a41e037d6b5888ed4e88c "$dir/scunet_color_real_psnr.onnx" \
+            98825ea1210b641c71e5f052f582c70c49fd44b35387ebe2c034268c17df3feb "$dir/scunet_color_real_psnr.onnx.data" | sha256sum -c
+          echo "PHOTOGALLERY_DENOISE_MODEL=$dir" >> "$GITHUB_ENV"
+      # The blur removal model (NAFNet, about 92 MB) and a sharp photo to shake, so the tests take blur out with it.
+      - name: Cache blur removal model
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/deblur-model
+          key: deblur-model-nafnet-48b10fa5
+      - name: Download blur removal model
+        run: |
+          dir="$RUNNER_TEMP/deblur-model"
+          mkdir -p "$dir"
+          # The same revision and hash as DeblurModel.cs.
+          [ -f "$dir/deblurring_nafnet_2025may.onnx" ] || curl -sSfL --retry 3 -o "$dir/deblurring_nafnet_2025may.onnx" https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/deblurring_nafnet/deblurring_nafnet_2025may.onnx
+          echo "07263f416febecce10193dd648e950b22e397cf521eedab1a114ef77b2bc9587  $dir/deblurring_nafnet_2025may.onnx" | sha256sum -c
+          [ -f "$dir/sharp.jpg" ] || curl -sSfL --retry 3 -o "$dir/sharp.jpg" https://raw.githubusercontent.com/ageitgey/face_recognition/master/examples/two_people.jpg
+          echo "PHOTOGALLERY_DEBLUR_MODEL=$dir" >> "$GITHUB_ENV"
       - name: Test core library
         run: dotnet test tests/PhotoGallery.Core.Tests --logger "console;verbosity=normal"
 
@@ -124,10 +211,34 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      # ExifTool is kept in the cache and fetched again once a month, so a slow exiftool.org doesn't stop the
+      # build; when the fetch fails, the copy from the cache is used.
+      - name: ExifTool cache key
+        id: exiftool-key
+        shell: pwsh
+        run: '"month=" + (Get-Date -Format "yyyy-MM") | Out-File -FilePath $env:GITHUB_OUTPUT -Append'
+      - name: Cache ExifTool
+        id: exiftool-cache
+        uses: actions/cache@v4
+        with:
+          path: tools/exiftool
+          key: exiftool-win-${{ steps.exiftool-key.outputs.month }}
+          restore-keys: exiftool-win-
       - name: Download ExifTool
         shell: pwsh
         run: |
-          ./scripts/Get-ExifTool.ps1
+          $cached = Test-Path tools\exiftool\exiftool.exe
+          if ('${{ steps.exiftool-cache.outputs.cache-hit }}' -eq 'true' -and $cached) {
+              Write-Host "ExifTool from the cache"
+          } else {
+              try {
+                  ./scripts/Get-ExifTool.ps1
+              } catch {
+                  if (-not $cached) { throw }
+                  Write-Warning "ExifTool download failed, using the cached copy: $($_.Exception.Message)"
+              }
+          }
+          & tools\exiftool\exiftool.exe -ver
           "$PWD\tools\exiftool" | Out-File -FilePath $env:GITHUB_PATH -Append
       # The tagging model here too: ONNX Runtime on Windows loads it differently than on Linux.
       - name: Cache tagging model
@@ -147,6 +258,26 @@ jobs:
           }
           $cats = Join-Path $dir 'cats.jpg'
           if (-not (Test-Path $cats)) { curl.exe -sSfL --retry 3 -o $cats http://images.cocodataset.org/val2017/000000039769.jpg }
+          # Photos from Wikimedia Commons for the suggested looks, as on Linux.
+          $scenes = Join-Path $dir 'look-scenes'
+          New-Item -ItemType Directory -Force $scenes | Out-Null
+          $commons = 'https://upload.wikimedia.org/wikipedia/commons/thumb'
+          $photos = @{
+            'old-car-citroen-ds.jpg' = '8/84/1973_Citroen_DS23_Safari_%288408039598%29.jpg/960px-1973_Citroen_DS23_Safari_%288408039598%29.jpg'
+            'old-car-rusty.jpg' = '2/2b/Rusty_Vintage_Car_%282536702090%29.jpg/960px-Rusty_Vintage_Car_%282536702090%29.jpg'
+            'food-cake.jpg' = 'e/ef/Piece_of_chocolate_cake_on_a_white_plate_decorated_with_chocolate_sauce.jpg/960px-Piece_of_chocolate_cake_on_a_white_plate_decorated_with_chocolate_sauce.jpg'
+            'snow-mountain-lake.jpg' = '2/23/Mountain_lake%2C_Mylgval_mountain_cirque%2C_Western_Caucasus.jpg/960px-Mountain_lake%2C_Mylgval_mountain_cirque%2C_Western_Caucasus.jpg'
+            'modern-street.jpg' = 'b/ba/PITAM_modern_jeepneys_in_Colon_Street_%282025-05-17%29.jpg/960px-PITAM_modern_jeepneys_in_Colon_Street_%282025-05-17%29.jpg'
+            'typewriter.jpg' = '1/17/Olympia_Simplex.jpg/960px-Olympia_Simplex.jpg'
+            'vespa.jpg' = '5/57/Vespa_a_Todi.JPG/960px-Vespa_a_Todi.JPG'
+            'castle.jpg' = '5/56/Leeds_Castle%2C_Kent%2C_England_3_-_May_09.jpg/960px-Leeds_Castle%2C_Kent%2C_England_3_-_May_09.jpg'
+            'hiking-trail.jpg' = '3/3d/Hiking_trail_to_Biskupsk%C3%A1_kupa%2C_Czechia.jpg/960px-Hiking_trail_to_Biskupsk%C3%A1_kupa%2C_Czechia.jpg'
+            'sports-motorbike.jpg' = '4/4a/Maikel_Melero_-_Exhibici%C3%B3n_Freestyle_GP_Cami%C3%B3n_de_Espa%C3%B1a_2013_-_01.jpg/960px-Maikel_Melero_-_Exhibici%C3%B3n_Freestyle_GP_Cami%C3%B3n_de_Espa%C3%B1a_2013_-_01.jpg'
+          }
+          foreach ($name in $photos.Keys) {
+            $target = Join-Path $scenes $name
+            if (-not (Test-Path $target)) { curl.exe -sSfL --retry 3 -A 'HolidayPhotoGallery-CI/1.0 (https://github.com/GHLasse/HolidayPhotoGallery)' -o $target "$commons/$($photos[$name])" }
+          }
           Get-ChildItem $dir
           "PHOTOGALLERY_TAG_MODEL=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append
       - name: Cache face models

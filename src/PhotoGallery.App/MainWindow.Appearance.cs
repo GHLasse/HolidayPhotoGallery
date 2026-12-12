@@ -49,6 +49,7 @@ public sealed partial class MainWindow
     {
         var dark = Root.ActualTheme == ElementTheme.Dark;
         s_themeKey = dark ? "Dark" : "Light";
+        ColourCaptionButtons(dark);
         var shades = dark ? s_darkShades : s_lightShades;
         s_paletteBrushes = shades is null ? [] : Brushes(shades);
 
@@ -65,6 +66,7 @@ public sealed partial class MainWindow
         _ = ShowTopPeopleAsync();
         RecolourTabMarks();
         Tint(InfoRating);
+        RecolourMoreDetailsLink();
         foreach (var tree in new[] { FolderTree, DateTree, PlaceTree })
             RecolourTreeMark(tree);
         ShowNavFade(); // the fade takes the new background
@@ -199,6 +201,17 @@ public sealed partial class MainWindow
             ["CheckBoxCheckGlyphForegroundChecked"] = Solid(s.TextOnFill),
             ["CheckBoxCheckGlyphForegroundCheckedPointerOver"] = Solid(s.TextOnFill),
             ["CheckBoxCheckGlyphForegroundCheckedPressed"] = Solid(s.TextOnFill),
+            // Buttons that stay pressed (Crop, the Edit pane's toggles, the chosen look): a light tint of the palette
+            // with its accent text, so they show what is on without outshining Save, the one filled button.
+            ["ToggleButtonBackgroundChecked"] = Solid(s.Fill, 0.3),
+            ["ToggleButtonBackgroundCheckedPointerOver"] = Solid(s.Fill, 0.4),
+            ["ToggleButtonBackgroundCheckedPressed"] = Solid(s.Fill, 0.5),
+            ["ToggleButtonForegroundChecked"] = Solid(s.Text),
+            ["ToggleButtonForegroundCheckedPointerOver"] = Solid(s.Text),
+            ["ToggleButtonForegroundCheckedPressed"] = Solid(s.Text, 0.8),
+            ["ToggleButtonBorderBrushChecked"] = Solid(s.Fill, 0.8),
+            ["ToggleButtonBorderBrushCheckedPointerOver"] = Solid(s.Fill, 0.9),
+            ["ToggleButtonBorderBrushCheckedPressed"] = Solid(s.Fill),
             // The stars of the rating in the details pane and in Compare.
             ["RatingControlSelectedForeground"] = Solid(s.Fill),
             ["RatingControlPointerOverSelectedForeground"] = Solid(s.Fill, 0.9),
@@ -323,6 +336,21 @@ public sealed partial class MainWindow
                 },
             },
         };
+    }
+
+    // Minimise, maximise and close follow the app's light or dark mode, not Windows' own: with Windows in dark
+    // mode and the app light, they were white on the light title bar until hovered (Lasse, 2026-11-06).
+    private void ColourCaptionButtons(bool dark)
+    {
+        var bar = AppWindow.TitleBar;
+        Windows.UI.Color Argb(byte a, byte rgb) => Windows.UI.Color.FromArgb(a, rgb, rgb, rgb);
+        var ink = dark ? (byte)255 : (byte)0;
+        bar.ButtonForegroundColor = Argb(0xE4, ink);
+        bar.ButtonInactiveForegroundColor = Argb(0x5C, ink);
+        bar.ButtonHoverForegroundColor = Argb(0xE4, ink);
+        bar.ButtonHoverBackgroundColor = Argb(0x19, ink);
+        bar.ButtonPressedForegroundColor = Argb(0xB0, ink);
+        bar.ButtonPressedBackgroundColor = Argb(0x0F, ink);
     }
 }
 

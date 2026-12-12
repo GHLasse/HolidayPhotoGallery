@@ -157,7 +157,7 @@ public sealed partial class MainViewModel
             var (item, target) = plan[i];
             if (item.Handle is not string file)
                 continue;
-            StatusText = Tr("Importing {0:N0} of {1:N0}…", i + 1, plan.Count);
+            StatusText = ProgressLabel.Of(Tr("Importing photos"), i + 1, plan.Count);
             var folder = Path.GetDirectoryName(target)!;
             var temp = Path.GetFileName(target) + ".importing";
             try
@@ -171,7 +171,7 @@ public sealed partial class MainViewModel
                     File.Delete(copy);
                     throw new IOException(Tr("The copy of {0} is not complete.", item.Name));
                 }
-                var info = new FileInfo(copy) { Attributes = System.IO.FileAttributes.Normal, LastWriteTime = item.Taken };
+                var info = new FileInfo(copy) { Attributes = System.IO.FileAttributes.Normal, LastWriteTime = item.Taken, CreationTime = item.Taken };
                 File.Move(info.FullName, target);
                 imported.Add(target);
                 if (delete)
@@ -180,7 +180,7 @@ public sealed partial class MainViewModel
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException or ArgumentException or InvalidCastException)
             {
                 App.Trace($"import {item.Name}: {ex.GetType().Name}: {ex.Message}");
-                failures.Add($"{item.Name}: {ex.Message}");
+                failures.Add(FailureLine(item.Name, ex));
                 try
                 {
                     File.Delete(Path.Combine(folder, temp));
@@ -294,13 +294,25 @@ public sealed partial class MainViewModel
             if (_stopRequested)
                 break; // what is copied stays copied
             var (item, target) = plan[i];
-            StatusText = Tr("Importing {0:N0} of {1:N0}…", i + 1, plan.Count);
+            StatusText = ProgressLabel.Of(Tr("Importing photos"), i + 1, plan.Count);
             try
             {
-                await Task.Run(() =>
+                await Task.Run(async () =>
                 {
                     // Only a copy checked byte for byte lets the original be deleted.
                     DriveImport.Copy(item.SourcePath!, target, verify: delete);
+                    // A Google Takeout (F-7): what Google kept beside the photo goes into the copy.
+                    if (_metadata is not null && GoogleTakeout.FindSidecar(item.SourcePath!) is { } sidecar)
+                    {
+                        try
+                        {
+                            await GoogleTakeout.ApplyAsync(_metadata, target, sidecar);
+                        }
+                        catch (Exception ex) when (ex is ExifToolException or NotSupportedException)
+                        {
+                            App.Trace($"Takeout details for {target}: {ex.Message}");
+                        }
+                    }
                     if (delete)
                     {
                         File.SetAttributes(item.SourcePath!, System.IO.FileAttributes.Normal);
@@ -311,7 +323,7 @@ public sealed partial class MainViewModel
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                failures.Add($"{item.Name}: {ex.Message}");
+                failures.Add(FailureLine(item.Name, ex));
             }
         }
     }
@@ -339,7 +351,7 @@ public sealed partial class MainViewModel
             found.Session.SubfolderCreationMode = PhotoImportSubfolderCreationMode.DoNotCreateSubfolders;
 
             var operation = found.ImportItemsAsync();
-            operation.Progress = (_, p) => StatusText = Tr("Importing {0:N0} of {1:N0}…", (int)p.ItemsImported, plan.Count);
+            operation.Progress = (_, p) => StatusText = ProgressLabel.Of(Tr("Importing photos"), (int)p.ItemsImported, plan.Count);
             var result = await operation;
             foreach (var item in result.ImportedItems)
             {
@@ -364,7 +376,7 @@ public sealed partial class MainViewModel
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
-                        failures.Add($"{name}: {ex.Message}");
+                        failures.Add(FailureLine(name, ex));
                     }
                 }
             }
@@ -373,7 +385,7 @@ public sealed partial class MainViewModel
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            failures.Add($"{source.Name}: {ex.Message}");
+            failures.Add(FailureLine(source.Name, ex));
         }
         finally
         {
@@ -411,30 +423,12 @@ public sealed partial class MainViewModel
     {
         if (_metadata is null || _indexer is null)
             return;
-        await WaitForSavesAsync(); // the info pane's edits are in the files first
-        IsBusy = true;
-        try
-        {
-            var photos = imported.Where(Core.SupportedFormats.IsSupported).ToList();
-            for (var i = 0; i < photos.Count; i++)
-            {
-                StatusText = Tr("Adding tags to {0:N0} of {1:N0}…", i + 1, photos.Count);
-                try
-                {
-                    var current = await _metadata.ReadAsync(photos[i]);
-                    await _metadata.WriteAsync(photos[i], new MetadataChanges { Tags = TagList.Normalize(current.Tags.Concat(tags)) });
-                    await _indexer.RefreshFileAsync(photos[i]);
-                }
-                catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
-                {
-                    App.Trace($"tagging {photos[i]}: {ex.Message}");
-                }
-            }
-        }
-        finally
-        {
-            IsBusy = false;
-            StatusText = _countText;
-        }
+        var photos = imported.Where(Core.SupportedFormats.IsSupported).ToList();
+        // Read, written side by side and read back a group at a time (Lasse 2026-12-07).
+        var (_, failures) = await RewriteFilesAsync(photos,
+            (_, current) => new MetadataChanges { Tags = TagList.Normalize(current.Tags.Concat(tags)) },
+            (n, total) => ProgressLabel.Of(Tr("Adding tags"), n, total));
+        foreach (var failure in failures)
+            App.Trace($"tagging imported photos: {failure}");
     }
 }

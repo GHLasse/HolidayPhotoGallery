@@ -35,7 +35,7 @@ public static class FileMend
         CopyBytes(file, mended, length);
         mended.Write([0xFF, 0xD9]);
         mended.Position = 0;
-        return FileCheck.Check(mended, ".jpg") == FileHealth.Whole ? length : null;
+        return FileCheck.PictureIsWhole(FileCheck.Check(mended, ".jpg")) ? length : null;
     }
 
     /// <exception cref="IOException">The file can't be mended this way, or the mended file didn't check out.</exception>
@@ -55,10 +55,13 @@ public static class FileMend
                 CopyBytes(source, target, keep);
                 target.Write([0xFF, 0xD9]);
             }
-            if (FileCheck.Check(temp) != FileHealth.Whole)
+            if (!FileCheck.PictureIsWhole(FileCheck.Check(temp)))
                 throw new IOException(Tr("{0} can't be mended this way: its picture data is not complete.", Path.GetFileName(path)));
             EditHistory.BackUp(path);
+            // The mended file is a new file: it keeps the photo's creation date (D-4).
+            var created = File.GetCreationTimeUtc(path);
             File.Move(temp, path, overwrite: true);
+            FileDates.KeepCreated(path, created);
         }
         finally
         {

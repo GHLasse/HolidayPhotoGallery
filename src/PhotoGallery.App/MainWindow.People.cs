@@ -15,6 +15,13 @@ public sealed partial class MainWindow
 {
     private const double FaceSize = 48;
     private int _peopleVersion;
+    // Faces where "No" was said to the suggestion (or "Someone else"): they get a box to type the name in,
+    // with the next most likely people to pick, instead of one wrong suggestion after another (Lasse, 2026-11-21).
+    private readonly HashSet<long> _typingFaces = [];
+    private long? _focusNameBoxOf;
+    // The name boxes of the faces now shown, so a rebuild of the rows can hand the focus (and what was typed)
+    // on to the new box of the same face.
+    private readonly Dictionary<long, AutoSuggestBox> _faceNameBoxes = [];
 
     private async void FindPeople_Click(object sender, RoutedEventArgs e)
     {
@@ -52,6 +59,32 @@ public sealed partial class MainWindow
         await ViewModel.FindFacesAsync(photos, again);
     }
 
+    /// <summary>
+    /// With the faces filter under Still to do on: says how many photos here haven't been looked at for faces
+    /// yet, and offers to look at them now unless that already happens by itself in the background. With Find
+    /// people automatically off, those photos are what the filter lists, and they leave it once looked at.
+    /// </summary>
+    private async Task OfferFindingFacesAsync()
+    {
+        var todo = await ViewModel.NotFaceScannedPhotosAsync();
+        if (todo.Count == 0 || !ViewModel.UnnamedFacesOnly)
+            return;
+        if (ViewModel.FindPeopleAutomatically && MainViewModel.IsFaceModelInstalled)
+            ViewModel.Inform(Tr("{0:N0} photo(s) here haven't been looked at for faces yet. They show up here once they have been.", todo.Count));
+        else
+            ViewModel.Offer(ViewModel.FindPeopleAutomatically
+                                ? Tr("{0:N0} photo(s) here haven't been looked at for faces yet, so their faces don't show up here.", todo.Count)
+                                : Tr("{0:N0} photo(s) here haven't been looked at for faces yet.", todo.Count),
+                            [new NoticeAction(Tr("Find people"), async () =>
+                            {
+                                if (WaitsForBusyWork())
+                                    return;
+                                await FindPeopleAsync(todo);
+                                if (ViewModel.UnnamedFacesOnly)
+                                    await ViewModel.SearchAsync();
+                            })]);
+    }
+
     /// <summary>Asks to download the face models when they aren't there yet; false when they still aren't.</summary>
     private async Task<bool> EnsureFaceModelAsync()
     {
@@ -73,10 +106,10 @@ public sealed partial class MainWindow
     // ---- Info pane ----
 
     /// <summary>Shows the faces of the selected photo with their names, suggestions or a box to name them.</summary>
-    private async Task RefreshPeoplePanelAsync()
+    private async Task RefreshPeoplePanelAsync(IReadOnlyList<PhotoItemViewModel>? selected = null)
     {
         var version = ++_peopleVersion;
-        var photos = SelectedPhotos;
+        var photos = selected ?? SelectedPhotos;
         if (photos.Count == 0)
         {
             PeopleSection.Visibility = Visibility.Collapsed;
@@ -94,6 +127,7 @@ public sealed partial class MainWindow
                 _latestFaces[name] = await ViewModel.GetLatestFaceAsync(name);
             if (version != _peopleVersion)
                 return;
+            var focusWasHere = FocusIsIn(PeopleSection);
             PeopleList.Children.Clear();
             foreach (var (name, count) in counts)
             {
@@ -104,6 +138,8 @@ public sealed partial class MainWindow
             PeopleHint.Text = Tr("Adds the person to all {0} selected photos, without marking a face.", photos.Count);
             PeopleHint.Visibility = Visibility.Visible;
             PeopleSection.Visibility = Visibility.Visible;
+            if (focusWasHere)
+                FocusPhoto();
             return;
         }
 
@@ -116,25 +152,73 @@ public sealed partial class MainWindow
             .OrderBy(f => f.Box.ToUpright(orientation).X)
             .ToList();
         var looked = faces.Count > 0 || await ViewModel.IsFaceScannedAsync(item.Path);
-        // People named in the file whose face was not found (e.g. tagged in Windows Live Photo Gallery).
+        // People named in the file whose face was not found (e.g. tagged in Windows Live Photo Gallery). A name
+        // already on one of the faces is not listed again: a second box of the same person (one program's tight box,
+        // another's loose one) would show their face twice (Lasse, 2026-12-08).
         var withoutFace = item.Photo.People
             .Where(p => !faces.Any(f => f.Person is not null && FaceLinks.PersonFor(f.Box, [p]) is not null))
+            .Where(p => !faces.Any(f => string.Equals(f.Person, p.Name, StringComparison.CurrentCultureIgnoreCase)))
+            .GroupBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
+            .Select(g => g.First())
             .ToList();
         var pictures = new List<byte[]?>();
         foreach (var person in withoutFace)
             pictures.Add(await ViewModel.GetPersonPictureAsync(item, person));
+        // Who is tagged on the photo without a marked face is most likely one of the unnamed faces.
+        var tagged = withoutFace.Select(p => p.Name).ToList();
         var suggestions = new Dictionary<long, NameSuggestion?>();
+        var likely = new Dictionary<long, IReadOnlyList<string>>();
         foreach (var face in faces.Where(f => f.Person is null))
-            suggestions[face.Id] = await ViewModel.SuggestAsync(face);
+        {
+            suggestions[face.Id] = _typingFaces.Contains(face.Id) ? null : await ViewModel.SuggestAsync(face, tagged);
+            likely[face.Id] = await ViewModel.LikelyNamesAsync(face, tagged);
+        }
         if (version != _peopleVersion)
             return; // Another photo was selected meanwhile.
 
+        // Rebuilding the rows takes away the box or button that had the focus, and WinUI then hands it to the
+        // next control down: the Date taken box, where a rating key typed a digit into the date (Lasse, 2026-11-07).
+        var hadFocus = FocusIsIn(PeopleSection);
+        // Someone typing a name keeps their box: another change (a save finishing, a second refresh) must not
+        // take the focus away from it.
+        var typing = _faceNameBoxes.FirstOrDefault(pair => FocusIsIn(pair.Value));
+        var focusFace = _focusNameBoxOf ?? (typing.Value is null ? null : (long?)typing.Key);
+        var typed = typing.Value?.Text ?? "";
         PeopleList.Children.Clear();
+        _faceNameBoxes.Clear();
+        AutoSuggestBox? focusBox = null;
         foreach (var face in faces)
-            PeopleList.Children.Add(FaceRow(face, suggestions.GetValueOrDefault(face.Id)));
-
+        {
+            PeopleList.Children.Add(FaceRow(face, suggestions.GetValueOrDefault(face.Id), likely.GetValueOrDefault(face.Id) ?? [], out var box));
+            if (box is null)
+                continue;
+            _faceNameBoxes[face.Id] = box;
+            if (face.Id == focusFace)
+            {
+                focusBox = box;
+                if (_focusNameBoxOf is null)
+                    box.Text = typed;
+            }
+        }
+        _focusNameBoxOf = null;
+        // People named in the file whose face was not found (e.g. a face lying sideways) come straight after the
+        // faces, so the hide link stays below every face and person (Lasse, 2026-12-09).
         for (var i = 0; i < withoutFace.Count; i++)
             PeopleList.Children.Add(PersonRow(item, withoutFace[i], pictures[i]));
+        // Faces that are not people (shop window dummies, posters) are hidden together, with an undo.
+        var unnamed = faces.Where(f => f.Person is null).ToList();
+        if (unnamed.Count > 1)
+        {
+            var hideAll = new HyperlinkButton { Content = Tr("Hide the {0} unnamed faces", unnamed.Count), Padding = new Thickness(4, 2, 4, 2) };
+            ToolTipService.SetToolTip(hideAll, Tr("None of them is someone to name: hide them all"));
+            hideAll.Click += async (_, _) =>
+            {
+                FocusPhoto();
+                await ViewModel.IgnoreFacesAsync(unnamed, withUndo: true);
+            };
+            PeopleList.Children.Add(hideAll);
+        }
+
         // The search is offered right here when it can do something: the photo was not looked at yet, or
         // faces were hidden and looking again brings them back. Faces are not looked for in videos (Lasse, 2026-10-27).
         if (!item.IsVideo && (!looked || hidden))
@@ -158,12 +242,21 @@ public sealed partial class MainWindow
             : looked && faces.Count == 0 && withoutFace.Count == 0 ? Tr("No faces were found in this photo.") : "";
         PeopleHint.Visibility = PeopleHint.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         PeopleSection.Visibility = Visibility.Visible;
+        if (focusBox is not null)
+        {
+            // Straight on to the name after "No" or "Someone else…", so typing can start at once (Lasse,
+            // 2026-12-11): the most likely other people are listed to pick.
+            FocusNameBoxWhenShown(focusBox);
+        }
+        else if (hadFocus)
+            FocusPhoto();
     }
 
-    private UIElement FaceRow(FoundFace face, NameSuggestion? suggestion)
+    private UIElement FaceRow(FoundFace face, NameSuggestion? suggestion, IReadOnlyList<string> likely, out AutoSuggestBox? nameBox)
     {
         UIElement content;
         UIElement? action = null;
+        nameBox = null;
         if (face.Person is { } name)
         {
             content = Label(name);
@@ -172,20 +265,280 @@ public sealed partial class MainWindow
         else if (suggestion is not null)
         {
             var yes = IconButton("", Tr("Yes, this is {0}", suggestion.Name), async () => await ViewModel.NameFacesAsync([face], suggestion.Name));
-            var no = IconButton("", Tr("No, this is not {0}", suggestion.Name), async () => await ViewModel.RejectSuggestionAsync(face, suggestion.Name));
-            content = new StackPanel
+            var no = IconButton("", Tr("No, this is not {0}", suggestion.Name), async () =>
             {
-                Orientation = Orientation.Horizontal,
-                Spacing = 4,
-                Children = { Label(Tr("{0}?", suggestion.Name)), yes, no },
-            };
+                _typingFaces.Add(face.Id);
+                _focusNameBoxOf = face.Id;
+                await ViewModel.RejectSuggestionAsync(face, suggestion.Name);
+            });
+            // A grid, not a horizontal StackPanel: a StackPanel offers its children endless width, so a long name
+            // pushed Yes and No past the pane's edge and they were cut off (Lasse, 2026-12-08). Here the name takes
+            // what is left and is shortened with …; the buttons always keep their full size.
+            var question = Label(Tr("{0}?", suggestion.Name));
+            var grid = new Grid { ColumnSpacing = 4, MinWidth = 0 };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            question.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(yes, 1);
+            Grid.SetColumn(no, 2);
+            grid.Children.Add(question);
+            grid.Children.Add(yes);
+            grid.Children.Add(no);
+            content = grid;
+            action = FaceMenuButton(face);
         }
         else
         {
-            content = NameBox(async name => await ViewModel.NameFacesAsync([face], name));
-            action = IconButton("", Tr("Not someone to name: hide this face"), async () => await ViewModel.IgnoreFacesAsync([face]));
+            nameBox = NameBox(async name =>
+            {
+                FocusPhoto();
+                _typingFaces.Remove(face.Id);
+                await ViewModel.NameFacesAsync([face], name);
+            }, likely);
+            content = nameBox;
+            action = HideFaceButton(face);
         }
         return Row(FacePicture(face.Thumbnail, FaceSize), content, action);
+    }
+
+    /// <summary>Hides the face with one click; its menu hides the faces that look like it too.</summary>
+    private SplitButton HideFaceButton(FoundFace face)
+    {
+        var button = new SplitButton { Content = new FontIcon { Glyph = "", FontSize = 12 }, Padding = new Thickness(8, 6, 8, 6) };
+        var tip = Tr("Not someone to name: hide this face");
+        ToolTipService.SetToolTip(button, tip);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, tip);
+        button.Click += async (_, _) =>
+        {
+            FocusPhoto();
+            await ViewModel.IgnoreFacesAsync([face]);
+        };
+        var menu = new MenuFlyout();
+        menu.Items.Add(FaceMenuItem(Tr("Hide this face and similar ones…"), async () => await HideSimilarFacesAsync(face)));
+        button.Flyout = menu;
+        return button;
+    }
+
+    /// <summary>More for a face with a suggestion: type someone else, or hide it (and the faces like it).</summary>
+    private Button FaceMenuButton(FoundFace face)
+    {
+        var menu = new MenuFlyout();
+        menu.Items.Add(FaceMenuItem(Tr("Someone else…"), () =>
+        {
+            _typingFaces.Add(face.Id);
+            _focusNameBoxOf = face.Id;
+            return RefreshPeoplePanelAsync();
+        }));
+        menu.Items.Add(FaceMenuItem(Tr("Not someone to name: hide this face"), async () => await ViewModel.IgnoreFacesAsync([face])));
+        menu.Items.Add(FaceMenuItem(Tr("Hide this face and similar ones…"), async () => await HideSimilarFacesAsync(face)));
+        var button = new Button { Content = new FontIcon { Glyph = "", FontSize = 12 }, Padding = new Thickness(8, 6, 8, 6), Flyout = menu };
+        var tip = Tr("Someone else, or hide this face");
+        ToolTipService.SetToolTip(button, tip);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, tip);
+        return button;
+    }
+
+    /// <summary>"Select all" and "Deselect all" for a grid of faces to include or leave out.</summary>
+    private static StackPanel SelectAllRow(Func<IEnumerable<FaceChoice>> choices)
+    {
+        HyperlinkButton Link(string text, bool chosen)
+        {
+            var link = new HyperlinkButton { Content = text, Padding = new Thickness(4, 2, 4, 2) };
+            link.Click += (_, _) =>
+            {
+                foreach (var choice in choices())
+                    choice.SetChosen(chosen);
+            };
+            return link;
+        }
+        return new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+            Margin = new Thickness(-4, -8, 0, -4),
+            Children = { Link(Tr("Select all"), true), Link(Tr("Deselect all"), false) },
+        };
+    }
+
+    /// <summary>
+    /// The right-click menu of a face in the naming dialogs: name it as someone else on the spot, or hide
+    /// it from all suggestions when it is a stranger or not a face at all (Lasse, 2026-11-26).
+    /// </summary>
+    /// <param name="hidden">Null leaves out "Hide from all suggestions", e.g. in "Hide faces like this one",
+    /// where the faces are about to be hidden anyway.</param>
+    /// <param name="nameText">The text of the naming item; "Name as someone else…" by default.</param>
+    private MenuFlyout FaceChoiceMenu(FoundFace face, FrameworkElement target, Action<string> named, Action? hidden,
+                                      string? nameText = null)
+    {
+        var menu = new MenuFlyout();
+        var someoneElse = new MenuFlyoutItem { Text = nameText ?? Tr("Name as someone else…"), Icon = new FontIcon { Glyph = "\uE8FA" } };
+        someoneElse.Click += (_, _) =>
+        {
+            var flyout = new Flyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Bottom };
+            // The people this face most likely is come first, as in the info pane; typing a name none of them
+            // has searches everyone named in the library (Lasse, 2026-12-08).
+            var box = NameBox(name =>
+            {
+                flyout.Hide();
+                named(name);
+                return Task.CompletedTask;
+            }, likelyLater: () => ViewModel.LikelyNamesAsync(face, []));
+            box.Width = 260;
+            box.Header = Tr("Who is this?");
+            flyout.Content = box;
+            flyout.Opened += (_, _) => FocusNameBoxWhenShown(box);
+            flyout.ShowAt(target);
+        };
+        menu.Items.Add(someoneElse);
+        if (hidden is not null)
+        {
+            var hide = new MenuFlyoutItem { Text = Tr("Hide from all suggestions"), Icon = new FontIcon { Glyph = "\uED1A" } };
+            ToolTipService.SetToolTip(hide, Tr("Not someone to name, or not a face at all. Hidden faces can be brought back from the People page."));
+            hide.Click += (_, _) => hidden();
+            menu.Items.Add(hide);
+        }
+        return menu;
+    }
+
+    /// <summary>
+    /// The faces hidden as not worth naming, to bring back any hidden by mistake. Hidden faces stay hidden
+    /// across restarts until brought back here or the photo is looked at for people again.
+    /// </summary>
+    private async Task ShowHiddenFacesAsync()
+    {
+        var hiddenFaces = await ViewModel.GetHiddenFacesAsync();
+        if (hiddenFaces.Count == 0)
+        {
+            ViewModel.Inform(Tr("No faces are hidden."));
+            return;
+        }
+        const int Shown = 200;
+        var grid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 68, ItemHeight = 68, MaximumRowsOrColumns = 8 };
+        var toggles = new List<(FaceChoice Choice, FoundFace Face)>();
+        foreach (var f in hiddenFaces.Take(Shown))
+        {
+            var choice = new FaceChoice(FacePicture(f.Thumbnail, 56));
+            choice.SetChosen(false);
+            ToolTipService.SetToolTip(choice.Element, PhotoToolTip(f.Path));
+            grid.Children.Add(choice.Element);
+            toggles.Add((choice, f));
+        }
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot,
+            Title = Tr("Hidden faces"),
+            Content = new ScrollViewer
+            {
+                MaxHeight = 560,
+                Content = new StackPanel
+                {
+                    Spacing = 12,
+                    Children =
+                    {
+                        new TextBlock
+                        {
+                            Text = Tr("{0:N0} face(s) are hidden from naming and suggestions. Click the faces to bring back.", hiddenFaces.Count) +
+                                   (hiddenFaces.Count > Shown ? " " + Tr("Only the {0} found last are shown.", Shown) : ""),
+                            TextWrapping = TextWrapping.Wrap,
+                        },
+                        SelectAllRow(() => toggles.Select(t => t.Choice)),
+                        grid,
+                    },
+                },
+            },
+            PrimaryButtonText = Tr("Bring back"),
+            CloseButtonText = Tr("Cancel"),
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        dialog.Resources["ContentDialogMaxWidth"] = 720.0;
+        if (await dialog.ShowThemedAsync() != ContentDialogResult.Primary)
+            return;
+        var chosen = toggles.Where(t => t.Choice.IsChosen).Select(t => t.Face).ToList();
+        if (chosen.Count == 0)
+            return;
+        await ViewModel.UnhideFacesAsync(chosen);
+        ViewModel.Inform(Tr("Brought back {0} face(s)", chosen.Count));
+    }
+
+    private async void HiddenFaces_Click(object sender, RoutedEventArgs e) => await ShowHiddenFacesAsync();
+
+    private MenuFlyoutItem FaceMenuItem(string text, Func<Task> click)
+    {
+        var item = new MenuFlyoutItem { Text = text };
+        item.Click += async (_, _) =>
+        {
+            FocusPhoto();
+            await click();
+        };
+        return item;
+    }
+
+    /// <summary>
+    /// Hides a face and the unnamed faces that look like it, e.g. all the shop window dummies of a trip
+    /// (Lasse, 2026-11-21). The faces are shown first, so any real person among them can be left out, or
+    /// right-clicked and named at once; a named face leaves the list and is not hidden (Lasse, 2026-12-08).
+    /// </summary>
+    private async Task HideSimilarFacesAsync(FoundFace face)
+    {
+        var similar = await ViewModel.FindSimilarUnnamedFacesAsync(face);
+        if (similar.Count == 0)
+        {
+            await ViewModel.IgnoreFacesAsync([face]);
+            ViewModel.Inform(Tr("No other unnamed face looks like this one. This face is hidden."));
+            return;
+        }
+        const int Shown = 80;
+        var grid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 68, ItemHeight = 68, MaximumRowsOrColumns = 8 };
+        var toggles = new List<(FaceChoice Choice, FoundFace Face)>();
+        var named = new HashSet<long>();
+        foreach (var f in similar.Prepend(face).Take(Shown))
+        {
+            var choice = new FaceChoice(FacePicture(f.Thumbnail, 56));
+            ToolTipService.SetToolTip(choice.Element, PhotoToolTip(f.Path));
+            choice.Element.ContextFlyout = FaceChoiceMenu(f, choice.Element, name =>
+            {
+                named.Add(f.Id);
+                grid.Children.Remove(choice.Element);
+                toggles.RemoveAll(t => t.Face.Id == f.Id);
+                _ = ViewModel.NameFacesAsync([f], name);
+            }, hidden: null, nameText: Tr("Tag as someone…"));
+            grid.Children.Add(choice.Element);
+            toggles.Add((choice, f));
+        }
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot,
+            Title = Tr("Hide faces like this one"),
+            Content = new ScrollViewer
+            {
+                MaxHeight = 560,
+                Content = new StackPanel
+                {
+                    Spacing = 12,
+                    Children =
+                    {
+                        new TextBlock
+                        {
+                            Text = Tr("{0} unnamed face(s) look like it, most alike first. Click a face to keep it, or right-click it to tag who it is.", similar.Count) +
+                                   (similar.Count + 1 > Shown ? " " + Tr("Only the {0} most alike are shown.", Shown) : ""),
+                            TextWrapping = TextWrapping.Wrap,
+                        },
+                        SelectAllRow(() => toggles.Select(t => t.Choice)),
+                        grid,
+                    },
+                },
+            },
+            PrimaryButtonText = Tr("Hide them"),
+            CloseButtonText = Tr("Cancel"),
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        dialog.Resources["ContentDialogMaxWidth"] = 720.0;
+        if (await dialog.ShowThemedAsync() != ContentDialogResult.Primary)
+            return;
+        var chosen = SimilarFaces.ToHide(toggles.Select(t => (t.Face, t.Choice.IsChosen)), named);
+        if (chosen.Count > 0)
+            await ViewModel.IgnoreFacesAsync(chosen, withUndo: true);
     }
 
     private UIElement PersonRow(PhotoItemViewModel item, PersonTag person, byte[]? picture) =>
@@ -212,15 +565,24 @@ public sealed partial class MainWindow
         return grid;
     }
 
-    private static TextBlock Label(string text) => new() { Text = text, TextTrimming = TextTrimming.CharacterEllipsis };
+    /// <summary>One line of text that is shortened with … when the row is narrow; the whole text then shows as its tooltip.</summary>
+    private static TextBlock Label(string text)
+    {
+        var label = new TextBlock { Text = text, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap };
+        label.IsTextTrimmedChanged += (_, _) => ToolTipService.SetToolTip(label, label.IsTextTrimmed ? text : null);
+        return label;
+    }
 
-    private static Button IconButton(string glyph, string tooltip, Func<Task> click)
+    private Button IconButton(string glyph, string tooltip, Func<Task> click)
     {
         var button = new Button { Content = new FontIcon { Glyph = glyph, FontSize = 12 }, Padding = new Thickness(8, 6, 8, 6) };
         ToolTipService.SetToolTip(button, tooltip);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, tooltip);
         button.Click += async (_, _) =>
         {
+            // Hand the focus back to the photo first: disabling the focused button (and the rows being rebuilt
+            // after) would otherwise move it on to the Date taken box below.
+            FocusPhoto();
             button.IsEnabled = false;
             try
             {
@@ -235,30 +597,266 @@ public sealed partial class MainWindow
     }
 
     /// <summary>A box to type a name in, offering the names already used in the library.</summary>
-    private AutoSuggestBox NameBox(Func<string, Task> submit)
+    /// <param name="likely">The people it most likely is, listed first and shown as soon as the box gets the focus.</param>
+    /// <remarks>
+    /// The names float right under the box, in a popup of our own, not in the box's own list. That list opens above
+    /// the box when there is little room below (often in the info pane), and Windows puts its own word guesses
+    /// above the line being typed, so the two covered each other even with text prediction switched off (Lasse, 2026-11-26).
+    /// Our popup is always placed under the box (it may reach past the window) and floats over the pane, so it
+    /// pushes nothing down (Lasse, 2026-11-27).
+    /// </remarks>
+    private AutoSuggestBox NameBox(Func<string, Task> submit, IReadOnlyList<string>? likely = null,
+                                   Func<Task<IReadOnlyList<string>>>? likelyLater = null)
     {
+        likely ??= [];
+        // Typing searches everyone named in the library, not only the people of the folder or search shown:
+        // the names shown until the full list is read as the box first gets the focus.
+        IReadOnlyList<string> everyone = ViewModel.KnownNames;
+        var namesRead = false;
         var box = new AutoSuggestBox { PlaceholderText = Tr("Who is this?"), HorizontalAlignment = HorizontalAlignment.Stretch };
-        PrepareSuggestions(box);
+        NoTextPrediction(box);
+        // Built from XAML so its colours are theme resources: they follow the box's light or dark mode as the
+        // popup opens. Brushes picked in code once showed a white card with white names in dark mode (Lasse, 2026-11-30).
+        var card = (Border)Microsoft.UI.Xaml.Markup.XamlReader.Load(NameCardXaml);
+        var scroller = (ScrollViewer)card.Child;
+        var list = (StackPanel)scroller.Content;
+        var popup = new Popup
+        {
+            Child = card,
+            // Drawn inside the window: a popup that may reach past it gets a window of its own, which drew the
+            // card blank. The card's height is kept to the room under the box instead, so it is never pushed up over it.
+            ShouldConstrainToRootBounds = true,
+        };
+
+        void Place()
+        {
+            if (!popup.IsOpen || box.XamlRoot is null)
+                return;
+            // Under the typing line itself, not under a header above it.
+            FrameworkElement line = FindChild<TextBox>(box) ?? (FrameworkElement)box;
+            var at = line.TransformToVisual(null).TransformPoint(new Windows.Foundation.Point(0, line.ActualHeight));
+            if (popup.HorizontalOffset != at.X)
+                popup.HorizontalOffset = at.X;
+            if (popup.VerticalOffset != at.Y + 2)
+                popup.VerticalOffset = at.Y + 2;
+            var width = Math.Max(line.ActualWidth, 120);
+            if (card.Width != width)
+                card.Width = width;
+            // A list longer than the room under the box scrolls rather than covering the box.
+            var room = Math.Max(box.XamlRoot.Size.Height - at.Y - 10, 44);
+            if (card.MaxHeight != room)
+                card.MaxHeight = room;
+        }
+
+        // The names belong to the moment of typing: close them when the app is left.
+        void Deactivated(object sender, WindowActivatedEventArgs e)
+        {
+            if (e.WindowActivationState == WindowActivationState.Deactivated)
+                Hide();
+        }
+
+        // The fluent "subtle secondary" fill, for the name picked with the arrow keys.
+        var highlightBrush = new SolidColorBrush();
+        var noBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+
+        void OpenPopup()
+        {
+            if (box.XamlRoot is null)
+                return;
+            popup.XamlRoot = box.XamlRoot;
+            card.RequestedTheme = box.ActualTheme;
+            highlightBrush.Color = box.ActualTheme == ElementTheme.Dark
+                ? Windows.UI.Color.FromArgb(0x15, 0xFF, 0xFF, 0xFF)
+                : Windows.UI.Color.FromArgb(0x0F, 0x00, 0x00, 0x00);
+            if (!popup.IsOpen)
+                Activated += Deactivated;
+            popup.IsOpen = true;
+            Place();
+        }
+
+        // Follows the box when the pane scrolls or the layout changes while the names are shown.
+        box.LayoutUpdated += (_, _) => Place();
+        box.Unloaded += (_, _) => Hide();
+        var names = new List<string>();
+        var highlighted = -1;
+
+        IReadOnlyList<string> Matching(string text) => NameChoices.Match(text, likely, everyone);
+
+        // The likely names (when they take a moment to work out) and everyone named, once per box.
+        async Task ReadNamesAsync()
+        {
+            if (namesRead)
+                return;
+            namesRead = true;
+            try
+            {
+                if (likelyLater is not null)
+                    likely = await likelyLater();
+                everyone = await ViewModel.AllPeopleNamesAsync();
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Trace.WriteLine($"name box: names not read: {ex.Message}");
+            }
+            if (FocusIsIn(box) && box.IsEnabled)
+                Show(Matching(box.Text.Trim()));
+        }
+
+        void Highlight(int index)
+        {
+            highlighted = index;
+            for (var i = 0; i < list.Children.Count; i++)
+            {
+                if (list.Children[i] is Button b)
+                    b.Background = i == index ? highlightBrush : noBrush;
+            }
+        }
+
+        void Show(IReadOnlyList<string> items)
+        {
+            if (items.SequenceEqual(names) && list.Visibility == (items.Count > 0 ? Visibility.Visible : Visibility.Collapsed))
+                return;
+            names.Clear();
+            names.AddRange(items);
+            list.Children.Clear();
+            foreach (var name in items)
+            {
+                var item = (Button)Microsoft.UI.Xaml.Markup.XamlReader.Load(NameItemXaml);
+                item.Content = new TextBlock { Text = name, TextTrimming = TextTrimming.CharacterEllipsis };
+                item.Background = noBrush;
+                // Clicking a name must not take the focus from the box: that would close the list first.
+                item.AllowFocusOnInteraction = false;
+                item.IsTabStop = false;
+                item.Click += async (_, _) => await Submit(name);
+                list.Children.Add(item);
+            }
+            highlighted = -1;
+            scroller.ChangeView(null, 0, null, disableAnimation: true);
+            list.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (items.Count > 0)
+                OpenPopup();
+            else
+                Hide();
+        }
+
+        void Hide()
+        {
+            list.Visibility = Visibility.Collapsed;
+            popup.IsOpen = false;
+            Activated -= Deactivated;
+            highlighted = -1;
+        }
+
+        async Task Submit(string name)
+        {
+            name = name.Trim();
+            if (name.Length == 0)
+                return;
+            Hide();
+            box.Text = name;
+            box.IsEnabled = false;
+            await submit(name);
+            box.IsEnabled = true;
+        }
+
+        _openNameList.AddOrUpdate(box, () =>
+        {
+            if (box.Text.Trim().Length == 0)
+                Show(likely);
+        });
+        box.GotFocus += async (_, _) =>
+        {
+            if (box.Text.Trim().Length == 0)
+                Show(likely);
+            await ReadNamesAsync();
+        };
+        box.LostFocus += (_, _) =>
+        {
+            // Wait a moment: the focus may only be moving inside the box.
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!FocusIsIn(box))
+                    Hide();
+            });
+        };
         box.TextChanged += (sender, args) =>
         {
             if (args.Reason != AutoSuggestionBoxTextChangeReason.UserInput)
                 return;
-            var text = sender.Text.Trim();
-            ShowSuggestions(sender, text.Length == 0
-                ? []
-                : ViewModel.KnownNames.Where(n => n.Contains(text, StringComparison.CurrentCultureIgnoreCase)).Take(8).ToList());
+            Show(Matching(sender.Text.Trim()));
         };
-        box.SuggestionChosen += (sender, args) => sender.Text = args.SelectedItem as string ?? sender.Text;
-        box.QuerySubmitted += async (sender, args) =>
+        box.PreviewKeyDown += (_, e) =>
         {
-            var name = (args.ChosenSuggestion as string ?? args.QueryText).Trim();
-            if (name.Length == 0)
+            if (list.Visibility != Visibility.Visible || names.Count == 0)
                 return;
-            sender.IsEnabled = false;
-            await submit(name);
-            sender.IsEnabled = true;
+            switch (e.Key)
+            {
+                case Windows.System.VirtualKey.Down:
+                    Highlight(Math.Min(highlighted + 1, names.Count - 1));
+                    e.Handled = true;
+                    break;
+                case Windows.System.VirtualKey.Up:
+                    Highlight(Math.Max(highlighted - 1, -1));
+                    e.Handled = true;
+                    break;
+                case Windows.System.VirtualKey.Escape:
+                    Hide();
+                    e.Handled = true;
+                    break;
+            }
         };
+        box.QuerySubmitted += async (sender, args) =>
+            await Submit(highlighted >= 0 && highlighted < names.Count ? names[highlighted] : args.QueryText);
         return box;
+    }
+
+    private const string NameCardXaml =
+        "<Border xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' Padding='2' CornerRadius='8' BorderThickness='1'"
+        + " Background='{ThemeResource SolidBackgroundFillColorQuarternaryBrush}' BorderBrush='{ThemeResource SurfaceStrokeColorFlyoutBrush}'>"
+        + "<ScrollViewer AllowFocusOnInteraction='False' VerticalScrollBarVisibility='Auto' HorizontalScrollBarVisibility='Disabled'>"
+        + "<StackPanel Spacing='0' Visibility='Collapsed'/></ScrollViewer></Border>";
+
+    private const string NameItemXaml =
+        "<Button xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' HorizontalAlignment='Stretch'"
+        + " HorizontalContentAlignment='Left' Padding='11,5,11,6' BorderThickness='0'"
+        + " Foreground='{ThemeResource TextFillColorPrimaryBrush}'/>";
+
+    /// <summary>Opens a name box's list of likely names (see <see cref="NameBox"/>).</summary>
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<AutoSuggestBox, Action> _openNameList = new();
+
+    private void OpenNameList(AutoSuggestBox box)
+    {
+        if (_openNameList.TryGetValue(box, out var open))
+            open();
+    }
+
+    /// <summary>
+    /// Puts the keyboard focus in a name box that was just added, and opens its list of likely names.
+    /// </summary>
+    /// <remarks>
+    /// Focus() on a box that is not loaded yet does nothing, and the button or menu that was clicked hands the
+    /// focus back to the photo after its click, so the focus is set once the box is loaded and that is done.
+    /// </remarks>
+    private void FocusNameBoxWhenShown(AutoSuggestBox box)
+    {
+        void FocusSoon() => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (!box.IsLoaded || !box.IsEnabled)
+                return; // Rebuilt again meanwhile, or another photo was selected.
+            if (box.Focus(FocusState.Programmatic))
+                OpenNameList(box);
+        });
+        if (box.IsLoaded)
+        {
+            FocusSoon();
+            return;
+        }
+        void OnLoaded(object sender, RoutedEventArgs e)
+        {
+            box.Loaded -= OnLoaded;
+            FocusSoon();
+        }
+        box.Loaded += OnLoaded;
     }
 
     /// <summary>A box to tag someone whose face was not found (e.g. seen from behind) on the photos.</summary>
@@ -268,6 +866,7 @@ public sealed partial class MainWindow
         box = NameBox(name =>
         {
             box!.Text = "";
+            FocusPhoto(); // so the next key rates the photo instead of typing into a box
             // Written in the background; the filter row shows how far it is.
             _ = ViewModel.AddPersonAsync(photos, name);
             return Task.CompletedTask;
@@ -473,6 +1072,7 @@ public sealed partial class MainWindow
         var hide = new Button { Content = Tr("Hide these faces") };
         ToolTipService.SetToolTip(hide, Tr("Not people to name: hide these faces"));
         var toggles = new List<(FaceChoice Choice, FoundFace Face)>();
+        var selectRow = SelectAllRow(() => toggles.Select(t => t.Choice));
 
         var dialog = new ContentDialog
         {
@@ -487,6 +1087,7 @@ public sealed partial class MainWindow
                     Children =
                     {
                         heading,
+                        selectRow,
                         faces,
                         guess,
                         nameBox,
@@ -529,6 +1130,15 @@ public sealed partial class MainWindow
             {
                 var choice = new FaceChoice(FacePicture(face.Thumbnail, 56));
                 ToolTipService.SetToolTip(choice.Element, PhotoToolTip(face.Path));
+                choice.Element.ContextFlyout = FaceChoiceMenu(face, choice.Element, name =>
+                {
+                    _ = ViewModel.NameFacesAsync([face], name);
+                    TakeOut(face);
+                }, () =>
+                {
+                    _ = ViewModel.IgnoreFacesAsync([face]);
+                    TakeOut(face);
+                });
                 faces.Children.Add(choice.Element);
                 toggles.Add((choice, face));
             }
@@ -550,10 +1160,26 @@ public sealed partial class MainWindow
         IReadOnlyList<FoundFace> Chosen() => [.. toggles.Where(t => t.Choice.IsChosen).Select(t => t.Face)];
         IReadOnlyList<FoundFace> LeftOut() => [.. toggles.Where(t => !t.Choice.IsChosen).Select(t => t.Face)];
 
+        // A face named as someone else or hidden from its right-click menu leaves the page and the group,
+        // so the next page starts with the face that came after this page (Lasse, 2026-11-26).
+        void TakeOut(FoundFace face)
+        {
+            var at = toggles.FindIndex(t => t.Face.Id == face.Id);
+            if (at < 0)
+                return;
+            faces.Children.Remove(toggles[at].Choice.Element);
+            toggles.RemoveAt(at);
+            groups[index] = groups[index].With([.. groups[index].Faces.Where(f => f.Id != face.Id)]);
+            problem.Text = "";
+            if (toggles.Count == 0)
+                Next();
+        }
+
         // The next page of this group, keeping the name just used, or else the next group.
         void Next(string? name = null)
         {
-            start += Shown;
+            // The faces on this page (fewer than Shown when some were taken out) are the ones gone through.
+            start += toggles.Count;
             if (start < groups[index].Faces.Count)
             {
                 lastName = name ?? lastName;
@@ -633,7 +1259,7 @@ public sealed partial class MainWindow
                 Next();
                 return;
             }
-            _ = ViewModel.RejectNameAsync([.. chosen, .. groups[index].Faces.Skip(start + Shown)], name);
+            _ = ViewModel.RejectNameAsync([.. chosen, .. groups[index].Faces.Skip(start + toggles.Count)], name);
             notNames.Add(name);
             lastName = null;
             suggestion = groups[index].SuggestWithout(notNames);
@@ -690,9 +1316,12 @@ internal sealed class FaceChoice
 
     public bool IsChosen { get; private set; } = true;
 
-    private void Switch()
+    private void Switch() => SetChosen(!IsChosen);
+
+    /// <summary>Includes or leaves out the face, e.g. for Select all and Deselect all.</summary>
+    public void SetChosen(bool chosen)
     {
-        IsChosen = !IsChosen;
+        IsChosen = chosen;
         Paint();
     }
 

@@ -64,4 +64,17 @@ public class LibrarySettingsTests
         File.WriteAllText(path, "{ not json");
         Assert.Empty(LibrarySettings.Load(path).Folders);
     }
+
+    [Fact]
+    public void Other_tag_lists_are_remembered_newest_first_without_repeats()
+    {
+        var settings = new AutoTagSettings();
+        for (var i = 0; i < AutoTagSettings.OtherListsKept + 2; i++)
+            settings.RememberOtherList([$"tag {i}"]);
+        settings.RememberOtherList(["indoors", "outdoors"]);
+        settings.RememberOtherList(["Indoors", "Outdoors"]);
+        Assert.Equal(AutoTagSettings.OtherListsKept, settings.OtherLists.Count);
+        Assert.Equal(["Indoors", "Outdoors"], settings.OtherLists[0]);
+        Assert.Equal(["tag 9"], settings.OtherLists[1]);
+    }
 }

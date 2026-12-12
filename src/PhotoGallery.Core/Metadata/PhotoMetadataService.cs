@@ -19,13 +19,19 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
     /// </summary>
     public event Action<string>? WrongFormatFound;
 
+    /// <summary>
+    /// A save was refused because the XMP details stored in the file are broken (see <see cref="XmpMend"/>), so the
+    /// app can note it and offer Repair. Raised on a background thread.
+    /// </summary>
+    public event Action<string>? BrokenXmpFound;
+
     private static readonly string[] ReadTags =
     [
         "-XMP-dc:Subject", "-IPTC:Keywords", "-XMP-microsoft:LastKeywordXMP", "-IFD0:XPKeywords",
         "-XMP-lr:HierarchicalSubject", "-XMP-digiKam:TagsList",
         "-XMP-xmp:Rating", "-XMP-microsoft:RatingPercent", "-IFD0:Rating", "-XMP-digiKam:PickLabel",
         "-XMP-dc:Title", "-XMP-dc:Description", "-IFD0:XPTitle", "-IFD0:ImageDescription", "-IPTC:Caption-Abstract",
-        "-ExifIFD:DateTimeOriginal", "-ExifIFD:OffsetTimeOriginal", "-XMP-exif:DateTimeOriginal",
+        "-ExifIFD:DateTimeOriginal", "-ExifIFD:OffsetTimeOriginal", "-ExifIFD:SubSecTimeOriginal", "-XMP-exif:DateTimeOriginal",
         "-XMP-photoshop:DateCreated", "-ExifIFD:CreateDate",
         "-IFD0:Orientation", "-XMP-tiff:Orientation",
         "-Composite:GPSLatitude", "-Composite:GPSLongitude", "-IFD0:Make", "-IFD0:Model", "-Composite:ImageSize",
@@ -36,6 +42,10 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
         // Videos (F-4): their own dates, length, turn, camera and place.
         "-Keys:CreationDate", "-QuickTime:CreateDate", "-QuickTime:Duration", "-Composite:Duration", "-Composite:Rotation", "-VideoFrameRate",
         "-Keys:Make", "-Keys:Model", "-UserData:Make", "-UserData:Model", "-XMP-exif:GPSLatitude", "-XMP-exif:GPSLongitude",
+        // Which way the camera looked (G-5).
+        "-GPS:GPSImgDirection", "-XMP-exif:GPSImgDirection",
+        // A 360° photo (L-9).
+        "-XMP-GPano:ProjectionType",
     ];
 
     // Placeholder descriptions some cameras write into every photo.
@@ -154,18 +164,42 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
     /// </summary>
     public event Action<string, IReadOnlyList<string>>? ChangedElsewhere;
 
-    public async Task WriteAsync(string path, MetadataChanges changes, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Asked before details are saved into a video: a player showing it holds the file open, and Windows then
+    /// won't let ExifTool replace it. Returns true when it let go; <see cref="Released"/> follows once saved.
+    /// </summary>
+    public Func<string, Task<bool>>? ReleaseFile { get; set; }
+
+    /// <summary>A file let go of through <see cref="ReleaseFile"/> is saved (or the save failed), so it may be opened again.</summary>
+    public event Action<string>? Released;
+
+    /// <param name="ownReplacement">
+    /// The app itself just replaced the file (an edit saved, undone or reverted), so it differs from what the index
+    /// read on purpose and is not checked for changes made elsewhere.
+    /// </param>
+    public async Task WriteAsync(string path, MetadataChanges changes, CancellationToken cancellationToken = default,
+                                 bool ownReplacement = false)
     {
         if (changes.IsEmpty)
             return;
-        if (BasisFor?.Invoke(path) is { } basis && SaveCheck.ChangedSince(basis, new FileInfo(path)))
+        // ExifTool runs in several processes, so two saves of one file could meet; they take turns instead.
+        using var turn = await TakeFileTurnAsync(path, cancellationToken).ConfigureAwait(false);
+        // What the index holds for the file, as long as the file is still as the index read it: then the tag trees
+        // and the rating come from there instead of another read of the file.
+        var known = ownReplacement ? null : BasisFor?.Invoke(path);
+        if (known is not null && SaveCheck.ChangedSince(known, new FileInfo(path)))
         {
             var theirs = await ReadAsync(path, cancellationToken).ConfigureAwait(false);
-            changes = SaveCheck.Merge(basis, theirs, changes, out var clashes);
+            changes = SaveCheck.Merge(known, theirs, changes, out var clashes);
             ChangedElsewhere?.Invoke(path, clashes);
+            known = Library.IndexedPhoto.From(new FileInfo(path), theirs);
         }
-        if (SupportedFormats.IsVideo(path) && (changes.Orientation is not null || changes.People is not null))
-            throw new NotSupportedException(Tr("Videos can't be turned or have people marked yet."));
+        // Videos are turned by their track rotation instead. People are fine: their regions and names are XMP,
+        // which videos keep in the file (MP4, MOV) or in their sidecar (AVI, WMV…).
+        if (SupportedFormats.IsVideo(path) && changes.Orientation is not null)
+            throw new NotSupportedException(Tr("Videos can't be turned this way; use the video rotation instead."));
+        if (changes.VideoRotation is not null && !SupportedFormats.CanRotateVideo(path))
+            throw new NotSupportedException(Tr("Only MP4, MOV, M4V and 3GP videos can be rotated."));
 
         if (File.Exists(path) && File.GetAttributes(path).HasFlag(FileAttributes.ReadOnly))
             throw new ExifToolException(Tr("Could not save {0}: the file is read-only. Use \"Make editable\" to unlock the photos in this folder.", Path.GetFileName(path)));
@@ -176,16 +210,104 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
         var current = changes.People is not null || changes.Orientation is not null
             ? await ReadAsync(path, cancellationToken).ConfigureAwait(false)
             : null;
+        // The GPS time goes with a new position (D-5): the moment the photo was taken, when its time zone is known.
+        // Without one the file's own GPS time, if any, is kept, since a guess would be worse than none.
+        if (changes.Location is not null && changes.GpsTimeUtc is null && !SupportedFormats.IsVideo(path))
+        {
+            var taken = changes.DateTaken ?? known?.DateTaken ?? BasisFor?.Invoke(path)?.DateTaken ??
+                        (current ?? await ReadAsync(path, cancellationToken).ConfigureAwait(false)).DateTaken;
+            if (taken?.Instant is { } instant)
+                changes = changes with { GpsTimeUtc = instant.UtcDateTime };
+        }
         // Tag trees (M-5): a tag list from before the app knew trees ("Seagull" for "Animals/Birds/Seagull")
         // keeps the file's tree, and a file without trees gets no tree fields.
         IReadOnlyList<string>? fileTrees = null;
         if (changes.Tags is { } newTags)
         {
-            fileTrees = current?.Tags.Where(TagTree.IsPath).ToList() ?? await ReadTreesAsync(target, cancellationToken).ConfigureAwait(false);
+            fileTrees = current?.Tags.Where(TagTree.IsPath).ToList() ?? known?.Tags.Where(TagTree.IsPath).ToList()
+                        ?? await ReadTreesAsync(target, cancellationToken).ConfigureAwait(false);
             if (fileTrees.Count > 0)
                 changes = changes with { Tags = TagTree.KeepTrees(newTags, fileTrees) };
         }
-        var args = BuildWriteArguments(path, changes, current, fileTrees);
+        // The caption's title and headline, and the place's "location created", follow only while they agree or are empty.
+        IReadOnlyDictionary<string, string>? fileFields = null;
+        if ((changes.Caption is not null || changes.Place is not null) && File.Exists(target))
+            fileFields = await ReadFieldsAsync(target, [.. CaptionFields, .. TitleFields, .. LocationCreatedFields], cancellationToken).ConfigureAwait(false);
+        // A reject is XMP rating -1 for Lightroom, so the stars are written to the other rating fields first; taking
+        // the reject off brings them back.
+        if (changes.Rejected is not null && changes.Rating is null && !SupportedFormats.IsVideo(path))
+        {
+            var stars = current?.Rating ?? known?.Rating ?? (await ReadAsync(path, cancellationToken).ConfigureAwait(false)).Rating;
+            if (stars > 0)
+                changes = changes with { Rating = stars };
+        }
+        var args = BuildWriteArguments(path, changes, current, fileTrees, fileFields);
+        // Only a video written in place can be held open by a player; a photo is read into memory to be shown.
+        var released = target == path && SupportedFormats.IsVideo(path) && ReleaseFile is { } release &&
+                       await release(path).ConfigureAwait(false);
+        try
+        {
+            await RunWriteAsync(path, target, args, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (released)
+                Released?.Invoke(path);
+        }
+    }
+
+    private readonly Dictionary<string, (SemaphoreSlim Gate, int Users)> _fileTurns = new(PathComparer);
+
+    // One save of a file at a time; the turn ends when the result is disposed.
+    private async Task<IDisposable> TakeFileTurnAsync(string path, CancellationToken cancellationToken)
+    {
+        var key = KeyOf(path);
+        SemaphoreSlim gate;
+        lock (_fileTurns)
+        {
+            var (existing, users) = _fileTurns.TryGetValue(key, out var e) ? e : (new SemaphoreSlim(1, 1), 0);
+            _fileTurns[key] = (existing, users + 1);
+            gate = existing;
+        }
+        try
+        {
+            await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            LeaveFileTurn(key, release: false);
+            throw;
+        }
+        return new FileTurn(() => LeaveFileTurn(key, release: true));
+    }
+
+    private void LeaveFileTurn(string key, bool release)
+    {
+        lock (_fileTurns)
+        {
+            var (gate, users) = _fileTurns[key];
+            if (release)
+                gate.Release();
+            if (users == 1)
+            {
+                _fileTurns.Remove(key);
+                gate.Dispose();
+            }
+            else
+            {
+                _fileTurns[key] = (gate, users - 1);
+            }
+        }
+    }
+
+    private sealed class FileTurn(Action leave) : IDisposable
+    {
+        private Action? _leave = leave;
+        public void Dispose() => Interlocked.Exchange(ref _leave, null)?.Invoke();
+    }
+
+    private async Task RunWriteAsync(string path, string target, List<string> args, CancellationToken cancellationToken)
+    {
         for (var attempt = 1; ; attempt++)
         {
             await RemoveStaleTempFileAsync(target, cancellationToken).ConfigureAwait(false);
@@ -220,6 +342,11 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
                 reason = Tr("the name ends in .{0}, but the file is really a {1}. Choose Repair to give it the right extension, .{2}, then try again.",
                     claimed!.ToLowerInvariant(), real, real.ToLowerInvariant());
             }
+            else if (XmpMend.IsBrokenMessage(reason))
+            {
+                BrokenXmpFound?.Invoke(path);
+                reason = Tr("the details stored in the file (XMP) are damaged, so nothing was saved. Choose Repair to mend them, then try again.");
+            }
             if (errors.Any(IsFileLockedError))
                 reason += " " + Tr("Another program may have the photo open; close it and try again.");
             throw new ExifToolException(Tr("Could not save {0}: {1}", Path.GetFileName(path), reason));
@@ -229,24 +356,143 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
     /// <summary>
     /// Copies all metadata from <paramref name="source"/> into a freshly encoded <paramref name="target"/>
     /// whose pixels are already upright and <paramref name="width"/> × <paramref name="height"/>. The old
-    /// embedded thumbnail, colour profile and regions are left out, since they describe the old pixels.
+    /// embedded thumbnail and regions are left out, since they describe the old pixels (E-16).
+    /// <paramref name="colourProfile"/>: the new pixels are in the colour space of the source (not converted to
+    /// sRGB), so its colour profile comes along (Display P3, Adobe RGB…). <paramref name="keepHdr"/>: the gain map is
+    /// attached again afterwards, so the HDR notes stay; otherwise they are left out, since the new file is SDR.
+    /// Lightroom's and Camera Raw's edit settings are always left out: they belong to the old pixels, and Lightroom
+    /// would put its edit on top of this one.
     /// </summary>
-    public async Task CopyMetadataAsync(string source, string target, int width, int height, CancellationToken cancellationToken = default)
+    public async Task CopyMetadataAsync(string source, string target, int width, int height, CancellationToken cancellationToken = default,
+                                        bool colourProfile = false, bool keepHdr = false)
     {
+        var now = DateTimeOffset.Now;
+        string[] hdr = keepHdr ? [] : ["--XMP-hdrgm:all", "--XMP-HDRGainMap:all", "--XMP-apdi:all", "--XMP-Container:all"];
+        string[] profile = colourProfile ? ["-ICC_Profile"] : [];
         var output = await exifTool.RunAsync(
         [
             "-overwrite_original", "-m",
-            "-tagsFromFile", source, "-all:all", "--IFD1:all", "--PreviewImage", "--ThumbnailImage",
+            "-tagsFromFile", source, "-all:all", .. profile, "--IFD1:all", "--PreviewImage", "--ThumbnailImage",
             // Face and other regions are measured on the old pixels; the people are moved separately.
             "--XMP-mwg-rs:all", "--XMP-MP:all",
+            "--XMP-crs:all", "--XMP-crss:all", .. hdr,
             "-IFD0:Orientation#=1", "-XMP-tiff:Orientation=",
             $"-ExifIFD:ExifImageWidth={width}", $"-ExifIFD:ExifImageHeight={height}",
+            // New pixels: the modified dates say so (the date taken and the digitized date stay).
+            $"-IFD0:ModifyDate={now.ToString("yyyy:MM:dd HH:mm:ss", CultureInfo.InvariantCulture)}",
+            $"-ExifIFD:OffsetTime={DateTaken.FormatOffset(now.Offset)}",
+            $"-XMP-xmp:ModifyDate={now.ToString("yyyy:MM:dd HH:mm:ss", CultureInfo.InvariantCulture)}{DateTaken.FormatOffset(now.Offset)}",
+            // The program that last changed the pixels (M-8); metadata-only saves leave it alone.
+            $"-IFD0:Software={AppName}",
             target,
         ], cancellationToken).ConfigureAwait(false);
         var errors = output.ErrorLines.ToList();
         if (errors.Count > 0)
             throw new ExifToolException(Tr("Could not copy the metadata of {0}: {1}", Path.GetFileName(source), string.Join(" ", errors)));
     }
+
+    /// <summary>Puts a new embedded thumbnail (a small JPEG) into a JPEG's EXIF data (E-16).</summary>
+    public async Task WriteThumbnailAsync(string path, string thumbnail, CancellationToken cancellationToken = default)
+    {
+        var output = await exifTool.RunAsync(["-overwrite_original", "-m", $"-ThumbnailImage<={thumbnail}", path], cancellationToken).ConfigureAwait(false);
+        var errors = output.ErrorLines.ToList();
+        if (errors.Count > 0)
+            throw new ExifToolException(Tr("Could not save {0}: {1}", Path.GetFileName(path), string.Join(" ", errors)));
+    }
+
+    /// <summary>The HDR, colour and Lightroom details of one photo (E-16).</summary>
+    public Task<PhotoQuality.Info> ReadQualityAsync(string path, CancellationToken cancellationToken = default) =>
+        PhotoQuality.ReadAsync(exifTool, path, cancellationToken);
+
+    /// <summary>Whether ExifTool finds the XMP details stored in the file (or its sidecar) broken.</summary>
+    public async Task<bool> HasBrokenXmpAsync(string path, CancellationToken cancellationToken = default)
+    {
+        var output = await exifTool.RunAsync(["-a", "-s3", "-Warning", SupportedFormats.MetadataTarget(path)], cancellationToken).ConfigureAwait(false);
+        return XmpMend.IsBrokenMessage(output.Output) || XmpMend.IsBrokenMessage(output.Errors);
+    }
+
+    /// <summary>
+    /// Mends broken XMP details in a photo (see <see cref="XmpMend"/>): the photo as it is is kept in the hidden
+    /// .originals folder first, then its XMP is replaced by the mended text, keeping every property that could still be
+    /// read. The picture and the EXIF and IPTC details aren't touched. Returns how many XMP properties were kept.
+    /// </summary>
+    /// <exception cref="ExifToolException">The file is read-only, or the details couldn't be mended (the file is then as it was).</exception>
+    public async Task<int> MendXmpAsync(string path, CancellationToken cancellationToken = default)
+    {
+        using var turn = await TakeFileTurnAsync(path, cancellationToken).ConfigureAwait(false);
+        var target = SupportedFormats.MetadataTarget(path);
+        if (File.GetAttributes(target).HasFlag(FileAttributes.ReadOnly))
+            throw new ExifToolException(Tr("Could not save {0}: the file is read-only. Use \"Make editable\" to unlock the photos in this folder.", Path.GetFileName(path)));
+
+        string packet;
+        if (target != path)
+        {
+            packet = await File.ReadAllTextAsync(target, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            var read = await exifTool.RunAsync(["-b", "-XMP", path], cancellationToken).ConfigureAwait(false);
+            packet = read.Output;
+        }
+        var mended = XmpMend.Mend(packet);
+        var kept = mended is null ? 0 : XmpMend.CountProperties(mended);
+
+        Editing.EditHistory.BackUp(target);
+        try
+        {
+            if (target != path)
+            {
+                // A sidecar is the XMP itself; with nothing left to keep it goes (its backup stays).
+                if (mended is null)
+                    File.Delete(target);
+                else
+                    await File.WriteAllTextAsync(target, mended, new System.Text.UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                var file = Path.Combine(Path.GetTempPath(), $"hpg-xmp-{Guid.NewGuid():N}.xmp");
+                try
+                {
+                    if (mended is not null)
+                        await File.WriteAllTextAsync(file, mended, new System.Text.UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
+                    // The whole XMP block is replaced, so ExifTool doesn't need to read the broken one. Should it still
+                    // object, the block is taken out first and the mended one put in after.
+                    string[] replace = mended is null ? ["-XMP="] : [$"-XMP<={file}"];
+                    var output = await exifTool.RunAsync(["-overwrite_original_in_place", "-P", .. replace, path], cancellationToken).ConfigureAwait(false);
+                    var errors = output.ErrorLines.ToList();
+                    if (errors.Count > 0)
+                    {
+                        output = await exifTool.RunAsync(["-overwrite_original_in_place", "-P", "-m", "-XMP=", path], cancellationToken).ConfigureAwait(false);
+                        errors = output.ErrorLines.ToList();
+                        if (errors.Count == 0 && mended is not null)
+                        {
+                            output = await exifTool.RunAsync(["-overwrite_original_in_place", "-P", $"-XMP<={file}", path], cancellationToken).ConfigureAwait(false);
+                            errors = output.ErrorLines.ToList();
+                        }
+                    }
+                    if (errors.Count > 0)
+                        throw new ExifToolException(Tr("Could not mend the details of {0}: {1}", Path.GetFileName(path), string.Join(" ", errors)));
+                }
+                finally
+                {
+                    File.Delete(file);
+                }
+            }
+            if (await HasBrokenXmpAsync(path, cancellationToken).ConfigureAwait(false))
+                throw new ExifToolException(Tr("Could not mend the details of {0}: they are still damaged.", Path.GetFileName(path)));
+        }
+        catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
+        {
+            // Back to the file as it was, and its backup dropped: nothing was mended.
+            if (Editing.EditHistory.EditCount(target) > 0)
+                Editing.EditHistory.Undo(target);
+            throw ex as ExifToolException ?? new ExifToolException(Tr("Could not mend the details of {0}: {1}", Path.GetFileName(path), ex.Message));
+        }
+        return kept;
+    }
+
+    /// <summary>The app's name as other programs see it in a photo's Software field.</summary>
+    public const string AppName = "Holiday Photo Gallery";
 
     private const int WriteAttempts = 5;
 
@@ -284,11 +530,33 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                if (attempt == 10)
-                    throw new ExifToolException(Tr("Could not save {0}: the leftover file {1} cannot be removed ({2}).", Path.GetFileName(path), Path.GetFileName(temp), ex.Message));
-                await Task.Delay(200, cancellationToken).ConfigureAwait(false);
+                // A virus scanner can take a while over a big video that was just written, so this waits up to 10 s.
+                if (attempt == 20)
+                    throw new ExifToolException(Tr("Could not save {0}: another program is using it. Close it and try again.", Path.GetFileName(path)));
+                await Task.Delay(500, cancellationToken).ConfigureAwait(false);
             }
         }
+    }
+
+    // Text fields of the file by their ExifTool name (with group); missing ones are left out.
+    private async Task<IReadOnlyDictionary<string, string>> ReadFieldsAsync(string path, IEnumerable<string> fields, CancellationToken cancellationToken)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var output = await exifTool.RunAsync(["-json", "-G1", .. fields.Distinct().Select(f => "-" + f), path], cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(output.Output))
+            return result;
+        try
+        {
+            using var json = JsonDocument.Parse(output.Output);
+            foreach (var item in json.RootElement.EnumerateArray())
+                foreach (var field in fields)
+                    if (GetString(item, field) is { } value && value.Trim().Length > 0)
+                        result[field] = value.Trim();
+        }
+        catch (JsonException)
+        {
+        }
+        return result;
     }
 
     // The tag trees in the file, as the app's paths ("Animals/Birds/Seagull").
@@ -315,8 +583,9 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
     }
 
     /// <param name="fileTrees">The tag trees the file has; null when unknown, then the tree fields are always rewritten.</param>
+    /// <param name="fileFields">The file's caption, title, headline and "location created" fields (see <see cref="ReadFieldsAsync"/>).</param>
     internal static List<string> BuildWriteArguments(string path, MetadataChanges changes, PhotoMetadata? current = null,
-                                                     IReadOnlyList<string>? fileTrees = null)
+                                                     IReadOnlyList<string>? fileTrees = null, IReadOnlyDictionary<string, string>? fileFields = null)
     {
         var hasIptc = HasIptc(path);
         var args = new List<string>
@@ -397,7 +666,8 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
         if (changes.Rejected is { } rejected)
         {
             if (rejected)
-                args.Add("-XMP-digiKam:PickLabel=1");
+                // Lightroom and Windows know a reject as XMP rating -1 (M-8); the stars stay in the EXIF rating.
+                args.AddRange(["-XMP-digiKam:PickLabel=1", "-XMP-xmp:Rating=-1"]);
             else if (changes.Rating is null)
                 args.AddRange(["-XMP-digiKam:PickLabel-=1", "-XMP-xmp:Rating-=-1", "-IFD0:Rating-=-1"]);
             else
@@ -407,12 +677,29 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
         if (changes.Caption is { } caption)
         {
             caption = caption.Trim();
-            args.Add($"-XMP-dc:Title={caption}");
             args.Add($"-XMP-dc:Description={caption}");
-            args.Add($"-IFD0:XPTitle={caption}");
             args.Add($"-IFD0:ImageDescription={caption}");
             if (hasIptc)
                 args.Add($"-IPTC:Caption-Abstract={caption}");
+            // Title and headline follow the caption while they are empty or read the same as it did; a title of its
+            // own (set in Lightroom or Apple Photos) stays (M-8). Without knowing the file, the title follows.
+            var oldCaption = fileFields is null ? null : CaptionFields.Select(f => fileFields.GetValueOrDefault(f)).FirstOrDefault(v => v is not null);
+            bool Follows(string field) => fileFields is null || fileFields.GetValueOrDefault(field) is not { } value ||
+                                          string.Equals(value, oldCaption, StringComparison.Ordinal);
+            if (Follows("XMP-dc:Title"))
+                args.Add($"-XMP-dc:Title={caption}");
+            if (Follows("IFD0:XPTitle"))
+                args.Add($"-IFD0:XPTitle={caption}");
+            if (fileFields is not null && Follows("XMP-photoshop:Headline"))
+                args.Add($"-XMP-photoshop:Headline={caption}");
+            if (hasIptc && fileFields is not null)
+            {
+                // IPTC's own title and headline are short fields (64 and 256 bytes).
+                if (Follows("IPTC:ObjectName") && System.Text.Encoding.UTF8.GetByteCount(caption) <= 64)
+                    args.Add($"-IPTC:ObjectName={caption}");
+                if (Follows("IPTC:Headline") && System.Text.Encoding.UTF8.GetByteCount(caption) <= 256)
+                    args.Add($"-IPTC:Headline={caption}");
+            }
         }
 
         if (changes.DateTaken is { } date)
@@ -423,20 +710,33 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
             args.Add($"-ExifIFD:OffsetTimeOriginal={offset ?? ""}");
             args.Add($"-XMP-exif:DateTimeOriginal={exif}{offset}");
             args.Add($"-XMP-photoshop:DateCreated={exif}{offset}");
+            // IPTC's own "date created" is the date taken too; Lightroom, Photo Mechanic and news archives read it.
+            if (hasIptc)
+            {
+                args.Add($"-IPTC:DateCreated={date.Local.ToString("yyyy:MM:dd", CultureInfo.InvariantCulture)}");
+                args.Add($"-IPTC:TimeCreated={date.Local.ToString("HH:mm:ss", CultureInfo.InvariantCulture)}{offset}");
+            }
             if (changes.SyncOtherDates)
             {
                 args.Add($"-ExifIFD:CreateDate={exif}");
                 args.Add($"-ExifIFD:OffsetTimeDigitized={offset ?? ""}");
                 args.Add($"-XMP-xmp:CreateDate={exif}{offset}");
-                args.Add($"-IFD0:ModifyDate={exif}");
-                args.Add($"-ExifIFD:OffsetTime={offset ?? ""}");
-                args.Add($"-XMP-xmp:ModifyDate={exif}{offset}");
-                // The file's own dates, which Explorer shows; only Windows keeps a creation date ExifTool can set.
-                args.Add($"-FileModifyDate={exif}{offset}");
+                // The modified dates say when the pixels last changed, so they stay unless they are earlier.
+                if (changes.RaiseModifyDates)
+                {
+                    args.Add($"-IFD0:ModifyDate={exif}");
+                    args.Add($"-ExifIFD:OffsetTime={offset ?? ""}");
+                    args.Add($"-XMP-xmp:ModifyDate={exif}{offset}");
+                    args.Add($"-FileModifyDate={exif}{offset}");
+                }
+                // The file's own creation date, which Explorer shows; only Windows keeps one ExifTool can set.
                 if (OperatingSystem.IsWindows())
                     args.Add($"-FileCreateDate={exif}{offset}");
             }
         }
+
+        if (changes.DatesBeforeSync is { Length: > 0 } before)
+            args.Add($"-{AppNamespace.DatesBeforeSyncField}={before}");
 
         if (changes.ShiftCreateDateBy is { } shift && shift != TimeSpan.Zero && !changes.SyncOtherDates)
         {
@@ -455,6 +755,12 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
             if (!SupportedFormats.CanRotateLosslessly(path))
                 throw new NotSupportedException(Tr("Rotating {0} files is not supported yet.", Path.GetExtension(path)));
             args.Add($"-IFD0:Orientation#={Orientation.Normalize(orientation)}");
+            // An older copy in XMP could disagree with the new turn, and some programs read that one first.
+            args.Add("-XMP-tiff:Orientation=");
+            // The photo looks different now, so its modified date moves on, as when Windows Explorer rotates it.
+            // Windows keeps its thumbnails by file and modified date: with the old date it would go on showing
+            // the thumbnail from before the turn, even after the app is restarted.
+            args.Remove("-P");
         }
 
         if (changes.RemoveLocation)
@@ -472,6 +778,34 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
             args.Add($"-GPS:GPSLongitudeRef={(location.Longitude < 0 ? "W" : "E")}");
             args.Add($"-XMP-exif:GPSLatitude={Degrees(location.Latitude)}");
             args.Add($"-XMP-exif:GPSLongitude={Degrees(location.Longitude)}");
+            if (changes.GpsTimeUtc is { } gpsTime)
+            {
+                var utc = DateTime.SpecifyKind(gpsTime, DateTimeKind.Utc);
+                args.Add($"-GPS:GPSDateStamp={utc.ToString("yyyy:MM:dd", CultureInfo.InvariantCulture)}");
+                args.Add($"-GPS:GPSTimeStamp={utc.ToString("HH:mm:ss", CultureInfo.InvariantCulture)}");
+                args.Add($"-XMP-exif:GPSDateTime={utc.ToString("yyyy:MM:dd HH:mm:ss", CultureInfo.InvariantCulture)}Z");
+            }
+        }
+
+        if (changes.Altitude is { } altitude && double.IsFinite(altitude))
+        {
+            // EXIF keeps the distance from sea level and whether it is above (0) or below (1).
+            var metres = Math.Abs(altitude).ToString("0.#", CultureInfo.InvariantCulture);
+            var below = altitude < 0 ? "1" : "0";
+            args.Add($"-GPS:GPSAltitude={metres}");
+            args.Add($"-GPS:GPSAltitudeRef#={below}");
+            args.Add($"-XMP-exif:GPSAltitude={metres}");
+            args.Add($"-XMP-exif:GPSAltitudeRef#={below}");
+        }
+
+        if (changes.Direction is { } direction && double.IsFinite(direction))
+        {
+            // Degrees clockwise from true north ("T"), as phones write it.
+            var heading = ((direction % 360 + 360) % 360).ToString("0.##", CultureInfo.InvariantCulture);
+            args.Add($"-GPS:GPSImgDirection={heading}");
+            args.Add("-GPS:GPSImgDirectionRef=T");
+            args.Add($"-XMP-exif:GPSImgDirection={heading}");
+            args.Add("-XMP-exif:GPSImgDirectionRef=T");
         }
 
         if (changes.Place is { } place)
@@ -490,6 +824,17 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
                 args.Add($"-IPTC:Province-State={Clean(place.State)}");
                 args.Add($"-IPTC:City={Clean(place.City)}");
                 args.Add($"-IPTC:Sub-location={Clean(place.Sublocation)}");
+                if (Clean(place.CountryCode).Length is 0 or 2 or 3)
+                    args.Add($"-IPTC:Country-PrimaryLocationCode={Clean(place.CountryCode).ToUpperInvariant()}");
+            }
+            // IPTC Extension's "location created" is filled from the place names when the photo has none (M-8).
+            if (fileFields is not null && !LocationCreatedFields.Any(fileFields.ContainsKey) && !string.IsNullOrWhiteSpace(place.Country + place.City))
+            {
+                args.Add($"-XMP-iptcExt:LocationCreatedCountryName={Clean(place.Country)}");
+                args.Add($"-XMP-iptcExt:LocationCreatedCountryCode={Clean(place.CountryCode).ToUpperInvariant()}");
+                args.Add($"-XMP-iptcExt:LocationCreatedProvinceState={Clean(place.State)}");
+                args.Add($"-XMP-iptcExt:LocationCreatedCity={Clean(place.City)}");
+                args.Add($"-XMP-iptcExt:LocationCreatedSublocation={Clean(place.Sublocation)}");
             }
         }
 
@@ -520,13 +865,26 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
                 args.Add($"-IPTC:By-line={creator}");
         }
 
+        if (changes.SourceUrl is { } source)
+            args.Add($"-XMP-dc:Source={source.Trim()}");
+
         var people = changes.People ?? (changes.Orientation is not null && current is { People.Count: > 0 } ? current.People : null);
         if (people is not null)
         {
             args.AddRange(FaceRegions.WriteArguments(
                 people, current?.OtherRegions ?? [], current?.Width, current?.Height,
                 changes.Orientation ?? current?.Orientation ?? 1));
+            // The names alone too, for Lightroom, Photo Mechanic and press archives (M-8).
+            var names = people.Select(p => p.Name.Trim()).Where(n => n.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (names.Count == 0)
+                args.Add("-XMP-iptcExt:PersonInImage=");
+            else
+                args.AddRange(names.Select(n => $"-XMP-iptcExt:PersonInImage={n}"));
         }
+
+        else if (changes.PersonNames is { Count: > 0 } personNames)
+            args.AddRange(personNames.Select(n => n.Trim()).Where(n => n.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)
+                                     .Select(n => $"-XMP-iptcExt:PersonInImage={n}"));
 
         // IPTC needs to be told its text is UTF-8, or non-ASCII tags and captions are garbled in other apps.
         if (hasIptc && (changes.Tags is not null || changes.Caption is not null || changes.Place is not null ||
@@ -559,9 +917,11 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
                 var utc = instant.UtcDateTime.ToString("yyyy:MM:dd HH:mm:ss", CultureInfo.InvariantCulture);
                 args.Add($"-Keys:CreationDate={date.ToExifDate()}{DateTaken.FormatOffset(instant.Offset)}");
                 args.Add($"-QuickTime:CreateDate={utc}");
-                if (changes.SyncOtherDates)
+                if (changes.SyncOtherDates && changes.RaiseModifyDates)
                     args.Add($"-QuickTime:ModifyDate={utc}");
             }
+            if (changes.VideoRotation is { } rotation)
+                args.Add($"-Composite:Rotation={NormalizeRotation(rotation)}");
             if (changes.RemoveLocation)
                 args.AddRange(["-Keys:GPSCoordinates=", "-UserData:GPSCoordinates="]);
             if (changes.Location is { } location)
@@ -572,6 +932,29 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
         }
         args.Add(target);
         return args;
+    }
+
+    /// <summary>A turn in degrees brought to 0, 90, 180 or 270.</summary>
+    public static int NormalizeRotation(int degrees) => ((int)Math.Round(degrees / 90.0) * 90 % 360 + 360) % 360;
+
+    /// <summary>
+    /// Turns a video (MP4, MOV, M4V, 3GP) a quarter turn by the rotation in its track header, so nothing is re-encoded.
+    /// </summary>
+    public async Task RotateVideoAsync(string path, bool clockwise, CancellationToken cancellationToken = default)
+    {
+        if (!SupportedFormats.CanRotateVideo(path))
+            throw new NotSupportedException(Tr("Only MP4, MOV, M4V and 3GP videos can be rotated."));
+        var fields = await ReadFieldsAsync(path, ["Composite:Rotation"], cancellationToken).ConfigureAwait(false);
+        var current = fields.TryGetValue("Composite:Rotation", out var text) &&
+                      double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var degrees)
+            ? (int)degrees
+            : 0;
+        await WriteAsync(path, new MetadataChanges { VideoRotation = NormalizeRotation(current + (clockwise ? 90 : -90)) },
+                         cancellationToken).ConfigureAwait(false);
+        // Saving keeps the file's modified time, but Windows' thumbnail cache only looks again when that time
+        // changes, so the grid would keep showing the video unturned. Two seconds later is enough for it, also on
+        // FAT drives, and leaves the date as good as it was.
+        File.SetLastWriteTimeUtc(path, File.GetLastWriteTimeUtc(path).AddSeconds(2));
     }
 
     // IPTC only belongs in JPEG and TIFF; other formats keep tags and captions in XMP and EXIF.
@@ -614,17 +997,18 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
         if (paths.Count > 0)
             tags = [.. TagTree.Merge(tags, paths)];
 
+        // Lightroom and Adobe write a reject as XMP rating -1 (M-8); the stars stay in the EXIF rating then.
+        var rejectedByRating = GetNumber(item, "XMP-xmp:Rating") is < 0;
         var rating = 0;
-        if (GetNumber(item, "XMP-xmp:Rating") is { } xmpRating)
+        if (GetNumber(item, "XMP-xmp:Rating") is { } xmpRating and >= 0)
             rating = (int)Math.Round(xmpRating);
         else if (GetNumber(item, "IFD0:Rating") is { } exifRating)
             rating = (int)Math.Round(exifRating);
         else if (GetNumber(item, "XMP-microsoft:RatingPercent") is { } percent)
             rating = PercentToRating(percent);
+        rejectedByRating |= rating < 0;
 
-        var caption = new[] { "XMP-dc:Title", "XMP-dc:Description", "IFD0:XPTitle", "IFD0:ImageDescription", "IPTC:Caption-Abstract" }
-            .Select(key => GetString(item, key)?.Trim())
-            .FirstOrDefault(c => !string.IsNullOrEmpty(c) && !JunkCaptions.Contains(c));
+        var caption = Caption(item);
 
         int? width = null, height = null;
         if (GetString(item, "Composite:ImageSize") is { } size)
@@ -655,7 +1039,7 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
                 .Where(t => tags.Contains(t, StringComparer.OrdinalIgnoreCase))),
             Rating = Math.Clamp(rating, 0, 5),
             Flagged = GetNumber(item, "XMP-digiKam:PickLabel") == 3,
-            Rejected = GetNumber(item, "XMP-digiKam:PickLabel") == 1 || rating < 0,
+            Rejected = GetNumber(item, "XMP-digiKam:PickLabel") == 1 || rejectedByRating,
             Caption = caption,
             DateTaken = ParseDateTaken(item),
             Orientation = Orientation.Normalize(orientation),
@@ -664,6 +1048,8 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
             // A video's sidecar has only the XMP copy of the position.
             Latitude = GetNumber(item, "Composite:GPSLatitude") ?? GetNumber(item, "XMP-exif:GPSLatitude"),
             Longitude = GetNumber(item, "Composite:GPSLongitude") ?? GetNumber(item, "XMP-exif:GPSLongitude"),
+            Direction = (GetNumber(item, "GPS:GPSImgDirection") ?? GetNumber(item, "XMP-exif:GPSImgDirection")) is { } heading and >= 0 and <= 360
+                ? heading % 360 : null,
             Camera = CameraName(FirstText(item, "IFD0:Make", "Keys:Make", "UserData:Make"), FirstText(item, "IFD0:Model", "Keys:Model", "UserData:Model")),
             Place = ParsePlace(item),
             Copyright = FirstText(item, "XMP-dc:Rights", "IFD0:Copyright", "IPTC:CopyrightNotice"),
@@ -672,6 +1058,7 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
             OtherRegions = otherRegions,
             Duration = SupportedFormats.IsVideo(path) ? GetNumber(item, "QuickTime:Duration") ?? GetNumber(item, "Composite:Duration") : null,
             FrameRate = SupportedFormats.IsVideo(path) ? FrameRateOf(item) : null,
+            IsPanorama = !SupportedFormats.IsVideo(path) && Panorama.IsSphere(GetString(item, "XMP-GPano:ProjectionType")),
         };
     }
 
@@ -726,18 +1113,34 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
         return model.StartsWith(brand, StringComparison.OrdinalIgnoreCase) ? model : $"{make} {model}";
     }
 
-    private static DateTaken? ParseDateTaken(JsonElement item)
+    /// <summary>The fields a caption is read from, the description first; the title only when there is none (WLPG keeps its caption there).</summary>
+    internal static readonly string[] CaptionFields = ["XMP-dc:Description", "IFD0:ImageDescription", "IPTC:Caption-Abstract", "XMP-dc:Title", "IFD0:XPTitle"];
+
+    /// <summary>The title and headline fields, which follow the caption only while they read the same or are empty (M-8).</summary>
+    internal static readonly string[] TitleFields = ["XMP-dc:Title", "IFD0:XPTitle", "IPTC:ObjectName", "XMP-photoshop:Headline", "IPTC:Headline"];
+
+    /// <summary>Where the photo was taken, as IPTC Extension keeps it; filled from the place names when empty (M-8).</summary>
+    internal static readonly string[] LocationCreatedFields =
+        ["XMP-iptcExt:LocationCreatedCountryName", "XMP-iptcExt:LocationCreatedCity", "XMP-iptcExt:LocationCreatedSublocation"];
+
+    internal static string? Caption(JsonElement item) => CaptionFields
+        .Select(key => GetString(item, key)?.Trim())
+        .FirstOrDefault(c => !string.IsNullOrEmpty(c) && !JunkCaptions.Contains(c));
+
+    internal static DateTaken? ParseDateTaken(JsonElement item)
     {
         DateTaken? xmp = DateTaken.TryParse(GetString(item, "XMP-exif:DateTimeOriginal"), out var x) ? x : null;
 
         if (DateTaken.TryParse(GetString(item, "ExifIFD:DateTimeOriginal"), out var exif))
         {
             if (DateTaken.TryParseOffset(GetString(item, "ExifIFD:OffsetTimeOriginal"), out var offset))
-                return exif with { Offset = offset };
+                exif = exif with { Offset = offset };
             // Older files may only carry the offset in the XMP copy of the same date.
-            if (xmp is { Offset: not null } && xmp.Value.Local == exif.Local)
-                return exif with { Offset = xmp.Value.Offset };
-            return exif;
+            else if (xmp is { Offset: not null } && xmp.Value.Local == exif.Local)
+                exif = exif with { Offset = xmp.Value.Offset };
+            // The fraction of the second (D-5) puts burst shots in order. It is kept in a field of its own, which a
+            // date change leaves alone, so it moves along with the date.
+            return exif with { Local = exif.Local + SubSeconds(GetString(item, "ExifIFD:SubSecTimeOriginal")) };
         }
 
         if (xmp is not null)
@@ -758,7 +1161,35 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
         return null;
     }
 
-    private static string? GetString(JsonElement item, string key)
+    /// <summary>
+    /// The photo's GPS time (UTC), which a GPS receiver takes from the satellites: EXIF GPSDateStamp with
+    /// GPSTimeStamp, else the XMP copy. Null when the photo has none or it can't be read.
+    /// </summary>
+    /// <exception cref="ExifToolException">ExifTool could not read the file.</exception>
+    public async Task<DateTime?> ReadGpsTimeAsync(string path, CancellationToken cancellationToken = default)
+    {
+        var fields = await ReadFieldsAsync(SupportedFormats.MetadataTarget(path), ["GPS:GPSDateStamp", "GPS:GPSTimeStamp", "XMP-exif:GPSDateTime"],
+                                           cancellationToken).ConfigureAwait(false);
+        return GpsTime.Parse(fields.GetValueOrDefault("GPS:GPSDateStamp"), fields.GetValueOrDefault("GPS:GPSTimeStamp"),
+                             fields.GetValueOrDefault("XMP-exif:GPSDateTime"));
+    }
+
+    /// <summary>Whether the photo has a height of its own (G-5): one from the camera or a track is never replaced by a looked-up one.</summary>
+    /// <exception cref="ExifToolException">ExifTool could not read the file.</exception>
+    public async Task<bool> HasAltitudeAsync(string path, CancellationToken cancellationToken = default) =>
+        (await ReadFieldsAsync(SupportedFormats.MetadataTarget(path), ["GPS:GPSAltitude", "XMP-exif:GPSAltitude"], cancellationToken).ConfigureAwait(false)).Count > 0;
+
+    /// <summary>EXIF's fraction of a second ("123" is 0.123 s, "5" is 0.5 s), to the millisecond; zero when unreadable.</summary>
+    internal static TimeSpan SubSeconds(string? digits)
+    {
+        var text = digits?.Trim() ?? "";
+        if (text.Length == 0 || !text.All(char.IsAsciiDigit))
+            return TimeSpan.Zero;
+        text = (text + "00")[..3];
+        return TimeSpan.FromMilliseconds(int.Parse(text, CultureInfo.InvariantCulture));
+    }
+
+    internal static string? GetString(JsonElement item, string key)
     {
         if (!item.TryGetProperty(key, out var value))
             return null;
@@ -806,5 +1237,5 @@ public sealed class PhotoMetadataService(ExifToolProcess exifTool)
     private static StringComparer PathComparer =>
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
-    private static string KeyOf(string path) => path.Replace('\\', '/');
+    internal static string KeyOf(string path) => path.Replace('\\', '/');
 }

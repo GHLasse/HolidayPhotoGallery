@@ -18,20 +18,42 @@
      border, Segoe Fluent Icons and the app's accent colour, which the app sends ({type:"style"}). */
   :root { --accent: #0067c0; --on-accent: #fff; --stroke: rgba(0,0,0,.0578); --stroke-bottom: rgba(0,0,0,.1622);
           --text: #1b1b1b; --text-2: #5d5d5d; --icons: "Segoe Fluent Icons", "Segoe MDL2 Assets"; }
-  .card { background: #fff; border: 1px solid var(--stroke); border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,.16); }
+  /* Dark mode (the app sends it with its colours): the controls dark like the app's, the map itself unchanged. */
+  :root.dark { --stroke: rgba(255,255,255,.07); --stroke-bottom: rgba(255,255,255,.05); --text: #fff; --text-2: #c5c5c5;
+               --surface: #2c2c2c; --surface-hover: #333; --surface-pressed: #282828; }
+  :root.dark .plain { filter: invert(1) hue-rotate(180deg) brightness(.85) contrast(.9); }
+  :root.dark .leaflet-container { background: #1b2029; }
+  :root.dark .leaflet-control-attribution { background: rgba(27,32,41,.8); color: #aab; }
+  :root.dark .leaflet-control-attribution a { color: #9fc3ff; }
+  /* The app's Assign bar floats over the bottom of the map: the credits, legend and messages sit above it. */
+  .leaflet-bottom { bottom: var(--inset-bottom, 0px); }
+  /* Beside the photos the side pane's switch floats over the top of the map: zoom and search start below it.
+     --inset-left: how much of the map's left the app hides while the map grows or shrinks between the pane and the Map page. */
+  @property --inset-top { syntax: "<length>"; inherits: true; initial-value: 0px; }
+  @property --inset-left { syntax: "<length>"; inherits: true; initial-value: 0px; }
+  @property --inset-bottom { syntax: "<length>"; inherits: true; initial-value: 0px; }
+  .leaflet-top { top: var(--inset-top, 0px); }
+  .leaflet-left { left: var(--inset-left, 0px); }
+  /* The same length and curve as the app's own moves (MapPanel.MorphMs), easing in and out. */
+  :root.morph { transition: --inset-top .3s, --inset-left .3s, --inset-bottom .3s; transition-timing-function: cubic-bezier(.4,0,.2,1); }
+  :root.morph #legend { transition: bottom .3s cubic-bezier(.4,0,.2,1); }
+  /* Small credits on one line where they fit, so the legend above them never covers them. */
+  .leaflet-control-attribution { font-size: 10px; line-height: 1.4; }
+  :root { --surface: #fff; --surface-hover: #f9f9f9; --surface-pressed: #f5f5f5; }
+  .card { background: var(--surface); border: 1px solid var(--stroke); border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,.16); }
   .ctl { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 32px; padding: 4px 11px;
          box-sizing: border-box; border: 1px solid var(--stroke); border-bottom-color: var(--stroke-bottom); border-radius: 4px;
-         background: #fff; color: var(--text); font: inherit; font-size: 14px; cursor: pointer; }
-  .ctl:hover { background: #f9f9f9; }
-  .ctl:active { background: #f5f5f5; color: var(--text-2); }
+         background: var(--surface); color: var(--text); font: inherit; font-size: 14px; cursor: pointer; }
+  .ctl:hover { background: var(--surface-hover); }
+  .ctl:active { background: var(--surface-pressed); color: var(--text-2); }
   .icon { font-family: var(--icons); font-size: 16px; line-height: 1; font-style: normal; }
   /* The search box is the app's own (WinUI AutoSuggestBox): one box, the magnifier inside it on the right. */
-  #search { position: absolute; z-index: 1000; top: 10px; left: 56px; right: 10px; max-width: 360px; display: flex;
+  #search { position: absolute; z-index: 1000; top: calc(var(--inset-top, 0px) + 10px); left: calc(var(--inset-left, 0px) + 56px); right: 10px; max-width: 360px; display: flex;
             border-radius: 4px; box-shadow: 0 2px 6px rgba(0,0,0,.16); }
   #search input { flex: 1; min-width: 0; height: 36px; padding: 0 40px 1px 11px; box-sizing: border-box; border: 1px solid var(--stroke);
-                  border-bottom: 1px solid #868686; border-radius: 4px; background: #fff; color: var(--text); font: inherit; font-size: 14px; outline: none; }
-  #search input:hover { background: #f9f9f9; }
-  #search input:focus { background: #fff; border-bottom: 2px solid var(--accent); padding-bottom: 0; }
+                  border-bottom: 1px solid #868686; border-radius: 4px; background: var(--surface); color: var(--text); font: inherit; font-size: 14px; outline: none; }
+  #search input:hover { background: var(--surface-hover); }
+  #search input:focus { background: var(--surface); border-bottom: 2px solid var(--accent); padding-bottom: 0; }
   #search input::placeholder { color: var(--text-2); }
   #search input::-webkit-search-cancel-button { display: none; }
   #search button { position: absolute; right: 3px; top: 4px; width: 32px; height: 28px; padding: 0; border: none; border-radius: 4px;
@@ -41,11 +63,12 @@
   .leaflet-touch .leaflet-bar, .leaflet-bar { border: 1px solid var(--stroke) !important; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,.16); overflow: hidden; }
   .leaflet-bar a, .leaflet-touch .leaflet-bar a { width: 36px; height: 36px; line-height: 36px; color: var(--text); border-bottom: 1px solid var(--stroke);
                     font-family: var(--icons); font-size: 16px; font-weight: normal; }
-  .leaflet-bar a:hover { background: #f9f9f9; color: var(--text); }
-  .leaflet-bar a.leaflet-disabled { color: #bdbdbd; background: #fff; }
-  #legend { position: absolute; z-index: 1000; bottom: 56px; left: 10px; padding: 6px 10px; font-size: 12px; color: var(--text); display: none; }
+  .leaflet-bar a, .leaflet-bar a.leaflet-disabled { background: var(--surface); }
+  .leaflet-bar a:hover { background: var(--surface-hover); color: var(--text); }
+  .leaflet-bar a.leaflet-disabled { color: var(--text-2); opacity: .5; }
+  #legend { position: absolute; z-index: 1000; bottom: calc(var(--inset-bottom, 0px) + 30px); left: calc(var(--inset-left, 0px) + 10px); right: 10px; width: fit-content; padding: 4px 8px; font-size: 12px; color: var(--text); display: none; }
   #legend svg { vertical-align: middle; margin-right: 6px; }
-  #message { position: absolute; z-index: 1000; bottom: 24px; left: 10px; padding: 4px 8px; border-radius: 4px; background: rgba(255,255,255,.9); font-size: 13px; display: none; }
+  #message { position: absolute; z-index: 1000; bottom: calc(var(--inset-bottom, 0px) + 52px); left: calc(var(--inset-left, 0px) + 10px); padding: 4px 8px; border-radius: 4px; background: rgba(255,255,255,.9); font-size: 13px; display: none; }
   /* The picture box has a fixed size, so the bubble is laid out right before the picture arrives; the close
      button sits above it (it covered the picture, which stuck out on the right). */
   .leaflet-popup-content:has(.preview) { margin: 26px 12px 10px; }
@@ -58,15 +81,6 @@
   .preview .row .count { flex: 1; text-align: center; font-size: 12px; color: #555; }
   .preview button { flex: none; }
   .preview .actions button { flex: 1; }
-  #layers { display: flex; flex-direction: column; gap: 6px; padding: 6px; font-size: 14px; color: var(--text); }
-  /* Map | Satellite as one switch, the chosen side filled with the accent colour like the app's selected tab. */
-  #layers .modes { display: flex; padding: 2px; gap: 2px; border: 1px solid var(--stroke); border-radius: 6px; background: #f3f3f3; }
-  #layers .modes button { flex: 1; padding: 4px 12px; border: none; border-radius: 4px; background: transparent; color: var(--text);
-                          font: inherit; cursor: pointer; }
-  #layers .modes button:hover:not(.on) { background: rgba(0,0,0,.04); }
-  #layers .modes button.on { background: var(--accent); color: var(--on-accent); }
-  #layers label { display: flex; align-items: center; gap: 8px; padding: 2px 4px; cursor: pointer; }
-  #layers input[type=checkbox] { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
   #offline { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; text-align: center; padding: 24px; font-size: 14px; color: #555; }
 </style>
 </head>
@@ -85,15 +99,25 @@
 //                 {type:"pin", lat, lon} (lat null removes the pin), {type:"placing", on},
 //                 {type:"find", q} (search for a place and go to the first found), {type:"goto", index} (another one found)
 //                 {type:"preview", path, src} (the picture of the photo clicked on the whole-library map)
-//                 {type:"texts", open, show, of, estimate, map, satellite, labels} (the bubble's buttons and the map/satellite
+//                 {type:"texts", open, show, of, map, satellite, labels} (the bubble's buttons and the map/satellite
 //                 switch in the app's language; "of" is like "{0} of {1}")
 //                 (also find, placeholder, searching, notFound, searchFailed, offline, drag, zoomIn, zoomOut)
 //                 (also trackLine, routeLine: the legend under a drawn line; a track message's label replaces it)
-//                 {type:"style", accent, onAccent} (the app's accent colour and the text on it, "#rrggbb")
+//                 (also showSelected, showAll: the button under zoom out that brings the selected photos, or all, into view)
+//                 {type:"style", accent, onAccent, dark} (dark: the night map and dark controls)
+//                 {type:"insets", top, left, bottom, animate} (pixels of the map the app's floating controls or its clip cover;
+//                 animate: glide there)
+//                 {type:"anchor"} (the next resize keeps the bottom right corner still; a fit soon after only if needed,
+//                 and a fit asked for before that resize is checked again once it has happened)
+//                 {type:"settle"} (a move between the pane and the Map page has ended: the selected photos are brought
+//                 back into sight if the move left them out of it)
 //                 {type:"estimates", points:[{lat,lon,name}]} (red dots where photos without GPS probably were, G-3)
 //   to the app:   {type:"ready"}, {type:"pin", lat, lon}, {type:"select", path, add}, {type:"places", q, names:[...]},
 //                 {type:"open", path} (the picture or Open in the preview), {type:"show", path} (Show in library),
-//                 {type:"estimate"} (the pin's right-click menu: estimate from the photos before and after)
+//                 {type:"pinmenu", x, y} (right-click on the pin: the app shows its menu at that point of the map)
+//                 {type:"layers", mode, labels, tracks, canLabel} (what the map shows, at the start and after each change;
+//                 the app's Map options menu sets them with the same message, canLabel left out)
+//   (a track message from the app: {type:"track", lines:[[[lat,lon],...],...], route, fit, label})
 const host = window.chrome && window.chrome.webview;
 const send = message => host && host.postMessage(message);
 // File names go into tooltips as text, never as HTML (Leaflet reads a string as HTML).
@@ -114,15 +138,15 @@ if (!window.L) {
 // The street map. Returns {gl, plain, ready}: the MapLibre map once its style has loaded (null with the plain
 // OpenStreetMap map instead), the plain map's layer, and a list of functions to run when either is in place.
 function addBaseMap(map, osm) {
-  const base = { gl: null, plain: null, ready: [] };
+  const base = { gl: null, layer: null, plain: null, ready: [] };
   const plain = () => {
     base.gl = null;
-    base.plain = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: osm }).addTo(map);
+    base.plain = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: osm, className: "plain" }).addTo(map);
     base.ready.forEach(f => f());
   };
   if (!L.maplibreGL || !window.maplibregl) { plain(); return base; }
   try {
-    const layer = L.maplibreGL({
+    const layer = base.layer = L.maplibreGL({
       style: "https://tiles.openfreemap.org/styles/liberty",
       attribution: '<a href="https://openfreemap.org">OpenFreeMap</a> ' + osm,
     }).addTo(map);
@@ -188,8 +212,46 @@ function imageryLayer(map) {
 function start() {
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem("view")); } catch (e) { }
-  const map = L.map("map", { zoomControl: true, worldCopyJump: true, preferCanvas: true })
+  // Quarter zoom steps when fitting, so a set of photos fills the view snugly; no grey above the North Pole or below
+  // the South Pole: the map never zooms out further than the world's height, nor pans past its top or bottom.
+  const map = L.map("map", { zoomControl: true, worldCopyJump: true, preferCanvas: true, zoomSnap: 0.25,
+                             maxBounds: [[-85.05, -1e5], [85.05, 1e5]], maxBoundsViscosity: 1 })
     .setView(saved ? [saved.lat, saved.lon] : [30, 10], saved ? saved.zoom : 2);
+  // The app's controls float over the map (Map | Satellite and layers top right, the Assign bar at the bottom): zooming
+  // to photos leaves room for them, and the legend and credits sit above the bar ({type:"insets"}).
+  let insetBottom = 0, insetTop = 0, insetLeft = 0, morphTimer = 0;
+  // The legend sits just above the credits, however many lines they wrap to in a narrow pane.
+  function placeLegend() {
+    const credits = document.querySelector(".leaflet-control-attribution");
+    const legend = document.getElementById("legend");
+    legend.style.bottom = (insetBottom + (credits ? credits.offsetHeight : 16) + 8) + "px";
+  }
+  map.on("resize", placeLegend);
+  function fillHeight() {
+    const h = map.getSize().y;
+    if (h > 0) map.setMinZoom(Math.max(0, Math.ceil(Math.log2(h / 256) * 4) / 4));
+  }
+  fillHeight();
+  map.on("resize", fillHeight);
+  // When the app grows or shrinks the map between the side pane and the Map page ({type:"anchor"} first), what is in
+  // the bottom right corner (the part both places share) stays put instead of the centre, and the vector map is
+  // drawn at its new size straight away rather than a frame later (an empty frame looked like a stutter).
+  // A fit asked for before that resize (the app's messages arrive before the page learns its new size) is checked
+  // again after it: the corner kept still can push the selected photos out of the smaller map (Lasse 2026-11-08).
+  let anchorNext = false, gentleUntil = 0, fitAfterResize = false;
+  map.on("resize", e => {
+    if (anchorNext && Date.now() < gentleUntil) {
+      anchorNext = false;
+      map.panBy([(e.oldSize.x - e.newSize.x) / 2, (e.oldSize.y - e.newSize.y) / 2], { animate: false });
+      if (fitAfterResize) { fitAfterResize = false; fitSelection(true); }
+    }
+    if (base.layer && base.gl) {
+      try { base.layer._update(); base.gl.redraw(); } catch (err) { }
+    }
+  });
+  const pad = () => ({ paddingTopLeft: [40 + insetLeft, 100 + insetTop], paddingBottomRight: [40, 40 + insetBottom] });
+  // The centre button's tooltips, in the app's language once its texts arrive.
+  const texts0 = { showSelected: "Show the selected photos", showAll: "Show all photos" };
   // Fluent's plus and minus on the zoom buttons, like the app's own zoom.
   map.zoomControl._zoomInButton.firstChild.textContent = "\uE710";
   map.zoomControl._zoomOutButton.firstChild.textContent = "\uE738";
@@ -199,8 +261,8 @@ function start() {
   const osm = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
   const base = addBaseMap(map, osm);
   const imagery = imageryLayer(map);
-  let mode = "map", labels = true;
-  try { const v = JSON.parse(localStorage.getItem("layers")); if (v) { mode = v.mode === "satellite" ? "satellite" : "map"; labels = v.labels !== false; } } catch (e) { }
+  let mode = "map", labels = true, tracks = true;
+  try { const v = JSON.parse(localStorage.getItem("layers")); if (v) { mode = v.mode === "satellite" ? "satellite" : "map"; labels = v.labels !== false; tracks = v.tracks !== false; } } catch (e) { }
   // Over the satellite pictures the street map keeps only names, roads and borders (or nothing, without labels).
   const keepOnImagery = l => (l.type === "symbol" && !l.id.startsWith("poi")) || (l.type === "line" && /^(road|highway|bridge|tunnel|boundary)/.test(l.id));
   function showLayers() {
@@ -210,49 +272,62 @@ function start() {
     if (shown && !map.hasLayer(shown)) shown.addTo(map);
     if (base.gl) {
       for (const l of base.gl.getStyle().layers) {
-        const on = !satellite || (labels && keepOnImagery(l));
+        // Labels off hides the names on the street map too; over the pictures it leaves them bare.
+        const on = satellite ? labels && keepOnImagery(l) : labels || l.type !== "symbol";
         base.gl.setLayoutProperty(l.id, "visibility", on ? "visible" : "none");
       }
     } else if (base.plain) {
       if (satellite && map.hasLayer(base.plain)) map.removeLayer(base.plain);
       else if (!satellite && !map.hasLayer(base.plain)) base.plain.addTo(map);
     }
-    for (const b of modeButtons) b.classList.toggle("on", b.dataset.mode === mode);
-    labelsBox.parentElement.style.display = satellite && base.gl ? "flex" : "none";
-    try { localStorage.setItem("layers", JSON.stringify({ mode, labels })); } catch (e) { }
+    try { localStorage.setItem("layers", JSON.stringify({ mode, labels, tracks })); } catch (e) { }
+    // The app's Map options menu below the map shows the same choices.
+    send({ type: "layers", mode, labels, tracks, canLabel: !!base.gl });
   }
-  const switcher = L.control({ position: "bottomright" });
-  const modeButtons = [], labelsBox = document.createElement("input");
-  const modeTexts = {}, labelsText = document.createElement("span");
-  switcher.onAdd = () => {
-    const box = L.DomUtil.create("div", "card");
-    box.id = "layers";
-    const modes = document.createElement("div");
-    modes.className = "modes";
-    for (const [key, text] of [["map", "Map"], ["satellite", "Satellite"]]) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.dataset.mode = key;
-      b.textContent = text;
-      b.addEventListener("click", () => { mode = key; showLayers(); });
-      modeButtons.push(b);
-      modeTexts[key] = b;
-      modes.append(b);
-    }
-    const label = document.createElement("label");
-    labelsBox.type = "checkbox";
-    labelsBox.checked = labels;
-    labelsBox.addEventListener("change", () => { labels = labelsBox.checked; showLayers(); });
-    labelsText.textContent = "Labels";
-    label.append(labelsBox, labelsText);
-    box.append(modes, label);
-    L.DomEvent.disableClickPropagation(box);
-    L.DomEvent.disableScrollPropagation(box);
-    return box;
-  };
-  switcher.addTo(map);
   base.ready.push(showLayers);
   showLayers();
+
+  // A night map in dark mode, like a navigation app: the street map's own colours swapped for dark ones (the plain
+  // fallback map is inverted instead). Satellite pictures stay as they are. The day colours are kept to go back.
+  let dark = false;
+  const day = {};
+  const night = { background: "#1b2029", land: "#222833", water: "#0e2436", park: "#1d2e24", building: "#2a303a",
+                  road: "#363e4b", major: "#4a5568", boundary: "#6b7686", text: "#d5dae2", halo: "#10141a" };
+  function paintNight() {
+    const gl = base.gl;
+    if (!gl) return;
+    for (const l of gl.getStyle().layers) {
+      const id = l.id;
+      const set = (prop, value) => {
+        const key = id + "|" + prop;
+        if (!(key in day)) {
+          if (!dark) return;
+          day[key] = gl.getPaintProperty(id, prop);
+        }
+        try { gl.setPaintProperty(id, prop, dark ? value : day[key]); } catch (e) { }
+      };
+      // A patterned fill (wetland, marsh, ...) draws a light picture over its colour, so dark mode drops the
+      // picture and keeps the dark colour underneath.
+      const unpattern = prop => { if ((id + "|" + prop) in day || gl.getPaintProperty(id, prop)) set(prop, null); };
+      if (l.type === "background") { set("background-color", night.background); unpattern("background-pattern"); }
+      else if (l.type === "fill") {
+        const colour = /water|ocean|lake|river/.test(id) ? night.water
+                     : /park|wood|forest|grass|green|landcover|scrub|wetland|marsh|swamp|bog|farmland/.test(id) ? night.park
+                     : /building/.test(id) ? night.building : night.land;
+        set("fill-color", colour);
+        unpattern("fill-pattern");
+        if ((id + "|fill-outline-color") in day || gl.getPaintProperty(id, "fill-outline-color")) set("fill-outline-color", colour);
+      }
+      else if (l.type === "fill-extrusion") { set("fill-extrusion-color", night.building); unpattern("fill-extrusion-pattern"); }
+      else if (l.type === "line")
+        set("line-color", /water|river|stream|canal|waterway/.test(id) ? night.water
+                        : /boundary|admin/.test(id) ? night.boundary
+                        : /motorway|trunk|primary/.test(id) ? night.major : night.road);
+      else if (l.type === "raster") set("raster-brightness-max", 0.35);
+      else if (l.type === "symbol") { set("text-color", night.text); set("text-halo-color", night.halo); }
+    }
+  }
+  base.ready.push(paintNight);
   map.on("moveend", () => {
     const c = map.getCenter();
     try { localStorage.setItem("view", JSON.stringify({ lat: c.lat, lon: c.lng, zoom: map.getZoom() })); } catch (e) { }
@@ -300,19 +375,69 @@ function start() {
     if (!pin) {
       pin = L.marker([lat, lon], { draggable: true, autoPan: true, icon: pinIcon, title: texts.drag || "Drag to move. Assign it to the selected photos with the button below the map." }).addTo(map);
       pin.on("dragend", () => { const p = pin.getLatLng(); send({ type: "pin", lat: p.lat, lon: p.lng }); });
-      // Right-click: estimate from the photos before and after instead (G-3).
-      pin.on("contextmenu", () => {
-        const b = document.createElement("button");
-        b.className = "ctl";
-        b.textContent = texts.estimate || "Estimate from photos before and after";
-        b.addEventListener("click", () => { map.closePopup(); send({ type: "estimate" }); });
-        L.popup({ offset: [0, -30] }).setLatLng(pin.getLatLng()).setContent(b).openOn(map);
+      // Right-click: the app shows its own menu there (Assign, Estimate from photos before and after, Remove location).
+      pin.on("contextmenu", e => {
+        if (e.originalEvent) L.DomEvent.stop(e.originalEvent);
+        send({ type: "pinmenu", x: e.containerPoint.x, y: e.containerPoint.y });
       });
     } else {
       pin.setLatLng([lat, lon]);
     }
     if (notify) send({ type: "pin", lat, lon });
   }
+
+  // Which way the camera looked (G-5): a cone at the one selected photo, turned by dragging the round handle at its
+  // tip (Geosetter-style). A photo without a direction shows only a faint handle to the north, to set one.
+  let heading = null;            // { lat, lon, deg } or null
+  let headingCone = null, headingHandle = null;
+  const headingReach = 70;       // pixels from the photo to the handle
+  function coneIcon(deg) {
+    return L.divIcon({
+      className: "", iconSize: [140, 140], iconAnchor: [70, 70],
+      html: '<svg width="140" height="140" viewBox="-70 -70 140 140" style="pointer-events:none;overflow:visible">' +
+            '<g transform="rotate(' + deg + ')"><path d="M0 0 L-24 -66 A70 70 0 0 1 24 -66 Z" fill="var(--accent)" fill-opacity=".28" stroke="var(--accent)" stroke-width="1.5"/>' +
+            '<line x1="0" y1="0" x2="0" y2="-66" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round"/></g></svg>'
+    });
+  }
+  const handleIcon = set => L.divIcon({
+    className: "", iconSize: [18, 18], iconAnchor: [9, 9],
+    html: '<div style="width:14px;height:14px;border-radius:50%;border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.5);background:' +
+          (set ? 'var(--accent)' : 'rgba(128,128,128,.7)') + ';cursor:grab"></div>'
+  });
+  function handleAt(lat, lon, deg) {
+    const o = map.latLngToContainerPoint([lat, lon]);
+    const r = deg * Math.PI / 180;
+    return map.containerPointToLatLng([o.x + headingReach * Math.sin(r), o.y - headingReach * Math.cos(r)]);
+  }
+  function bearingTo(lat, lon, to) {
+    const o = map.latLngToContainerPoint([lat, lon]);
+    const p = map.latLngToContainerPoint(to);
+    return (Math.atan2(p.x - o.x, o.y - p.y) * 180 / Math.PI + 360) % 360;
+  }
+  function drawHeading() {
+    if (headingCone) { map.removeLayer(headingCone); headingCone = null; }
+    if (headingHandle) { map.removeLayer(headingHandle); headingHandle = null; }
+    if (!heading || !placing) return;
+    const { lat, lon, deg } = heading;
+    const set = deg !== null && deg !== undefined;
+    if (set) headingCone = L.marker([lat, lon], { icon: coneIcon(deg), interactive: false, keyboard: false, zIndexOffset: -500 }).addTo(map);
+    headingHandle = L.marker(handleAt(lat, lon, set ? deg : 0), {
+      icon: handleIcon(set), draggable: true, keyboard: false, zIndexOffset: 500,
+      title: set ? (texts.direction || "Which way the camera looked. Drag to turn it.") : (texts.setDirection || "Drag to set which way the camera looked.")
+    }).addTo(map);
+    headingHandle.on("drag", e => {
+      const deg = bearingTo(lat, lon, e.target.getLatLng());
+      if (headingCone) headingCone.setIcon(coneIcon(deg));
+      else headingCone = L.marker([lat, lon], { icon: coneIcon(deg), interactive: false, keyboard: false, zIndexOffset: -500 }).addTo(map);
+    });
+    headingHandle.on("dragend", e => {
+      const deg = Math.round(bearingTo(lat, lon, e.target.getLatLng()) * 10) / 10;
+      heading = { lat, lon, deg };
+      drawHeading();
+      send({ type: "direction", deg });
+    });
+  }
+  map.on("zoomend", drawHeading);
 
   // Off while browsing the whole map (Map workspace): there are no photos picked to place there.
   let placing = true;
@@ -361,10 +486,42 @@ function start() {
     findPlace(document.getElementById("query").value);
   });
 
-  function fitSelection() {
+  // The part of the map really on screen: not what the app's floating controls cover, nor what it clips away while
+  // the map grows or shrinks, with a little margin so a dot right at the edge counts as out of sight.
+  function inSight(point) {
+    const size = map.getSize(), at = map.latLngToContainerPoint(point), m = 20;
+    return at.x >= insetLeft + m && at.x <= size.x - m && at.y >= insetTop + m && at.y <= size.y - insetBottom - m;
+  }
+
+  // onlyIfHidden: the map moves only if some selected photo is out of sight (after a move between the pane and the
+  // Map page, so nothing jumps that need not). Right after such a move a plain fit does the same.
+  function fitSelection(onlyIfHidden) {
     const points = [...selected].filter(p => markers.has(p)).map(p => markers.get(p).getLatLng());
-    if (points.length === 1) map.setView(points[0], Math.max(map.getZoom(), 14));
-    else if (points.length > 1) map.fitBounds(L.latLngBounds(points), { padding: [40, 40], maxZoom: 16 });
+    if (!points.length) return;
+    if ((onlyIfHidden || Date.now() < gentleUntil) && points.every(inSight)) return;
+    if (points.length === 1) {
+      // Centred in the part of the map on screen, between the controls above and the bar below.
+      const zoom = Math.max(map.getZoom(), 14);
+      const shift = L.point((insetLeft) / 2, (insetTop - insetBottom) / 2);
+      map.setView(map.unproject(map.project(points[0], zoom).subtract(shift), zoom), zoom);
+    }
+    else map.fitBounds(L.latLngBounds(points), { ...pad(), maxZoom: 16 });
+  }
+
+  // The button under zoom out: the selected photos back in view, or all the photos when none is selected.
+  function showSelectedOrAll() {
+    if ([...selected].some(p => markers.has(p))) fitSelection(false);
+    else if (markers.size) map.fitBounds(L.latLngBounds([...markers.values()].map(x => x.getLatLng())), { ...pad(), maxZoom: 12 });
+  }
+  const centreButton = L.DomUtil.create("a", "leaflet-control-centre", map.zoomControl.getContainer());
+  centreButton.href = "#";
+  centreButton.setAttribute("role", "button");
+  centreButton.textContent = "\uE81D";
+  centreButton.title = texts0.showSelected;
+  L.DomEvent.disableClickPropagation(centreButton);
+  L.DomEvent.on(centreButton, "click", ev => { L.DomEvent.preventDefault(ev); showSelectedOrAll(); });
+  function titleCentreButton() {
+    centreButton.title = [...selected].some(p => markers.has(p)) ? texts0.showSelected : texts0.showAll;
   }
 
   // The picture of a photo clicked on the whole-library map, in a bubble above its dot, with Show in library
@@ -456,17 +613,26 @@ function start() {
           markers.set(p.path, marker);
         }
         restyle();
+        titleCentreButton();
         if (m.fitAll && markers.size)
-          map.fitBounds(L.latLngBounds([...markers.values()].map(x => x.getLatLng())), { padding: [40, 40], maxZoom: 12 });
+          map.fitBounds(L.latLngBounds([...markers.values()].map(x => x.getLatLng())), { ...pad(), maxZoom: 12 });
       } else if (m.type === "selection") {
         selected = new Set(m.paths);
         restyle();
-        if (m.fit) fitSelection();
+        titleCentreButton();
+        if (m.fit) {
+          fitSelection(false);
+          if (anchorNext && Date.now() < gentleUntil) fitAfterResize = true;
+        }
       } else if (m.type === "pin") {
         setPin(m.lat, m.lon, false);
+      } else if (m.type === "direction") {
+        heading = m.lat === null || m.lat === undefined ? null : { lat: m.lat, lon: m.lon, deg: m.deg };
+        drawHeading();
       } else if (m.type === "placing") {
         placing = m.on;
         if (!placing) setPin(null);
+        drawHeading();
         // Over the whole library the app's search box finds places; beside the photos this one sets the pin.
         document.getElementById("search").style.display = placing ? "flex" : "none";
       } else if (m.type === "preview") {
@@ -479,36 +645,66 @@ function start() {
         if (m.offline) document.getElementById("offline").textContent = m.offline;
         if (m.zoomIn) document.querySelector(".leaflet-control-zoom-in").title = m.zoomIn;
         if (m.zoomOut) document.querySelector(".leaflet-control-zoom-out").title = m.zoomOut;
-        if (m.map) modeTexts.map.textContent = m.map;
-        if (m.satellite) modeTexts.satellite.textContent = m.satellite;
-        if (m.labels) labelsText.textContent = m.labels;
+        if (m.showSelected) texts0.showSelected = m.showSelected;
+        if (m.showAll) texts0.showAll = m.showAll;
+        titleCentreButton();
+      } else if (m.type === "layers") {
+        if (m.mode) mode = m.mode === "satellite" ? "satellite" : "map";
+        if (typeof m.labels === "boolean") labels = m.labels;
+        if (typeof m.tracks === "boolean") tracks = m.tracks;
+        showLayers();
       } else if (m.type === "style") {
         document.documentElement.style.setProperty("--accent", m.accent);
         document.documentElement.style.setProperty("--on-accent", m.onAccent);
+        document.documentElement.classList.toggle("dark", !!m.dark);
+        if (dark !== !!m.dark) { dark = !!m.dark; paintNight(); }
+      } else if (m.type === "anchor") {
+        anchorNext = true;
+        fitAfterResize = false;
+        gentleUntil = Date.now() + 1500;
+      } else if (m.type === "settle") {
+        fitSelection(true);
+      } else if (m.type === "insets") {
+        // animate: the controls glide to their new places with the app's own (its Morph); otherwise they jump.
+        const root = document.documentElement;
+        clearTimeout(morphTimer);
+        root.classList.toggle("morph", !!m.animate);
+        if (!m.animate) void root.offsetWidth;
+        insetBottom = m.bottom || 0;
+        root.style.setProperty("--inset-bottom", insetBottom + "px");
+        insetTop = m.top || 0;
+        root.style.setProperty("--inset-top", insetTop + "px");
+        insetLeft = m.left || 0;
+        root.style.setProperty("--inset-left", insetLeft + "px");
+        placeLegend();
+        if (m.animate) morphTimer = setTimeout(() => root.classList.remove("morph"), 350);
       } else if (m.type === "estimates") {
         estimateLayer.clearLayers();
         for (const p of m.points)
           L.circleMarker([p.lat, p.lon], { ...estimated, bubblingMouseEvents: false }).bindTooltip(textNode(p.name)).addTo(estimateLayer);
         if (m.points.length > 1)
-          map.fitBounds(L.latLngBounds(m.points.map(p => [p.lat, p.lon])), { padding: [40, 40], maxZoom: 14 });
+          map.fitBounds(L.latLngBounds(m.points.map(p => [p.lat, p.lon])), { ...pad(), maxZoom: 14 });
         else if (m.points.length === 1 && !map.getBounds().contains([m.points[0].lat, m.points[0].lon]))
           map.panTo([m.points[0].lat, m.points[0].lon]);
       } else if (m.type === "track") {
         trackLayer.clearLayers();
+        const lines = (m.lines || []).filter(l => l.length > 1);
         // A small legend says what the line is: a recorded track (solid) or the photos joined in order (dashed).
         const legend = document.getElementById("legend");
-        legend.style.display = m.points.length > 1 ? "block" : "none";
+        legend.style.display = lines.length ? "block" : "none";
+        placeLegend();
         legend.querySelector("line").setAttribute("stroke-dasharray", m.route ? "6 6" : "");
         // The leg an estimate lies on comes with its own text: how far and how long apart its two ends are.
         document.getElementById("legendText").textContent = m.label ? m.label : m.route
           ? (texts.routeLine || "Your geotagged photos in the order taken")
           : (texts.trackLine || "GPS track");
-        if (m.points.length > 1) {
-          const line = L.polyline(m.points, {
-            renderer: trackRenderer, interactive: false, color: "#7a3fd1", weight: m.label ? 4 : 3, opacity: m.label ? 0.85 : 0.55,
+        if (lines.length) {
+          // One line per track, so a phone's and a watch's track of the same time aren't joined.
+          const line = L.polyline(lines, {
+            renderer: trackRenderer, interactive: false, color: dark ? "#b49af5" : "#7a3fd1", weight: m.label ? 4 : 3, opacity: m.label ? 0.85 : 0.55,
             dashArray: m.route ? "6 6" : null, lineCap: "round", lineJoin: "round",
           }).addTo(trackLayer);
-          if (m.fit) map.fitBounds(line.getBounds(), { padding: [40, 40], maxZoom: 15 });
+          if (m.fit) map.fitBounds(line.getBounds(), { ...pad(), maxZoom: 15 });
         }
       } else if (m.type === "find") {
         findPlace(m.q);
@@ -518,6 +714,7 @@ function start() {
     });
   }
   send({ type: "ready" });
+  showLayers();
 }
 </script>
 </body>

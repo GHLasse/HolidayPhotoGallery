@@ -25,6 +25,70 @@ public sealed class AutoTagsTests
     }
 
     [Fact]
+    public void Tagging_with_one_list_keeps_the_auto_tags_from_another()
+    {
+        // "Löwe" came from "Auto-tag with other tags"; the settings list ("Strand", "Meer") replaces only its own.
+        var (tags, auto) = AutoTags.ReplaceFromList(
+            ["Familie", "Strand", "Löwe", "ai/Wald"], ["Strand", "Löwe"], ["Strand", "Meer"], ["Meer"]);
+        Assert.Equal(["Familie", "Löwe", "Meer"], tags);
+        Assert.Equal(["Löwe", "Meer"], auto);
+    }
+
+    [Fact]
+    public void Running_other_tags_again_replaces_their_earlier_guesses()
+    {
+        // Indoors was guessed before; now outdoors fits. The settings list's "Strand" and the user's own "Familie" stay.
+        var (tags, auto) = AutoTags.ReplaceFromList(
+            ["Familie", "Strand", "drinnen"], ["Strand", "drinnen"], ["Drinnen", "draußen"], ["draußen"]);
+        Assert.Equal(["Familie", "Strand", "draußen"], tags);
+        Assert.Equal(["Strand", "draußen"], auto);
+    }
+
+    [Fact]
+    public void A_picked_tag_the_user_already_gave_stays_their_own()
+    {
+        var (tags, auto) = AutoTags.ReplaceFromList(["Zebra"], [], ["Zebra", "Giraffe"], ["Zebra", "Giraffe"]);
+        Assert.Equal(["Zebra", "Giraffe"], tags);
+        Assert.Equal(["Giraffe"], auto);
+    }
+
+    [Fact]
+    public void Removing_a_typed_list_touches_only_photos_that_have_its_auto_tags()
+    {
+        // "Zebra" is the user's own tag, "Strand" an auto tag from the settings list: both stay.
+        var removed = AutoTags.RemoveFromList(["Zebra", "Animal/Giraffe", "Strand", "ai/Wald"], ["Animal/Giraffe", "Strand"], ["Zebra", "Animal/Giraffe"]);
+        Assert.NotNull(removed);
+        Assert.Equal(["Zebra", "Strand", "ai/Wald"], removed.Value.Tags);
+        Assert.Equal(["Strand"], removed.Value.AutoTags);
+        Assert.Null(AutoTags.RemoveFromList(["Zebra", "Strand"], ["Strand"], ["Zebra", "Giraffe"]));
+    }
+
+    [Fact]
+    public void Best_only_picks_the_single_best_label_unless_all_are_ruled_out()
+    {
+        Assert.Equal(["outdoors"], AutoTags.PickBest(["indoors", "outdoors"], [0.3, 0.7]));
+        Assert.Empty(AutoTags.PickBest(["indoors", "outdoors"], [0, 0]));
+    }
+
+    [Fact]
+    public void Tree_tags_are_kept_and_the_model_looks_for_the_last_part()
+    {
+        var list = AutoTags.ParseList("Animal/Elephant\n Tiere | Giraffe \nanimal//zebra/\nai/Strand\n/Löwe");
+        Assert.Equal(["Animal/Elephant", "Tiere/Giraffe", "animal/zebra", "Strand", "Löwe"], list);
+        Assert.Equal("this is a photo of Elephant.", AutoTags.Prompt("Animal/Elephant", "en"));
+        Assert.Equal("ein foto von Giraffe.", AutoTags.Prompt("Tiere/Giraffe", "de"));
+    }
+
+    [Fact]
+    public void Tree_tags_from_a_typed_list_are_replaced_like_any_other()
+    {
+        var (tags, auto) = AutoTags.ReplaceFromList(
+            ["Familie", "Animal/Elephant"], ["Animal/Elephant"], ["Animal/Elephant", "Animal/Giraffe"], ["Animal/Giraffe"]);
+        Assert.Equal(["Familie", "Animal/Giraffe"], tags);
+        Assert.Equal(["Animal/Giraffe"], auto);
+    }
+
+    [Fact]
     public void Picks_labels_at_or_above_the_threshold_best_first()
     {
         var picked = AutoTags.Pick(["beach", "city", "sea", "snow"], [0.6, 0.1, 0.9, 0.5], 0.5);
@@ -35,7 +99,7 @@ public sealed class AutoTagsTests
     public void Reads_one_label_per_line()
     {
         var list = AutoTags.ParseList("Strand\r\n\n  Meer \nstrand\nRom/Italien\nEssen, Trinken\n");
-        Assert.Equal(["Strand", "Meer", "Rom Italien", "Essen  Trinken"], list);
+        Assert.Equal(["Strand", "Meer", "Rom/Italien", "Essen  Trinken"], list);
     }
 
     [Fact]
@@ -91,10 +155,16 @@ public sealed class AutoTagsTests
         var result = new float[3 * ImageTagger.ImageSize * ImageTagger.ImageSize];
 
         ImageTagger.WritePixelValues(image, width, height, temp, result);
-        var before = GC.GetAllocatedBytesForCurrentThread();
+        // The resize weights sit in a small shared cache that tests running at the same time with other
+        // sizes can empty, so one call may work them out again. Take the leanest of ten calls: a photo that
+        // allocates on every call still fails.
+        var perPhoto = long.MaxValue;
         for (var i = 0; i < 10; i++)
+        {
+            var before = GC.GetAllocatedBytesForCurrentThread();
             ImageTagger.WritePixelValues(image, width, height, temp, result);
-        var perPhoto = (GC.GetAllocatedBytesForCurrentThread() - before) / 10;
+            perPhoto = Math.Min(perPhoto, GC.GetAllocatedBytesForCurrentThread() - before);
+        }
 
         // Near nothing: neither the 1.7 MB of buffers nor the resize weights are worked out again.
         Assert.True(perPhoto < 4 * 1024, $"{perPhoto / 1024.0:0.#} KB allocated per photo");

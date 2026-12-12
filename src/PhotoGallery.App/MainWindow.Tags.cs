@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Shapes;
 using PhotoGallery.App.Controls;
 using PhotoGallery.App.Imaging;
 using PhotoGallery.App.ViewModels;
+using PhotoGallery.Core.Faces;
 using PhotoGallery.Core.Metadata;
 using PhotoGallery.Core.Tagging;
 using static PhotoGallery.Core.Localization.Strings;
@@ -124,6 +125,8 @@ public sealed partial class MainWindow
             }
         }
         box.Loaded += (_, _) => Apply();
+        // A box built in code may get its inner text box only after Loaded: try again when it is typed in.
+        box.GotFocus += (_, _) => Apply();
         Apply();
     }
 
@@ -224,7 +227,7 @@ public sealed partial class MainWindow
     private void MorePeople_Click(object sender, RoutedEventArgs e)
     {
         var width = PeopleGroup.ActualWidth;
-        MorePeopleList.Width = Math.Max(240, width);
+        PeoplePanel.Width = Math.Max(240, width);
         PeopleGroup.CornerRadius = new CornerRadius(ControlCorner, ControlCorner, 0, 0);
         PeopleFlyout.Closed -= RestorePeopleCorners;
         PeopleFlyout.Closed += RestorePeopleCorners;
@@ -248,7 +251,8 @@ public sealed partial class MainWindow
             var now = Environment.TickCount64;
             var typed = now - _peopleTypedAt < 1000 ? _peopleTyped + e.Character : e.Character.ToString();
             _peopleTypedAt = now;
-            var people = ViewModel.PeopleByName;
+            // The names the list shows, which the search box may have narrowed.
+            var people = MorePeopleList.ItemsSource as IReadOnlyList<TagFilterViewModel> ?? ViewModel.PeopleByName;
             if (people.Count == 0)
                 return;
             // One letter pressed again moves on from the name already reached.
@@ -295,9 +299,12 @@ public sealed partial class MainWindow
         if (ViewModel.WithoutTags)
             FilterBadges.Children.Add(Badge(Tr("No tags"), false, outlined: false, Tr("Showing photos without your own tags (auto tags don't count)"),
                                             null, Tr("Stop filtering by no tags"), () => ViewModel.WithoutTags = false));
-        if (ViewModel.WithoutPeople)
-            FilterBadges.Children.Add(Badge(Tr("No people"), false, outlined: false, Tr("Showing photos with nobody named"),
-                                            null, Tr("Stop filtering by no people"), () => ViewModel.WithoutPeople = false));
+        if (ViewModel.UnnamedFacesOnly)
+        {
+            var auto = ViewModel.FindPeopleAutomatically;
+            FilterBadges.Children.Add(Badge(FacesToDoFilter.Badge(auto), false, outlined: false, FacesToDoFilter.BadgeTip(auto),
+                                            null, FacesToDoFilter.StopText(auto), () => ViewModel.UnnamedFacesOnly = false));
+        }
         if (ViewModel.SelectedPlace is { } place)
             FilterBadges.Children.Add(Badge(place.IsNoPlace ? Tr("Unknown place") : place.City ?? place.Country!, false, outlined: false,
                                             place.IsNoPlace ? Tr("Showing photos without place names") : Tr("Showing photos from {0}", place.City ?? place.Country),
@@ -308,6 +315,9 @@ public sealed partial class MainWindow
         if (ViewModel.WithoutLocation)
             FilterBadges.Children.Add(Badge(Tr("No location"), false, outlined: false, Tr("Showing photos without a GPS position"),
                                             null, Tr("Stop filtering by no location"), () => ViewModel.WithoutLocation = false));
+        if (ViewModel.UnratedOnly)
+            FilterBadges.Children.Add(Badge(Tr("No rating"), false, outlined: false, Tr("Showing photos without stars"),
+                                            null, Tr("Stop filtering by no rating"), () => ViewModel.UnratedOnly = false));
         if (ViewModel.DamagedOnly)
             FilterBadges.Children.Add(Badge(Tr("Damaged files"), false, outlined: false, Tr("Showing photos whose file is damaged"),
                                             null, Tr("Stop filtering by damaged files"), () => ViewModel.DamagedOnly = false));
@@ -520,6 +530,52 @@ public sealed partial class MainWindow
         };
     }
 
+    // ---- Tag packs for the auto-tag list (Lasse, 2026-12-01) ----
+
+    /// <summary>
+    /// "Add tag packs": a menu of ready-made tag lists by interest (animals, landscape, ...). A tick shows a pack
+    /// that is in the list; picking a pack adds its tags, picking a ticked one takes them out again.
+    /// </summary>
+    private static DropDownButton TagPacksButton(TagListEditor list, Func<string> language)
+    {
+        var menu = new MenuFlyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
+        menu.Opening += (_, _) =>
+        {
+            menu.Items.Clear();
+            var code = language();
+            foreach (var pack in TagPacks.All)
+            {
+                var item = new ToggleMenuFlyoutItem
+                {
+                    Text = Tr("{0} ({1:N0} tags)", TagPackName(pack.Key), pack.Tags(code).Count),
+                    IsChecked = TagPacks.IsIn(list.Tags, pack, code),
+                };
+                ToolTipService.SetToolTip(item, string.Join(", ", pack.Tags(code).Take(12).Select(TagTree.Leaf)) + " …");
+                item.Click += (_, _) => list.Tags = item.IsChecked
+                    ? TagPacks.Add(list.Tags, pack, code)
+                    : TagPacks.Remove(list.Tags, pack, code);
+                menu.Items.Add(item);
+            }
+        };
+        var button = new DropDownButton { Content = Tr("Add tag packs"), Flyout = menu };
+        ToolTipService.SetToolTip(button, Tr("Ready-made tags for what you like to photograph. You can still change the list afterwards."));
+        return button;
+    }
+
+    private static string TagPackName(string key) => key switch
+    {
+        "animals" => Tr("Animals"),
+        "landscape" => Tr("Landscape and nature"),
+        "people" => Tr("People"),
+        "family" => Tr("Family"),
+        "buildings" => Tr("Buildings"),
+        "events" => Tr("Events and celebrations"),
+        "food" => Tr("Food and drink"),
+        "transport" => Tr("Travel and transport"),
+        "sports" => Tr("Sports and outdoors"),
+        _ => key,
+    };
+
     // ---- A list of tags to edit (the auto-tag list in Settings) ----
 
     /// <summary>Tags as badges with × to remove, and a box to add more (Enter, comma or semicolon).</summary>
@@ -527,6 +583,9 @@ public sealed partial class MainWindow
     {
         public StackPanel View { get; } = new() { Spacing = 8 };
         private readonly WrapPanel _badges = new();
+        private readonly ScrollViewer _scroller = new() { MaxHeight = 240, Padding = new Thickness(0, 0, 12, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Visible };
+        private readonly TextBlock _header = new();
+        private readonly string _headerText;
         private readonly TextBox _box = new() { PlaceholderText = Tr("Add a tag") };
         private IReadOnlyList<string> _tags = [];
 
@@ -551,8 +610,10 @@ public sealed partial class MainWindow
                 box.Text = box.Text[(cut + 1)..].TrimStart();
             };
 
-            View.Children.Add(new TextBlock { Text = header });
-            View.Children.Add(new ScrollViewer { Content = _badges, MaxHeight = 200, Padding = new Thickness(0, 0, 12, 0) });
+            _headerText = header;
+            _scroller.Content = _badges;
+            View.Children.Add(_header);
+            View.Children.Add(_scroller);
             View.Children.Add(box);
             Tags = tags;
         }
@@ -563,10 +624,12 @@ public sealed partial class MainWindow
             set
             {
                 _tags = value;
+                // The count, so tags scrolled out of sight aren't taken for lost.
+                _header.Text = _tags.Count == 0 ? _headerText : $"{_headerText} ({_tags.Count:N0})";
                 _badges.Children.Clear();
                 foreach (var tag in _tags)
                 {
-                    _badges.Children.Add(Badge(tag, false, outlined: false, tag, null,
+                    _badges.Children.Add(Badge(TagTree.Display(tag), false, outlined: false, tag, null,
                                                Tr("Remove {0}", tag), () => Tags = _tags.Where(t => t != tag).ToList()));
                 }
             }
@@ -579,7 +642,16 @@ public sealed partial class MainWindow
             _box.Text = "";
         }
 
-        private void Add(string text) =>
+        private void Add(string text)
+        {
+            var before = _tags.Count;
             Tags = AutoTags.ParseList(string.Join('\n', _tags.Concat(text.Split(TagSeparators))));
+            // New tags go at the end: bring them into view once laid out.
+            if (_tags.Count > before)
+            {
+                _scroller.UpdateLayout();
+                _scroller.ChangeView(null, _scroller.ScrollableHeight, null, disableAnimation: true);
+            }
+        }
     }
 }

@@ -1,5 +1,7 @@
 using PhotoGallery.App.Imaging;
+using PhotoGallery.Core.Housekeeping;
 using PhotoGallery.Core;
+using PhotoGallery.Core.Editing;
 using PhotoGallery.Core.ExifTool;
 using PhotoGallery.Core.Library;
 using PhotoGallery.Core.Metadata;
@@ -58,18 +60,19 @@ public sealed partial class MainViewModel
             await SearchAsync();
     }
 
-    private async Task<ImageTagger> LoadTaggerAsync() =>
-        _tagger ??= await Task.Run(() => ImageTagger.Load(TagModelFolder));
+    // The model stays loaded while it is used, and goes some minutes after its last use (MemoryPolicy).
+    private Task<KeptModel<ImageTagger>.Lease> UseTaggerAsync() =>
+        Task.Run(() => _tagger.Use(() => ImageTagger.Load(TagModelFolder)));
 
     // The tag list as the model reads it; worked out again after the list changes.
     private async Task<float[][]> LabelVectorsAsync()
     {
         if (_labelVectors is { } kept)
             return kept;
-        var tagger = await LoadTaggerAsync();
+        using var tagger = await UseTaggerAsync();
         var language = AutoTagLanguage;
         var prompts = AutoTagLabels.Select(l => AutoTags.Prompt(l, language)).ToList();
-        return _labelVectors = await Task.Run(() => tagger.EmbedTexts(prompts));
+        return _labelVectors = await Task.Run(() => tagger.Model.EmbedTexts(prompts));
     }
 
     private async Task<PictureVectors> VectorsAsync() =>
@@ -80,7 +83,7 @@ public sealed partial class MainViewModel
     {
         if (await Task.Run(() => _index.GetPictureVector(path)) is { } stored)
             return stored;
-        var tagger = await LoadTaggerAsync();
+        using var tagger = await UseTaggerAsync();
         // A small copy is plenty: the model looks at 224 × 224 pixels. A video is looked at by the frame
         // Windows shows as its thumbnail. Pooled, and handed back at the end of this photo: a batch of
         // thousands would otherwise pile up gigabytes of pixels waiting to be freed.
@@ -91,7 +94,7 @@ public sealed partial class MainViewModel
         await _taggerUse.WaitAsync();
         try
         {
-            vector = await Task.Run(() => tagger.EmbedImage(image.Pixels, image.Width, image.Height));
+            vector = await Task.Run(() => tagger.Model.EmbedImage(image.Pixels, image.Width, image.Height));
         }
         finally
         {
@@ -118,6 +121,7 @@ public sealed partial class MainViewModel
         _taggingInBackground = true;
         var failed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var tagged = 0;
+        var done = 0;
         try
         {
             // 1. Tags for the photos waiting for them.
@@ -132,11 +136,10 @@ public sealed partial class MainViewModel
                 var n = 0;
                 foreach (var path in todo)
                 {
-                    ShowBackground("tagging", tagging.Automatic == AutoTagSettings.AutomaticAll
-                        ? Tr("Auto-tagging photos: {0:N0} to go", Math.Max(1, waiting - n++))
-                        : Tr("Auto-tagging new photos: {0:N0} to go", Math.Max(1, waiting - n++)));
-                    while (IsBusy || HasPendingSaves)
-                        await Task.Delay(2000);
+                    ShowBackground("tagging", ProgressLabel.Of(tagging.Automatic == AutoTagSettings.AutomaticAll ? Tr("Auto-tagging photos") : Tr("Auto-tagging new photos"),
+                                                              JobProgress.FromLeft(done++, waiting - n++)));
+                    // One photo at a time among all the background jobs, and only while the user isn't busy (BackgroundTurnAsync).
+                    using var turn = await BackgroundTurnAsync();
                     if (tagging.Automatic == AutoTagSettings.AutomaticOff)
                         return;
                     try
@@ -171,9 +174,9 @@ public sealed partial class MainViewModel
                 var n = 0;
                 foreach (var path in todo)
                 {
-                    ShowBackground("tagging", Tr("Preparing search by meaning: {0:N0} of {1:N0}", Math.Min(progress.Done + n++, progress.Total), progress.Total));
-                    while (IsBusy || HasPendingSaves)
-                        await Task.Delay(2000);
+                    ShowBackground("tagging", ProgressLabel.Of(Tr("Preparing search by meaning"), progress.Done + ++n, progress.Total));
+                    // One photo at a time among all the background jobs, and only while the user isn't busy (BackgroundTurnAsync).
+                    using var turn = await BackgroundTurnAsync();
                     if (!tagging.SearchByMeaning)
                         return;
                     try
@@ -197,8 +200,7 @@ public sealed partial class MainViewModel
         {
             // The model could not be loaded; Auto-tag says why when the user asks.
             App.Trace($"Tagging in the background stopped: {ex.Message}");
-            _tagger?.Dispose();
-            _tagger = null;
+            _tagger.Drop();
             _labelVectors = null;
         }
         finally
@@ -210,20 +212,21 @@ public sealed partial class MainViewModel
         }
     }
 
-    // Tags one new photo, unless it has auto tags already (for example from another PC). True when tags were written.
+    // Tags one new photo, unless it has auto tags from the list already (for example from another PC). True when tags were written.
     private async Task<bool> TagOneInBackgroundAsync(string path)
     {
         // What the file holds now, so tags the user added a moment ago are kept.
-        if (await _indexer!.RefreshFileAsync(path) is not { } photo || photo.AutoTags.Count > 0)
+        if (await _indexer!.RefreshFileAsync(path) is not { } photo)
             return false;
         var labels = AutoTagLabels;
-        if (labels.Count == 0)
+        // Auto tags from "Auto-tag with other tags…" alone don't count: the photo still gets the list's tags.
+        if (labels.Count == 0 || photo.AutoTags.Any(t => labels.Contains(t, StringComparer.OrdinalIgnoreCase)))
             return false;
         var scores = ImageTagger.Scores(await PictureVectorAsync(path, photo.IsVideo), await LabelVectorsAsync());
         var picked = AutoTags.Pick(labels, scores, AutoTagThreshold);
         if (picked.Count == 0)
             return false;
-        var (tags, autoTags) = AutoTags.Replace(photo.Tags, photo.AutoTags, picked);
+        var (tags, autoTags) = AutoTags.ReplaceFromList(photo.Tags, photo.AutoTags, labels, picked);
         await _metadata!.WriteAsync(path, new MetadataChanges { Tags = tags, AutoTags = autoTags });
         if (await _indexer.RefreshFileAsync(path) is { } updated &&
             Photos.FirstOrDefault(p => string.Equals(p.Path, path, StringComparison.OrdinalIgnoreCase)) is { } item)
@@ -324,15 +327,43 @@ public sealed partial class MainViewModel
         }
     }
 
+    private float[][]? _lookSceneVectors;
+
+    /// <summary>
+    /// What the photo shows, for suggesting looks (an old car suits Vintage), from its picture vector; null without
+    /// the tagging model or when the photo can't be looked at.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<string, double>?> LookScenesAsync(PhotoItemViewModel item)
+    {
+        if (!IsTagModelInstalled)
+            return null;
+        try
+        {
+            var picture = await PictureVectorAsync(item.Path, item.IsVideo);
+            if (_lookSceneVectors is null)
+            {
+                using var tagger = await UseTaggerAsync();
+                _lookSceneVectors = await Task.Run(() => tagger.Model.EmbedTexts(LookSuggestions.Scenes.Select(s => s.Prompt).ToList()));
+            }
+            return LookSuggestions.SceneShares(picture, _lookSceneVectors);
+        }
+        catch (Exception ex) when (ex is Microsoft.ML.OnnxRuntime.OnnxRuntimeException or IOException or InvalidDataException or
+                                   UnauthorizedAccessException or System.Runtime.InteropServices.COMException or ArgumentException)
+        {
+            App.Trace($"Looking at {item.Path} for looks failed: {ex.Message}");
+            return null;
+        }
+    }
+
     private async Task<float[]> TextVectorAsync(string text)
     {
         var prompt = MeaningSearch.Prompt(text, AutoTagLanguage);
         if (_lastQueryText == prompt && _lastQueryVector is { } kept)
             return kept;
-        if (_tagger is null)
+        if (!_tagger.IsLoaded)
             StatusText = Tr("Loading the tagging model…");
-        var tagger = await LoadTaggerAsync();
-        var vector = (await Task.Run(() => tagger.EmbedTexts([prompt])))[0];
+        using var tagger = await UseTaggerAsync();
+        var vector = (await Task.Run(() => tagger.Model.EmbedTexts([prompt])))[0];
         _lastQueryText = prompt;
         _lastQueryVector = vector;
         return vector;

@@ -2,11 +2,13 @@ using Microsoft.UI;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using PhotoGallery.App.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using PhotoGallery.App.Imaging;
 using PhotoGallery.App.ViewModels;
+using PhotoGallery.Core.Viewing;
 using Windows.Foundation;
 
 namespace PhotoGallery.App;
@@ -32,14 +34,14 @@ public sealed partial class MainWindow
     // picture changes: edits keep working on the screen-size pixels, and an edit being previewed is left alone.
     private async Task ShowSharperPhotoAsync()
     {
-        if (_viewerIndex < 0 || _viewerIndex >= _viewerItems.Count || ViewerEditBar.Visibility == Visibility.Visible)
+        if (_viewerIndex < 0 || _viewerIndex >= _viewerItems.Count || IsEditing)
             return;
         var version = _viewerLoadVersion;
         try
         {
             var pixels = await ImageLoader.DecodePixelsAsync(_viewerItems[_viewerIndex].Path, 6000);
             var source = await ImageLoader.ToImageSourceAsync(pixels);
-            if (version == _viewerLoadVersion && ViewerEditBar.Visibility != Visibility.Visible)
+            if (version == _viewerLoadVersion && !IsEditing)
                 ViewerCanvas.Source = source;
         }
         catch (Exception)
@@ -73,8 +75,22 @@ public sealed partial class MainWindow
         _viewerIdleTimer?.Start();
     }
 
-    private void SetViewerControlsOpacity(double opacity) =>
-        ViewerTopBar.Opacity = ViewerPreviousButton.Opacity = ViewerNextButton.Opacity = ViewerStrip.Opacity = opacity;
+    private void SetViewerControlsOpacity(double opacity)
+    {
+        ViewerTopBar.Opacity = ViewerPreviousButton.Opacity = ViewerNextButton.Opacity = opacity;
+        ViewerStrip.Opacity = opacity;
+    }
+
+    /// <summary>
+    /// The arrows beside the photo show only where there is a photo to go to: none back at the first photo of the
+    /// folder or album, none on at the last (Lasse 2026-12-08: there it did nothing but confuse).
+    /// </summary>
+    private void UpdateViewerArrows()
+    {
+        var count = _viewerItems.Count;
+        ViewerPreviousButton.Visibility = Filmstrip.ShowsPrevious(count, _viewerIndex) ? Visibility.Visible : Visibility.Collapsed;
+        ViewerNextButton.Visibility = Filmstrip.ShowsNext(count, _viewerIndex) ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     /// <summary>Where the tile's thumbnail is on screen, relative to the window's content.</summary>
     private Rect? TileImageBounds(PhotoItemViewModel item)
@@ -100,6 +116,24 @@ public sealed partial class MainWindow
 
     /// <summary>Fades the viewer in, with the tile's thumbnail growing to where the photo will be.</summary>
     private void StartOpenMotion(PhotoItemViewModel item, Rect? tile)
+    {
+        try
+        {
+            StartOpenMotionCore(item, tile);
+        }
+        catch (Exception e)
+        {
+            // An animation WinUI refuses must never stop the photo from opening: it just shows, without the motion.
+            App.Trace($"viewer open motion skipped: {e.Message}");
+            ++_flightVersion;
+            _flightDone = true;
+            ViewerFlyer.Visibility = Visibility.Collapsed;
+            ViewerFlyer.Source = null;
+            ViewerLayer.Opacity = ViewerCanvas.Opacity = 1;
+        }
+    }
+
+    private void StartOpenMotionCore(PhotoItemViewModel item, Rect? tile)
     {
         var version = ++_flightVersion;
         _viewerClosing = false;
@@ -178,16 +212,25 @@ public sealed partial class MainWindow
         if (ViewerFlyer.Visibility != Visibility.Visible)
             return;
         var version = _flightVersion;
-        var storyboard = new Storyboard();
-        AnimateDouble(storyboard, ViewerFlyer, "Opacity", 1, 0, 167);
-        storyboard.Completed += (_, _) =>
+        try
         {
-            if (version != _flightVersion)
-                return;
+            var storyboard = new Storyboard();
+            AnimateDouble(storyboard, ViewerFlyer, "Opacity", 1, 0, 167);
+            storyboard.Completed += (_, _) =>
+            {
+                if (version != _flightVersion)
+                    return;
+                ViewerFlyer.Visibility = Visibility.Collapsed;
+                ViewerFlyer.Source = null;
+            };
+            storyboard.Begin();
+        }
+        catch (Exception e)
+        {
+            App.Trace($"viewer reveal motion skipped: {e.Message}");
             ViewerFlyer.Visibility = Visibility.Collapsed;
             ViewerFlyer.Source = null;
-        };
-        storyboard.Begin();
+        }
     }
 
     /// <summary>Fades the viewer out, then takes it away; it no longer takes keys or clicks meanwhile.</summary>
@@ -195,6 +238,7 @@ public sealed partial class MainWindow
     {
         var version = ++_flightVersion;
         _viewerIdleTimer?.Stop();
+        DropPhotoGlide();
         ViewerFlyer.Visibility = Visibility.Collapsed;
         ViewerFlyer.Source = null;
         if (!s_animations)
@@ -205,32 +249,82 @@ public sealed partial class MainWindow
         }
         _viewerClosing = true;
         ViewerLayer.IsHitTestVisible = false;
-        var storyboard = new Storyboard();
-        AnimateDouble(storyboard, ViewerLayer, "Opacity", 1, 0, 167);
-        storyboard.Completed += (_, _) =>
+        void Gone()
         {
-            if (version != _flightVersion)
-                return;
             _viewerClosing = false;
             ViewerLayer.Visibility = Visibility.Collapsed;
             ViewerCanvas.Source = null; // kept while fading, so the photo goes with the viewer
             ViewerLayer.IsHitTestVisible = true;
-        };
-        storyboard.Begin();
+        }
+        try
+        {
+            var storyboard = new Storyboard();
+            AnimateDouble(storyboard, ViewerLayer, "Opacity", 1, 0, 167);
+            storyboard.Completed += (_, _) =>
+            {
+                if (version == _flightVersion)
+                    Gone();
+            };
+            storyboard.Begin();
+        }
+        catch (Exception e)
+        {
+            App.Trace($"viewer close motion skipped: {e.Message}");
+            ViewerLayer.Opacity = 1;
+            Gone();
+        }
     }
 
     // ---- Filmstrip ----
+
+    // The tile marked as the one on show: a ring in the accent colour, the others fade back.
+    private PhotoItemViewModel? _stripCurrent;
+
+    // The stretch of photos the strip holds (Core Filmstrip): never the whole folder or library, which made the
+    // strip so long that Windows stopped clipping it and its tiles drew over the Edit pane (Lasse 2026-12-02/08).
+    private List<PhotoItemViewModel> _stripItems = [];
+    private List<PhotoItemViewModel>? _stripSource;
+    private int _stripStart;
+
+    // Where the photo on show sits in the strip.
+    private int StripIndex => _viewerIndex - _stripStart;
 
     private void SyncViewerStrip()
     {
         _syncingStrip = true;
         try
         {
-            if (!ReferenceEquals(ViewerStrip.ItemsSource, _viewerItems))
-                ViewerStrip.ItemsSource = _viewerItems;
-            ViewerStrip.SelectedIndex = _viewerIndex;
+            var count = _viewerItems.Count;
+            var start = Filmstrip.Start(count, _viewerIndex, ReferenceEquals(_stripSource, _viewerItems) ? _stripStart : -1);
+            var length = Filmstrip.Length(count, start);
+            var same = ReferenceEquals(_stripSource, _viewerItems) && start == _stripStart && length == _stripItems.Count
+                       && ReferenceEquals(ViewerStrip.ItemsSource, _stripItems)
+                       && (length == 0 || (ReferenceEquals(_stripItems[0], _viewerItems[start])
+                                           && ReferenceEquals(_stripItems[^1], _viewerItems[start + length - 1])
+                                           && (StripIndex is < 0 || StripIndex >= length
+                                               || ReferenceEquals(_stripItems[_viewerIndex - start], _viewerItems[_viewerIndex]))));
+            if (!same)
+            {
+                _stripSource = _viewerItems;
+                _stripStart = start;
+                _stripItems = _viewerItems.GetRange(start, length);
+                ViewerStrip.ItemsSource = _stripItems;
+            }
+            ViewerStrip.SelectedIndex = StripIndex;
+            UpdateViewerArrows();
+            if (_stripCurrent is { } previous && !ReferenceEquals(previous, ViewerItem))
+                previous.IsViewerCurrent = false;
+            _stripCurrent = ViewerItem;
             if (ViewerItem is { } item)
-                ViewerStrip.ScrollIntoView(item);
+            {
+                item.IsViewerCurrent = true;
+                // A tile not built yet (far away) is brought in first; then the strip glides it to the middle. While
+                // an arrow key is held it jumps there instead: glides that never finish fell behind the photo (15.6).
+                if (ViewerStrip.ContainerFromItem(item) is null)
+                    ViewerStrip.ScrollIntoView(item);
+                var glide = ViewerPace.StripGlides(_viewerStepRapid, s_animations);
+                DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => CenterStripOn(item, glide));
+            }
         }
         finally
         {
@@ -238,12 +332,57 @@ public sealed partial class MainWindow
         }
     }
 
+    private ScrollViewer? _stripScroller;
+
+    // Keeps the photo on show in the middle of the filmstrip, so the photos before and after it are both in view;
+    // at the start and end of the folder the strip simply stops (the scroll viewer clamps the offset).
+    private void CenterStripOn(PhotoItemViewModel item, bool glide = true)
+    {
+        if (!ReferenceEquals(ViewerItem, item))
+            return;
+        if (StripCentreOffset() is { } offset && _stripScroller is { } scroller && Math.Abs(offset - scroller.HorizontalOffset) > 0.5)
+            scroller.ChangeView(offset, null, null, disableAnimation: !glide || !s_animations);
+    }
+
+    // Where the strip would scroll to have the photo on show in the middle (null: it can't tell yet).
+    private double? StripCentreOffset()
+    {
+        _stripScroller ??= Descendants(ViewerStrip).OfType<ScrollViewer>().FirstOrDefault();
+        if (ViewerItem is not { } item || _stripScroller is not { ViewportWidth: > 0 } scroller
+            || ViewerStrip.ContainerFromItem(item) is not FrameworkElement { ActualWidth: > 0 } tile)
+            return null;
+        var left = tile.TransformToVisual(scroller).TransformPoint(new Point(0, 0)).X;
+        var offset = scroller.HorizontalOffset + left + tile.ActualWidth / 2 - scroller.ViewportWidth / 2;
+        return Math.Clamp(offset, 0, scroller.ScrollableWidth);
+    }
+
+    /// <summary>
+    /// Puts the photo on show in the middle of the strip straight away, for a pane that slides beside the viewer
+    /// (MainWindow.PhotoGlide.cs); returns how far the strip scrolls.
+    /// </summary>
+    private double CentreStripNow()
+    {
+        if (StripCentreOffset() is not { } offset || _stripScroller is not { } scroller)
+            return 0;
+        var shift = offset - scroller.HorizontalOffset;
+        if (Math.Abs(shift) <= 0.5)
+            return 0;
+        scroller.ChangeView(offset, null, null, true);
+        return shift;
+    }
+
+    // When the viewer opens or the window is resized, the photo on show goes back to the middle.
+    private void ViewerStrip_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (ViewerItem is { } item)
+            DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => CenterStripOn(item));
+    }
+
     private void ViewerStrip_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_syncingStrip || ViewerStrip.SelectedIndex < 0 || ViewerStrip.SelectedIndex == _viewerIndex)
+        if (_syncingStrip || ViewerStrip.SelectedIndex < 0 || ViewerStrip.SelectedIndex == StripIndex)
             return;
-        _viewerIndex = ViewerStrip.SelectedIndex;
-        _ = ShowViewerImageAsync();
+        _ = GoToViewerPhotoAsync(_stripStart + ViewerStrip.SelectedIndex);
     }
 
     // ---- Details or map beside the viewer ----
@@ -257,7 +396,7 @@ public sealed partial class MainWindow
 
     private void ToggleViewerDetails()
     {
-        if (!_viewerFolded && !ViewerMapBeside)
+        if (RightSide() == RightPane.Info)
         {
             _viewerFolded = true;
             ApplyChrome();
@@ -266,14 +405,18 @@ public sealed partial class MainWindow
             _ = SetViewerPaneAsync(SidePane.Info);
     }
 
-    private void ToggleViewerMap() =>
-        _ = SetViewerPaneAsync(!_viewerFolded && _viewerPane == SidePane.Map ? SidePane.Info : SidePane.Map);
+    private void ToggleViewerMap()
+    {
+        if (PaneUsable(SidePane.Map))
+            _ = SetViewerPaneAsync(!_viewerFolded && _viewerPane == SidePane.Map ? SidePane.Info : SidePane.Map);
+    }
 
     private async Task SetViewerPaneAsync(SidePane pane)
     {
         _viewerPane = pane;
         _viewerFolded = false;
         ApplyChrome();
+        UpdateEditPane();
         await StartViewerMapAsync();
     }
 
@@ -293,15 +436,32 @@ public sealed partial class MainWindow
     private void PlaceInfoBesideViewer(bool beside)
     {
         Grid.SetColumnSpan(ViewerLayer, beside ? 3 : 5);
-        foreach (var pane in new FrameworkElement[] { InfoSplitter, InfoPane, MapSplitter, MapView, SidePaneHeader, SideRail })
+        foreach (var pane in new FrameworkElement[] { InfoSplitter, InfoPane, EditPane, MapSplitter, MapView, SidePaneHeader, SideRail })
         {
             Grid.SetRow(pane, beside ? 1 : 3);
             Grid.SetRowSpan(pane, beside ? 3 : 1);
         }
-        // No background of its own: it shows the window's, like the normal pane. A looked-up brush came out
-        // light in dark mode (white text on a light pane).
+        // No colour of its own: it shows the window's, like the normal pane. A looked-up brush came out
+        // light in dark mode (white text on a light pane). Transparent rather than none, so the mouse wheel
+        // still scrolls the Info pane over the gaps between its controls.
         InfoPane.Background = null;
+        EditPane.Background = null;
+        WheelChain.KeepHitTestable(InfoPane);
     }
+
+    /// <summary>
+    /// Nothing in the viewer may draw past its own edges onto the pane beside it: the photo and the strip's tiles glide
+    /// on the GPU from where they were before the pane came, so the viewer is cut off at its edges. (The filmstrip over
+    /// the Edit pane's Save and Undo, Lasse 2026-12-02/08, was something else: a strip of the whole library, too long
+    /// for Windows to clip at all; see Core Filmstrip.)
+    /// </summary>
+    private void ViewerLayer_SizeChanged(object sender, SizeChangedEventArgs e) => ClipViewerLayer();
+
+    private void ClipViewerLayer() =>
+        ViewerLayer.Clip = new RectangleGeometry
+        {
+            Rect = new Windows.Foundation.Rect(0, 0, Math.Max(0, ViewerLayer.ActualWidth), Math.Max(0, ViewerLayer.ActualHeight)),
+        };
 
     // ---- Lights out ----
 

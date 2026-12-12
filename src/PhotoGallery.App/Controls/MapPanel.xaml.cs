@@ -31,9 +31,9 @@ public sealed partial class MapPanel : UserControl
     public MapPanel()
     {
         InitializeComponent();
-        EstimateIcon.Data = AppIcons.Geometry(AppIcons.EstimatePlace);
+        EstimateItem.Icon = new PathIcon { Data = AppIcons.Geometry(AppIcons.EstimatePlace) };
         AssignIcon.Data = AppIcons.Geometry(AppIcons.AssignPlace);
-        RemoveIcon.Data = AppIcons.Geometry(AppIcons.RemovePlace);
+        RemoveItem.Icon = new PathIcon { Data = AppIcons.Geometry(AppIcons.RemovePlace) };
         // A new palette or light/dark re-reads the theme brushes; the map's controls follow.
         ActualThemeChanged += (_, _) => SendStyle();
     }
@@ -50,6 +50,7 @@ public sealed partial class MapPanel : UserControl
             ["type"] = "style",
             ["accent"] = Hex(accent.Color),
             ["onAccent"] = Hex(onAccent),
+            ["dark"] = ActualTheme == ElementTheme.Dark,
         }.ToJsonString());
     }
 
@@ -66,6 +67,9 @@ public sealed partial class MapPanel : UserControl
     private List<(PhotoItemViewModel Item, GeoPosition Position)>? _estimates;
     private bool _pinIsEstimate;
     private int _estimateRun;
+
+    /// <summary>Raised when the user turns the direction arrow of the one selected photo (G-5): degrees clockwise from north.</summary>
+    public event Func<PhotoItemViewModel, double, Task>? DirectionRequested;
 
     /// <summary>Raised when the user removes the location from the selected photos.</summary>
     public event Func<IReadOnlyList<PhotoItemViewModel>, Task>? RemoveRequested;
@@ -89,6 +93,9 @@ public sealed partial class MapPanel : UserControl
                 HostName, Path.Combine(AppContext.BaseDirectory, "Assets"), CoreWebView2HostResourceAccessKind.Allow);
             Web.CoreWebView2.Settings.AreDevToolsEnabled = false;
             Web.CoreWebView2.Settings.IsStatusBarEnabled = false;
+            // The browser's own right-click menu ("Save image", "Download image" of a map tile…) only in the search box,
+            // for cut, copy and paste; elsewhere the map is the app's (Lasse 2026-11-07).
+            Web.CoreWebView2.ContextMenuRequested += (_, e) => e.Handled = !e.ContextMenuTarget.IsEditable;
             Web.WebMessageReceived += Web_WebMessageReceived;
             // The map’s labels follow the app’s language (see map.html). Strings.Language in full: a bare "Language"
             // here is the control’s own XAML language, which is Windows’ language.
@@ -140,6 +147,7 @@ public sealed partial class MapPanel : UserControl
             SetPin(own, tellMap: true);
             _pinIsEstimate = false;
         }
+        ShowDirection();
         // Photos without GPS and no pin of the user's: suggest where they were (G-3).
         if (CanPlacePhotos && selection.Count > 0 && selection.All(p => p.Photo.Location is null) && (_pin is null || _pinIsEstimate))
             _ = EstimateAsync(auto: true);
@@ -148,27 +156,85 @@ public sealed partial class MapPanel : UserControl
         UpdateButtons();
     }
 
-    /// <summary>
-    /// Draws a thin line under the photo dots (G-4): a recorded GPS track, or with <paramref name="isRoute"/> the
-    /// geotagged photos joined in time order. An empty list takes the line away; <paramref name="fit"/> zooms to it.
-    /// A <paramref name="label"/> marks the line as the leg an estimate lies on: drawn stronger, with that legend.
-    /// </summary>
-    public void ShowTrack(IReadOnlyList<GeoPosition> line, bool isRoute, bool fit = false, string? label = null)
+    // The direction arrow (G-5) of the one selected photo with a position; none for several photos or a video.
+    private void ShowDirection()
     {
-        var points = new JsonArray();
-        // A long Timeline export can have tens of thousands of points in a day; every few is plenty for a line.
-        var step = Math.Max(1, line.Count / 5000);
-        for (var i = 0; i < line.Count; i += step)
-            points.Add(new JsonArray(Math.Round(line[i].Latitude, 6), Math.Round(line[i].Longitude, 6)));
-        if (line.Count > 0 && (line.Count - 1) % step != 0)
-            points.Add(new JsonArray(Math.Round(line[^1].Latitude, 6), Math.Round(line[^1].Longitude, 6)));
-        Post(new JsonObject { ["type"] = "track", ["points"] = points, ["route"] = isRoute, ["fit"] = fit, ["label"] = label });
+        if (_selection is [{ Photo.Location: { } at, IsVideo: false } one])
+            Post(new JsonObject { ["type"] = "direction", ["lat"] = at.Latitude, ["lon"] = at.Longitude, ["deg"] = one.Photo.Direction });
+        else
+            Post(new JsonObject { ["type"] = "direction", ["lat"] = null });
     }
 
-    /// <summary>Raised by the "GPS tracks…" link under the map.</summary>
-    public event Action? TracksRequested;
+    /// <summary>
+    /// Draws thin lines under the photo dots (G-4): recorded GPS tracks, one line each, or with <paramref name="isRoute"/>
+    /// the geotagged photos joined in time order. No lines take them away; <paramref name="fit"/> zooms to them.
+    /// A <paramref name="label"/> marks the line as the leg an estimate lies on: drawn stronger, with that legend.
+    /// </summary>
+    public void ShowTrack(IReadOnlyList<IReadOnlyList<GeoPosition>> lines, bool isRoute, bool fit = false, string? label = null)
+    {
+        var all = new JsonArray();
+        // A long Timeline export can have tens of thousands of points in a day; every few is plenty for a line.
+        var step = Math.Max(1, lines.Sum(l => l.Count) / 5000);
+        foreach (var line in lines)
+        {
+            var points = new JsonArray();
+            for (var i = 0; i < line.Count; i += step)
+                points.Add(new JsonArray(Math.Round(line[i].Latitude, 6), Math.Round(line[i].Longitude, 6)));
+            if (line.Count > 0 && (line.Count - 1) % step != 0)
+                points.Add(new JsonArray(Math.Round(line[^1].Latitude, 6), Math.Round(line[^1].Longitude, 6)));
+            if (points.Count >= 2)
+                all.Add(points);
+        }
+        Post(new JsonObject { ["type"] = "track", ["lines"] = all, ["route"] = isRoute, ["fit"] = fit, ["label"] = label });
+    }
 
-    private void Tracks_Click(object sender, RoutedEventArgs e) => TracksRequested?.Invoke();
+    /// <summary>Tracks in the Map options menu below the map: whether tracks are drawn.</summary>
+    public bool TracksOn { get; private set; } = true;
+
+    /// <summary>Raised when Tracks in the Map options menu is turned on or off.</summary>
+    public event Action? TracksToggled;
+
+    // The Map options menu: the page keeps the choices (and remembers them) and tells back what it shows.
+    private void MapMode_Click(object sender, RoutedEventArgs e)
+    {
+        _satellite = sender == SatelliteButton;
+        ShowMode();
+        Post(new JsonObject { ["type"] = "layers", ["mode"] = _satellite ? "satellite" : "map" });
+    }
+
+    private bool _satellite;
+
+    private void ModeButton_SizeChanged(object sender, SizeChangedEventArgs e) => ShowMode();
+
+    /// <summary>Slides the pill's thumb under Map or Satellite, as the Details | Map | Edit switch does.</summary>
+    private void ShowMode()
+    {
+        var on = _satellite ? SatelliteButton : StreetMapButton;
+        ModeThumb.Width = on.ActualWidth;
+        ModeThumb.Translation = new System.Numerics.Vector3(_satellite ? (float)StreetMapButton.ActualWidth : 0, 0, 0);
+        // Two texts each, faded: the one on the accent thumb and the plain one keep their theme colours.
+        StreetMapTextOn.Opacity = SatelliteTextOff.Opacity = _satellite ? 0 : 1;
+        StreetMapTextOff.Opacity = SatelliteTextOn.Opacity = _satellite ? 1 : 0;
+    }
+
+    private void MapLayer_Click(object sender, RoutedEventArgs e) =>
+        Post(new JsonObject { ["type"] = "layers", ["labels"] = LabelsItem.IsChecked, ["tracks"] = TracksItem.IsChecked });
+
+    private void ShowLayers(JsonNode message)
+    {
+        _satellite = message["mode"]?.GetValue<string>() == "satellite";
+        ShowMode();
+        LabelsItem.IsChecked = message["labels"]?.GetValue<bool>() != false;
+        // Without the vector map (no WebGL, or offline) the plain map has its names baked in.
+        LabelsItem.IsEnabled = message["canLabel"]?.GetValue<bool>() == true;
+        var on = message["tracks"]?.GetValue<bool>() != false;
+        TracksItem.IsChecked = on;
+        if (on != TracksOn)
+        {
+            TracksOn = on;
+            TracksToggled?.Invoke();
+        }
+    }
 
     /// <summary>Raised when the picture or Open in a photo's bubble on the whole-library map is clicked.</summary>
     public event Action<string>? PhotoOpened;
@@ -222,36 +288,192 @@ public sealed partial class MapPanel : UserControl
         set
         {
             AssignRow.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+            PlaceTopControls();
+            SendInsets(animate: IsLoaded);
             Post(new JsonObject { ["type"] = "placing", ["on"] = value });
             if (!value)
                 SetPin(null, tellMap: false);
         }
     }
 
-    private void AssignRow_SizeChanged(object sender, SizeChangedEventArgs e)
+    private static readonly bool s_animations = new Windows.UI.ViewManagement.UISettings().AnimationsEnabled;
+    // One length and one curve for every part of a move (the map's edge, the app's controls, the page's controls), easing in
+    // and out, so nothing races ahead or lands with a jolt (Lasse 2026-11-07: "smooth all the way").
+    public const int MorphMs = 300;
+
+    // The clip lives on the inner grid's visual: taking the control's own visual would stop the window sliding it
+    // with Translation (WinUI forbids TranslationTransition on an element whose visual is in use).
+    private Microsoft.UI.Composition.InsetClip? _clip;
+    private double _leftInset, _clipTop;
+
+    /// <summary>
+    /// Hides the map's left and top edges from (<paramref name="fromLeft"/>, <paramref name="fromTop"/>) pixels and slides
+    /// them to (<paramref name="toLeft"/>, <paramref name="toTop"/>), then calls <paramref name="done"/>. The page's own
+    /// controls (zoom, search, legend) ride along with the edges; the app's controls are placed for the end.
+    /// </summary>
+    public void ClipInsets(float fromLeft, float fromTop, float toLeft, float toTop, Action done)
     {
-        if (e.NewSize.Width != e.PreviousSize.Width)
-            FitButtons();
+        var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(Surface);
+        var compositor = visual.Compositor;
+        _clip = compositor.CreateInsetClip(fromLeft, fromTop, 0, 0);
+        visual.Clip = _clip;
+        if (fromLeft > 0 || fromTop > 0)
+        {
+            _leftInset = fromLeft;
+            _clipTop = fromTop;
+            SendInsets();
+        }
+        _leftInset = toLeft;
+        _clipTop = toTop;
+        PlaceTopControls();
+        SendInsets(animate: true);
+        var easing = compositor.CreateCubicBezierEasingFunction(new(0.4f, 0f), new(0.2f, 1f));
+        Microsoft.UI.Composition.ScalarKeyFrameAnimation Slide(float from, float to)
+        {
+            var slide = compositor.CreateScalarKeyFrameAnimation();
+            slide.InsertKeyFrame(0f, from);
+            slide.InsertKeyFrame(1f, to, easing);
+            slide.Duration = TimeSpan.FromMilliseconds(MorphMs);
+            return slide;
+        }
+        var batch = compositor.CreateScopedBatch(Microsoft.UI.Composition.CompositionBatchTypes.Animation);
+        _clip.StartAnimation(nameof(_clip.LeftInset), Slide(fromLeft, toLeft));
+        _clip.StartAnimation(nameof(_clip.TopInset), Slide(fromTop, toTop));
+        batch.End();
+        var mine = _clip;
+        batch.Completed += (_, _) =>
+        {
+            if (_clip == mine) // not replaced or cleared by a newer move
+                done();
+        };
+    }
+
+    /// <summary>Shows the whole map again after <see cref="ClipInsets"/>.</summary>
+    public void ClearClip()
+    {
+        if (_clip is null)
+            return;
+        _clip = null;
+        Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(Surface).Clip = null;
+        _leftInset = 0;
+        _clipTop = 0;
+        PlaceTopControls();
+        SendInsets();
+    }
+
+    /// <summary>The next time the map changes size, the page keeps what is in its bottom right corner where it is.</summary>
+    public void AnchorNextResize() => Post(new JsonObject { ["type"] = "anchor" });
+
+    /// <summary>
+    /// A move between the side pane and the Map page has ended: if it left a selected photo out of sight, the map
+    /// brings the selection back into view (Lasse 2026-11-08); otherwise it stays where it is.
+    /// </summary>
+    public void Settle() => Post(new JsonObject { ["type"] = "settle" });
+
+    /// <summary>Where the app's floating controls are on screen now (null: hidden), for <see cref="MorphControlsFrom"/>.</summary>
+    public (Windows.Foundation.Point? Top, Windows.Foundation.Point? Assign) CaptureControls()
+    {
+        static Windows.Foundation.Point? At(FrameworkElement e) =>
+            e.Visibility == Visibility.Visible && e.ActualWidth > 0 ? e.TransformToVisual(null).TransformPoint(default) : null;
+        return (At(TopControls), At(AssignRow));
     }
 
     /// <summary>
-    /// Keeps the buttons on one line: when they don't fit, Estimate and then Remove location show only their icons
-    /// (their tooltips still say what they do). Wrapping put Remove location below the window (Lasse, 2026-10-31).
+    /// Like PowerPoint's Morph (Lasse 2026-11-07): the controls glide from where they were (laid out anew by the caller)
+    /// to where they are now; the Assign bar, if it just appeared, rises from the map's bottom edge.
     /// </summary>
-    private void FitButtons()
+    public void MorphControlsFrom((Windows.Foundation.Point? Top, Windows.Foundation.Point? Assign) was)
     {
-        var width = AssignRow.ActualWidth;
-        if (width <= 0)
+        var now = CaptureControls();
+        if (was.Top is { } t0 && now.Top is { } t1)
+            Morph(TopControls, (float)(t0.X - t1.X), (float)(t0.Y - t1.Y));
+        if (was.Assign is { } a0 && now.Assign is { } a1)
+            Morph(AssignRow, (float)(a0.X - a1.X), (float)(a0.Y - a1.Y));
+        else if (was.Assign is null && now.Assign is not null)
+            Morph(AssignRow, 0, (float)AssignRow.ActualHeight + 20);
+    }
+
+    private static void Morph(UIElement element, float dx, float dy)
+    {
+        if (!s_animations || (Math.Abs(dx) < 1 && Math.Abs(dy) < 1))
             return;
-        foreach (var label in new[] { EstimateLabel, RemoveLabel })
-            label.Visibility = Visibility.Visible;
-        foreach (var label in new[] { EstimateLabel, RemoveLabel })
+        element.TranslationTransition = null;
+        element.Translation = new System.Numerics.Vector3(dx, dy, 0);
+        element.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
-            AssignButtons.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-            if (AssignButtons.DesiredSize.Width <= width)
-                break;
-            label.Visibility = Visibility.Collapsed;
+            element.TranslationTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(MorphMs) };
+            element.Translation = System.Numerics.Vector3.Zero;
+        });
+    }
+
+    private double _topInset;
+
+    /// <summary>How much of the map's top the side pane's switch covers: the map's own controls start below it (and glide there).</summary>
+    public double TopInset
+    {
+        get => _topInset;
+        set
+        {
+            if (_topInset == value)
+                return;
+            _topInset = value;
+            PlaceTopControls();
+            SendInsets(animate: IsLoaded);
         }
+    }
+
+    // Over the whole library the page has no search box of its own (the app's is used), so the pill moves up.
+    // While the map's top edge is clipped away (growing or shrinking) the controls sit below where that edge ends up.
+    private void PlaceTopControls() =>
+        TopControls.Margin = new Thickness(0, _topInset + _clipTop + (CanPlacePhotos ? 56 : 10), 10, 0);
+
+    private void AssignRow_SizeChanged(object sender, SizeChangedEventArgs e) => SendInsets();
+
+    /// <summary>Tells the page how much of the map's top and bottom the floating controls cover, to keep its own clear of them.</summary>
+    private void SendInsets(bool animate = false) =>
+        Post(new JsonObject
+        {
+            ["type"] = "insets",
+            ["top"] = Math.Round(_topInset + _clipTop),
+            ["left"] = Math.Round(_leftInset),
+            ["bottom"] = AssignRow.Visibility == Visibility.Visible ? Math.Round(AssignRow.ActualHeight + 10) : 0,
+            ["animate"] = animate && s_animations,
+        });
+
+    /// <summary>
+    /// Right-click on the pin: the same actions as the bar below, in the app's own menu at the pointer.
+    /// </summary>
+    private void ShowPinMenu(double x, double y)
+    {
+        if (!CanPlacePhotos)
+            return;
+        var menu = new MenuFlyout();
+        var assign = new MenuFlyoutItem
+        {
+            Text = AssignText.Text,
+            Icon = new PathIcon { Data = AppIcons.Geometry(AppIcons.AssignPlace) },
+            IsEnabled = AssignButton.IsEnabled,
+        };
+        assign.Click += Assign_Click;
+        var estimate = new MenuFlyoutItem
+        {
+            Text = Tr("Estimate from photos before and after"),
+            Icon = new PathIcon { Data = AppIcons.Geometry(AppIcons.EstimatePlace) },
+            IsEnabled = EstimateItem.IsEnabled,
+        };
+        estimate.Click += Estimate_Click;
+        var remove = new MenuFlyoutItem
+        {
+            Text = Tr("Remove location"),
+            Icon = new PathIcon { Data = AppIcons.Geometry(AppIcons.RemovePlace) },
+            IsEnabled = RemoveItem.IsEnabled,
+        };
+        remove.Click += Remove_Click;
+        menu.Items.Add(assign);
+        menu.Items.Add(estimate);
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(remove);
+        menu.ShowAt(Web, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = new Windows.Foundation.Point(x, y) });
     }
 
     private void UpdateButtons()
@@ -269,9 +491,8 @@ public sealed partial class MapPanel : UserControl
             AssignButton.IsEnabled = true;
             AssignText.Text = Tr("Assign estimates to {0:N0} photos", each.Count);
         }
-        EstimateButton.IsEnabled = _selection.Any(p => p.Photo.Location is null && p.Photo.DateTaken is not null) && Estimator is not null;
-        RemoveButton.IsEnabled = _selection.Any(p => p.Photo.Location is not null);
-        FitButtons(); // the Assign text changes with the selection
+        EstimateItem.IsEnabled = _selection.Any(p => p.Photo.Location is null && p.Photo.DateTaken is not null) && Estimator is not null;
+        RemoveItem.IsEnabled = _selection.Any(p => p.Photo.Location is not null);
     }
 
     private void Post(JsonObject message)
@@ -310,10 +531,6 @@ public sealed partial class MapPanel : UserControl
                     ["open"] = Tr("Open"),
                     ["show"] = Tr("Show in library"),
                     ["of"] = Tr("{0} of {1}"),
-                    ["estimate"] = Tr("Estimate from photos before and after"),
-                    ["map"] = Tr("Map"),
-                    ["satellite"] = Tr("Satellite"),
-                    ["labels"] = Tr("Labels"),
                     ["find"] = Tr("Find"),
                     ["placeholder"] = Tr("Find a place, e.g. Tortuguero"),
                     ["searching"] = Tr("Searching…"),
@@ -325,6 +542,10 @@ public sealed partial class MapPanel : UserControl
                     ["routeLine"] = Tr("Your geotagged photos in the order taken"),
                     ["zoomIn"] = Tr("Zoom in"),
                     ["zoomOut"] = Tr("Zoom out"),
+                    ["showSelected"] = Tr("Show the selected photos"),
+                    ["showAll"] = Tr("Show all photos"),
+                    ["direction"] = Tr("Which way the camera looked. Drag to turn it."),
+                    ["setDirection"] = Tr("Drag to set which way the camera looked."),
                 }.ToJsonString());
                 SendStyle();
                 foreach (var json in _pending)
@@ -337,8 +558,11 @@ public sealed partial class MapPanel : UserControl
                 ClearEstimates();
                 SetPin(position.IsValid ? position : Wrapped(position), tellMap: false);
                 break;
-            case "estimate":
-                _ = EstimateAsync(auto: false);
+            case "layers":
+                ShowLayers(message);
+                break;
+            case "pinmenu":
+                ShowPinMenu(message["x"]?.GetValue<double>() ?? 0, message["y"]?.GetValue<double>() ?? 0);
                 break;
             case "select":
                 var path = message["path"]!.GetValue<string>();
@@ -353,6 +577,10 @@ public sealed partial class MapPanel : UserControl
             case "show":
                 if (message["path"]?.GetValue<string>() is { } shown)
                     PhotoShown?.Invoke(shown);
+                break;
+            case "direction":
+                if (_selection is [var turned] && message["deg"]?.GetValue<double>() is { } degrees && DirectionRequested is { } turn)
+                    _ = turn(turned, degrees);
                 break;
             case "places":
                 PlacesFound?.Invoke(message["q"]?.GetValue<string>() ?? "",

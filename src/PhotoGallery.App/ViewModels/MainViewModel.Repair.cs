@@ -59,6 +59,11 @@ public sealed partial class MainViewModel
     {
         _settings.UpscaleOnProcessorOnly = processorOnly;
         _settings.Save(SettingsPath);
+        if (processorOnly)
+            return;
+        // The graphics card may be tried again.
+        DenoiseGuard.Forget();
+        DeblurGuard.Forget();
     }
 
     public static bool IsUpscaleModelInstalled(UpscaleQuality quality) =>
@@ -90,7 +95,7 @@ public sealed partial class MainViewModel
             {
                 try
                 {
-                    return File.Exists(path) && FileCheck.Check(path) == FileHealth.Whole;
+                    return File.Exists(path) && FileCheck.PictureIsWhole(FileCheck.Check(path));
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
@@ -108,7 +113,10 @@ public sealed partial class MainViewModel
         try
         {
             // Checked afresh, and kept in the index so the filters and the bottom bar agree with the wizard.
-            var health = await NoteHealthAsync(item.Path);
+            // Broken details found by a refused save (in any format) stay noted until ExifTool reads the file fine.
+            var before = await Task.Run(() => _index.GetHealth(item.Path));
+            var health = await NoteHealthAsync(item.Path, brokenDetails: before == FileHealth.BrokenDetails);
+            health = await ConfirmBrokenDetailsAsync(item.Path, health);
             DecodedImage? image = null;
             try
             {
@@ -256,7 +264,7 @@ public sealed partial class MainViewModel
             {
                 await Task.Run(() => FileMend.Mend(path));
                 await AfterFileReplacedAsync(item, path, path);
-                Inform(Tr("Mended {0}. The file as it was is in the hidden .originals folder.", item.FileName));
+                Inform(Tr("Mended {0}.", item.FileName));
                 return true;
             }
             // A JPEG stays a JPEG; formats the app can't write are saved as JPEG.
@@ -268,7 +276,7 @@ public sealed partial class MainViewModel
                                                            target => ImageEncoder.EncodeAsync(image, target), repaired.Kept,
                                                            metadataFrom: repaired.MetadataFrom);
             await AfterFileReplacedAsync(item, path, newPath);
-            Inform(Tr("Repaired {0}. The damaged file is in the hidden .originals folder.", item.FileName));
+            Inform(Tr("Repaired {0}.", item.FileName));
             return true;
         }
         catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException or NotSupportedException or System.Runtime.InteropServices.COMException)

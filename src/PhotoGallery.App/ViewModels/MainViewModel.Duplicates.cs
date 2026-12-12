@@ -24,35 +24,58 @@ public sealed partial class MainViewModel
             Warn(Tr("Already looking for duplicates."));
             return null;
         }
+        if (IsBusy)
+        {
+            Warn(Tr("The app is still busy. Try again when it has finished."));
+            return null;
+        }
+        // Work the user asked for: the title bar spells out how far it has got, with Stop in its details.
         _findingDuplicates = true;
+        IsBusy = true;
+        StatusText = Tr("Looking for duplicates…");
         try
         {
             var photos = await Task.Run(() => _index.Search(new PhotoQuery { Folder = folder }).ToList());
             var known = await Task.Run(_index.GetPictureHashes);
-            var fresh = new List<(string, ulong?)>();
-            var done = 0;
-            var lastShown = DateTime.MinValue;
+            var looks = await Task.Run(_index.GetPictureLooks);
 
-            ulong? Hash(IndexedPhoto photo)
+            // Photos new or changed since their fingerprint: the slow part, one photo at a time, saved as it goes
+            // so a stop or a crash keeps what is done.
+            var todo = photos.Where(p => !known.ContainsKey(p.Path)).Select(p => p.Path)
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var fresh = new List<(string, ulong?, ulong?)>();
+            var taken = 0;
+            async Task SaveFreshAsync()
             {
-                if (known.TryGetValue(photo.Path, out var saved))
-                    return saved;
-                var hash = HashOf(photo.Path);
-                lock (fresh)
-                    fresh.Add((photo.Path, hash));
-                return hash;
+                if (fresh.Count == 0)
+                    return;
+                var batch = fresh.ToList();
+                fresh.Clear();
+                await ForgetChangedPicturesAsync(await Task.Run(() => _index.SavePictureHashes(batch)));
             }
-            var progress = new Progress<int>(n =>
+            foreach (var path in todo)
             {
-                done = n;
-                if (DateTime.UtcNow - lastShown > TimeSpan.FromMilliseconds(300) && !IsBusy)
+                if (_stopRequested)
                 {
-                    lastShown = DateTime.UtcNow;
-                    StatusText = Tr("Looking for duplicates: {0:N0} of {1:N0} photos…", n, photos.Count);
+                    await SaveFreshAsync();
+                    Inform(Tr("Stopped looking for duplicates. The next search goes on where this one stopped."));
+                    return null;
                 }
-            });
-            var groups = await Task.Run(() => DuplicateFinder.Find(photos, Hash, progress: progress));
-            await ForgetChangedPicturesAsync(await Task.Run(() => _index.SavePictureHashes(fresh)));
+                StatusText = ProgressLabel.Of(Tr("Fingerprinting photos to find duplicates"), taken + 1, todo.Count);
+                var (hash, look) = await Task.Run(() => HashOf(path));
+                known[path] = hash;
+                if (look is { } l)
+                    looks[path] = l;
+                fresh.Add((path, hash, look));
+                taken++;
+                if (fresh.Count >= 50)
+                    await SaveFreshAsync();
+            }
+            await SaveFreshAsync();
+
+            StatusText = Tr("Comparing {0}…", PhotoCount(photos.Count));
+            var groups = await Task.Run(() => DuplicateFinder.Find(photos, p => known.GetValueOrDefault(p.Path),
+                                                                    look: p => looks.TryGetValue(p.Path, out var l) ? l : null));
             var kept = await Task.Run(_index.GetKeptDuplicates);
             groups.RemoveAll(g => kept.Contains(g.Key));
             if (folder is null)
@@ -64,8 +87,8 @@ public sealed partial class MainViewModel
         finally
         {
             _findingDuplicates = false;
-            if (!IsBusy)
-                StatusText = _countText;
+            IsBusy = false;
+            StatusText = _countText;
         }
     }
 
@@ -93,7 +116,7 @@ public sealed partial class MainViewModel
         StartBackgroundJobsSoon();
     }
 
-    private static ulong? HashOf(string path)
+    private static (ulong? Hash, ulong? Look) HashOf(string path)
     {
         foreach (var decode in new Func<Task<DecodedImage>>[]
                  {
@@ -104,13 +127,14 @@ public sealed partial class MainViewModel
             try
             {
                 var image = decode().GetAwaiter().GetResult();
-                return PictureHash.FromPixels(image.Pixels, image.Width, image.Height);
+                return (PictureHash.FromPixels(image.Pixels, image.Width, image.Height),
+                        PictureHash.LookFromPixels(image.Pixels, image.Width, image.Height));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or System.Runtime.InteropServices.COMException)
             {
             }
         }
-        return null;
+        return (null, null);
     }
 
     private int _duplicateCount;
@@ -166,7 +190,10 @@ public sealed partial class MainViewModel
         if (on)
             _ = FindDuplicatesInBackgroundAsync();
         else
+        {
             ShowDuplicateCounts([]);
+            _duplicatesCounted = false; // counted again when turned back on
+        }
     }
 
     /// <summary>
@@ -192,12 +219,14 @@ public sealed partial class MainViewModel
                     .Where(p => !unreadable.Contains(p)).Take(Batch).ToList();
                 if (todo.Count == 0)
                     break;
-                var fresh = new List<(string, ulong?)>();
+                var progress = await Task.Run(_index.GetPictureHashProgress);
+                var fresh = new List<(string, ulong?, ulong?)>();
+                var n = 0;
                 foreach (var path in todo)
                 {
-                    ShowBackground("hashes", Tr("Fingerprinting photos to find duplicates…"));
-                    while (IsBusy || _findingDuplicates)
-                        await Task.Delay(2000);
+                    ShowBackground("hashes", ProgressLabel.Of(Tr("Fingerprinting photos to find duplicates"), progress.Done + ++n, progress.Total));
+                    // One photo at a time among all the background jobs, and only while the user isn't busy (BackgroundTurnAsync).
+                    using var turn = await BackgroundTurnAsync(() => _findingDuplicates);
                     if (!Fingerprinting)
                         return;
                     if (!File.Exists(path))
@@ -205,7 +234,8 @@ public sealed partial class MainViewModel
                         unreadable.Add(path); // gone: the next check of the folders removes it
                         continue;
                     }
-                    fresh.Add((path, await Task.Run(() => HashOf(path))));
+                    var (hash, look) = await Task.Run(() => HashOf(path));
+                    fresh.Add((path, hash, look));
                 }
                 await ForgetChangedPicturesAsync(await Task.Run(() => _index.SavePictureHashes(fresh)));
                 taken += fresh.Count;
@@ -214,11 +244,17 @@ public sealed partial class MainViewModel
             // come back here, or with the next search).
             if (taken > 0 && StackSimilarShots && AllShown.Count > 1)
                 _ = RestackAsync(_searchVersion, AllShown.ToList());
+            // Every photo has its fingerprint now: the progress goes (it used to stay at "x of x" while the
+            // duplicates were counted, which looked like a job with nothing left that never ended).
+            ShowBackground("hashes", null);
             if (!_settings.FindDuplicatesAutomatically)
                 return;
+            // Counting reads the whole library and compares every photo with every other, so only when there are new
+            // fingerprints (or no count yet), not on every 15-minute round with nothing new.
+            if (taken == 0 && _duplicatesCounted)
+                return;
 
-            while (IsBusy || _findingDuplicates)
-                await Task.Delay(2000);
+            (await BackgroundTurnAsync(() => _findingDuplicates)).Dispose();
             var before = _duplicateCount;
             await CountDuplicatesAsync();
             if (_duplicateCount > before)
@@ -241,10 +277,15 @@ public sealed partial class MainViewModel
     {
         var photos = await Task.Run(() => _index.Search(new PhotoQuery()).ToList());
         var known = await Task.Run(_index.GetPictureHashes);
+        var looks = await Task.Run(_index.GetPictureLooks);
         var kept = await Task.Run(_index.GetKeptDuplicates);
-        var groups = await Task.Run(() => DuplicateFinder.Find(photos, p => known.GetValueOrDefault(p.Path)));
+        var groups = await Task.Run(() => DuplicateFinder.Find(photos, p => known.GetValueOrDefault(p.Path),
+                                                                look: p => looks.TryGetValue(p.Path, out var l) ? l : null));
         ShowDuplicateCounts(groups.Where(g => !kept.Contains(g.Key)).ToList());
+        _duplicatesCounted = true;
     }
+
+    private bool _duplicatesCounted;
 
     /// <summary>The banner's "Go through them": the window opens the review of the whole library.</summary>
     public event Action? ReviewDuplicatesRequested;
@@ -253,12 +294,13 @@ public sealed partial class MainViewModel
     public Task KeepAllAsync(DuplicateGroup group) => Task.Run(() => _index.KeepDuplicates(group.Key));
 
     /// <summary>
-    /// Keeps one photo of a group and moves the others to the Recycle Bin, with their earlier versions. With
-    /// <paramref name="copyDetails"/> the kept one first gets the others' tags, the highest rating, and a
-    /// caption, date and place where it has none.
+    /// Keeps the ticked photos of a group and moves the others to the Recycle Bin, with their earlier versions.
+    /// With <paramref name="copyDetails"/> each kept one first gets the removed ones' tags, the highest rating,
+    /// and a caption, date and place where it has none. Several kept photos are remembered as kept together.
     /// </summary>
-    public async Task<bool> KeepOneAsync(IndexedPhoto keep, IReadOnlyList<IndexedPhoto> others, bool copyDetails)
+    public async Task<bool> KeepAsync(DuplicateChoice choice, bool copyDetails)
     {
+        var others = choice.Remove;
         if (IsBusy)
         {
             Warn(Tr("The app is still busy. Try again when it has finished."));
@@ -270,20 +312,23 @@ public sealed partial class MainViewModel
         var recycled = new List<string>();
         try
         {
-            if (copyDetails && _metadata is not null && _indexer is not null && DetailsFrom(keep, others) is { IsEmpty: false } changes)
-            {
-                try
+            if (copyDetails && _metadata is not null && _indexer is not null)
+                foreach (var keep in choice.Keep)
                 {
-                    await _metadata.WriteAsync(keep.Path, changes);
-                    await _indexer.RefreshFileAsync(keep.Path);
+                    if (DetailsFrom(keep, others) is not { IsEmpty: false } changes)
+                        continue;
+                    try
+                    {
+                        await _metadata.WriteAsync(keep.Path, changes);
+                        await _indexer.RefreshFileAsync(keep.Path);
+                    }
+                    catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
+                    {
+                        // The others stay when their details couldn't be kept.
+                        ErrorMessage = ex.Message;
+                        return false;
+                    }
                 }
-                catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
-                {
-                    // The others stay when their details couldn't be kept.
-                    ErrorMessage = ex.Message;
-                    return false;
-                }
-            }
             foreach (var photo in others)
             {
                 try
@@ -298,10 +343,15 @@ public sealed partial class MainViewModel
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException)
                 {
-                    failures.Add($"{photo.FileName}: {ex.Message}");
+                    failures.Add(FailureLine(photo.FileName, ex));
                 }
             }
-            await Task.Run(() => _index.Remove(recycled));
+            await Task.Run(() =>
+            {
+                _index.Remove(recycled);
+                if (choice.KeptTogetherKey is { } key)
+                    _index.KeepDuplicates(key);
+            });
         }
         finally
         {

@@ -12,6 +12,7 @@ using PhotoGallery.Core.Library;
 using PhotoGallery.Core.Localization;
 using PhotoGallery.Core.Tagging;
 using PhotoGallery.Core.Updates;
+using PhotoGallery.Core.Viewing;
 using Windows.Foundation;
 using Windows.Graphics;
 using Windows.Storage.Pickers;
@@ -28,9 +29,15 @@ public sealed partial class MainWindow : Window
     private int _viewerIndex;
     private int _viewerLoadVersion;
     private bool _handlingSelection;
+    private bool _selectionChangedAgain;
     private bool _selectingFromMap;
     private DecodedImage? _viewerPixels;
     private byte[]? _autoCurve;
+    private bool _cropping, _autoLight; // the crop frame and Enhance light, previewed until Save (Edit pane)
+    // The crop kept when the crop tool is put away with Done: fractions of the photo, saved with the edit (3.7).
+    private Rect? _appliedCrop;
+    private (int Ratio, bool Turned)? _appliedCropShape; // the crop shape the applied crop was drawn with
+    private double _straightenAtCropStart; // so Cancel in the crop card can put it back
 
     public MainWindow()
     {
@@ -42,7 +49,7 @@ public sealed partial class MainWindow : Window
         if (Strings.RightToLeft)
             Root.FlowDirection = FlowDirection.RightToLeft;
         SystemBackdrop = new MicaBackdrop();
-        AppWindow.Resize(new SizeInt32(1500, 950));
+        RestorePlacement();
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
         SetUpFrame();
         BuildSelectionBar();
@@ -52,11 +59,14 @@ public sealed partial class MainWindow : Window
         SetUpClickToDeselect();
         SetUpRatingRow();
         SetUpPeopleTyping();
+        SetUpFilterSearch();
         SetUpMoreDetails();
         SetUpAutoSave();
         PrepareSuggestions(TagBox);
         ShowPhotoGroups();
-        CompareLayer.RatingChanged += ViewModel.SetRatingAsync;
+        CompareLayer.RatingChanged += RateInCompareAsync;
+        CompareLayer.EditRequested += EditFromCompare;
+        CompareLayer.IsStackTop = item => item.IsBestShot && ViewModel.StackOf(item) is { Count: > 1 };
         CompareLayer.FlagRequested += item => ViewModel.ToggleFlagAsync([item]);
         CompareLayer.RejectRequested += item => ViewModel.ToggleRejectAsync([item]);
         CompareLayer.CloseRequested += CloseCompare;
@@ -78,6 +88,11 @@ public sealed partial class MainWindow : Window
             RefreshMap(fit: false);
         };
         MapView.Estimator = ViewModel.EstimateLocationsAsync;
+        MapView.DirectionRequested += async (item, degrees) =>
+        {
+            await ViewModel.SetDirectionAsync(item, degrees);
+            RefreshMap(fit: false);
+        };
         MapView.RemoveRequested += async items =>
         {
             await ViewModel.SetLocationAsync(items, null);
@@ -86,8 +101,8 @@ public sealed partial class MainWindow : Window
         MapView.PhotoClicked += MapPhotoClicked;
         MapView.PhotoOpened += MapPhotoOpened;
         MapView.PhotoShown += MapPhotoShown;
-        MapView.TracksRequested += () => _ = ShowTracksAsync();
         MapView.PlacesFound += MapView_PlacesFound;
+        MapView.TracksToggled += () => _ = ShowTrackLineAsync();
 
         // Must finish before the handler returns: an awaited shutdown never completed, because the app
         // exits at the first await, leaving ExifTool running and the app folder locked.
@@ -102,8 +117,10 @@ public sealed partial class MainWindow : Window
                 App.Trace("The app had not ended 10 s after its window closed; ending it.");
                 System.Diagnostics.Process.GetCurrentProcess().Kill();
             }) { IsBackground = true, Name = "exit watchdog" }.Start();
+            SavePlacement();
             ViewModel.SaveLastPlace(CurrentPlace());
             ViewModel.Dispose();
+            App.Ended();
         };
         AppWindow.Closing += AppWindow_Closing;
         ViewModel.Editor.PropertyChanged += (_, e) =>
@@ -113,10 +130,16 @@ public sealed partial class MainWindow : Window
             else if (e.PropertyName is nameof(MetadataEditorViewModel.Tags))
                 ShowTagBadges();
             else if (e.PropertyName is nameof(MetadataEditorViewModel.Items))
+            {
                 _ = ShowQualityBadgesAsync();
+                _ = ShowGpsTimeZoneAsync();
+            }
         };
         SyncTimeZoneCombo();
         TimeZoneTyping.Attach(TimeZoneCombo);
+        // The wheel scrolls the side panes and the People page wherever the pointer is (gaps, text boxes, combo boxes).
+        foreach (var scroller in new[] { InfoPane, EditScroll, PeopleScroll })
+            WheelChain.Attach(scroller);
         PeopleSortCombo.SelectedIndex = ViewModel.PeopleSortIndex;
         FillAlbumSortCombo();
         foreach (var (_, label) in PhotoSort.All)
@@ -134,8 +157,11 @@ public sealed partial class MainWindow : Window
                 SortCombo.SelectedIndex = ViewModel.SortIndex;
             else if (e.PropertyName is nameof(MainViewModel.FavouriteApps))
                 _ = ShowFavouriteAppsAsync();
+            else if (e.PropertyName is nameof(MainViewModel.UnnamedFacesOnly) && ViewModel.UnnamedFacesOnly)
+                _ = OfferFindingFacesAsync();
             else if (e.PropertyName is nameof(MainViewModel.PeopleByName))
             {
+                ApplyPeopleSearch();
                 _ = ShowTopPeopleAsync();
                 if (_workspace == Workspace.People)
                     _ = ShowPeoplePageAsync();
@@ -151,9 +177,16 @@ public sealed partial class MainWindow : Window
                 _ = ShowPeoplePageAsync();
             else if (e.PropertyName is nameof(MainViewModel.Photos))
             {
+                var renamed = _renamedPaths;
+                _renamedPaths = null;
                 var place = NoteSelectionPlace();
+                // Renamed photos are found again by their new paths.
+                place = (place.Paths.Select(p => PhotoOnShow.Now(p, renamed)).ToList(),
+                         place.Anchor is null ? null : PhotoOnShow.Now(place.Anchor, renamed), place.Y,
+                         place.Neighbours.Select(p => PhotoOnShow.Now(p, renamed)).ToList());
                 ShowPhotoGroups();
                 KeepSelectionPlace(place);
+                FollowViewerToNewList(renamed);
                 DispatcherQueue.TryEnqueue(RevealPendingPhoto);
                 ShowFilterBadges();
                 _ = ShowTopPeopleAsync();
@@ -162,15 +195,28 @@ public sealed partial class MainWindow : Window
             }
         };
         SyncCameraCombo();
+        ViewModel.PhotosRenamed += renamed => _renamedPaths = renamed;
         ViewModel.FacesChanged += () => _ = RefreshPeoplePanelAsync();
         ViewModel.FacesChanged += ForgetLatestFaces;
         ViewModel.Notices.CollectionChanged += (_, _) => ShowNotices();
         ViewModel.ReviewDuplicatesRequested += ViewModel_ReviewDuplicatesRequested;
         ViewModel.FlagsChanged += SyncFlagButton;
+        ViewModel.ReleaseVideo = LetGoOfVideoAsync;
+        ViewModel.VideoReleased += PlayVideoAgain;
         ViewModel.HealthChanged += () => _ = ShowRepairAsync();
+        // A photo Windows has no thumbnail of shows decoded in the grid; Repair offers to renew its thumbnail.
+        PhotoItemViewModel.WindowsThumbnailMissing += item => _ = ViewModel.NoteWindowsThumbnailMissingAsync(item);
         // handledEventsToo: the grid marks some keys as handled although it does nothing with them.
         Root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(Root_KeyDown), true);
-        Root.CharacterReceived += Root_CharacterReceived;
+        // The background jobs wait while the user is clicking, typing or scrolling (MainViewModel.Background.cs).
+        Root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler((_, _) => ViewModel.NoteUserActivity()), true);
+        Root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => ViewModel.NoteUserActivity()), true);
+        Root.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, _) => ViewModel.NoteUserActivity()), true);
+        // The text box handles the press itself, so it is caught with handled events too.
+        DateBox.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(DateBox_PointerPressed), true);
+        // handledEventsToo: a slider or button with the focus (such as Brush size) must not swallow [ and ].
+        Root.AddHandler(UIElement.CharacterReceivedEvent,
+            new Windows.Foundation.TypedEventHandler<UIElement, CharacterReceivedRoutedEventArgs>(Root_CharacterReceived), true);
         Root.ActualThemeChanged += Root_ActualThemeChanged;
         ApplyAppearance(ViewModel.Theme, ViewModel.Palette);
         _ = ViewModel.InitializeAsync();
@@ -310,6 +356,12 @@ public sealed partial class MainWindow : Window
         LeavePeopleWorkspace();
         ViewModel.IsAlbumView = false;
         ViewModel.SelectedFolder = null;
+        // On the Map page it always zooms to every photo, even when nothing else changed (Lasse 2026-11-07).
+        if (_workspace == Workspace.Map)
+        {
+            _mapFitAllNext = true;
+            RefreshMap(fit: true);
+        }
     }
 
     // A year, month, country or city is a place to browse, like a folder: picking one replaces the others.
@@ -406,11 +458,12 @@ public sealed partial class MainWindow : Window
         ClearBrowseTrees(); // a month or place from the left pane is a filter too, and names the grid
         ViewModel.SearchText = "";
         ViewModel.MinRating = 0;
+        ViewModel.UnratedOnly = false;
         ViewModel.FlaggedOnly = false;
         ViewModel.RejectedOnly = false;
         ViewModel.MediaIndex = 0;
         ViewModel.WithoutTags = false;
-        ViewModel.WithoutPeople = false;
+        ViewModel.UnnamedFacesOnly = false;
         ViewModel.WithoutLocation = false;
         ViewModel.WithoutDate = false;
         ViewModel.DamagedOnly = false;
@@ -438,10 +491,15 @@ public sealed partial class MainWindow : Window
     // or open views. With a list open the focus is on one of its entries, which typing searches too (D-3:
     // "EST" opened the photo on E, and digits rated it instead of finding "+8").
     private bool IsTyping() =>
-        FocusManager.GetFocusedElement(Root.XamlRoot) is TextBox or PasswordBox or RichEditBox or AutoSuggestBox or CalendarDatePicker or ComboBox or ComboBoxItem;
+        FocusManager.GetFocusedElement(Root.XamlRoot) is TextBox or PasswordBox or RichEditBox or AutoSuggestBox or CalendarDatePicker or CalendarView or CalendarViewDayItem or TimePicker or ComboBox or ComboBoxItem;
 
     private async void Root_KeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (_keyMarkedByDateBox)
+        {
+            _keyMarkedByDateBox = false;
+            return;
+        }
         if (e.Key == VirtualKey.F11)
         {
             e.Handled = true;
@@ -461,18 +519,34 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var key = (int)e.Key;
-        var stars = key switch
-        {
-            >= (int)VirtualKey.Number0 and <= (int)VirtualKey.Number5 => key - (int)VirtualKey.Number0,
-            >= (int)VirtualKey.NumberPad0 and <= (int)VirtualKey.NumberPad5 => key - (int)VirtualKey.NumberPad0,
-            _ => -1,
-        };
+        var stars = StarsFor(e.Key);
         if (IsDown(VirtualKey.Shift))
             stars = -1; // Shift+number types symbols such as "?" on some keyboards.
 
         if (IsViewerOpen)
         {
+            // A rating, flag or edit right after a held arrow key goes to the photo the steps ended on, with the
+            // details showing it, even if the viewer hasn't caught up with it yet.
+            if (e.Key is not (VirtualKey.Left or VirtualKey.Right or VirtualKey.A or VirtualKey.D))
+                CatchUpViewerStep();
+            if (e.Key == VirtualKey.E)
+            {
+                e.Handled = true;
+                ToggleViewerEdit();
+                return;
+            }
+            if (e.Key == VirtualKey.H && _viewerPixels is not null)
+            {
+                e.Handled = true;
+                ToggleRetouchTool(IsDown(VirtualKey.Shift) ? RetouchTool.Erase : RetouchTool.Spot);
+                return;
+            }
+            if (e.Key == VirtualKey.J && _viewerPixels is not null)
+            {
+                e.Handled = true;
+                ToggleRetouchTool(RetouchTool.RedEye);
+                return;
+            }
             if (ViewerItem is not { } item || IsEditing)
                 return;
             if (stars >= 0)
@@ -559,13 +633,28 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // "?" is a different key on every keyboard layout, so it is caught as a typed character.
+    // "?", "[" and "]" are different keys on every keyboard layout (on a German one [ and ] need AltGr, which
+    // Windows reports as Ctrl+Alt), so they are caught as typed characters.
     private async void Root_CharacterReceived(UIElement sender, CharacterReceivedRoutedEventArgs e)
     {
-        if (e.Character == '?' && !IsTyping())
+        if (e.Handled || IsTyping() || CompareLayer.Visibility == Visibility.Visible)
+            return;
+        if (e.Character == '?')
         {
             e.Handled = true;
             await ShowShortcutsAsync();
+        }
+        else if (e.Character == '\\' && IsViewerOpen && EditBeforeButton.IsEnabled)
+        {
+            // \ shows the photo before the changes, like Lightroom.
+            e.Handled = true;
+            ToggleBefore();
+        }
+        else if (IsViewerOpen && ChosenRetouchTool is not null && Retouch.BrushKeyStep(e.Character) is var step and not 0)
+        {
+            // [ and ] (or - and +) make the retouch brush smaller and larger.
+            e.Handled = true;
+            ChangeBrushSize(larger: step > 0);
         }
     }
 
@@ -603,6 +692,8 @@ public sealed partial class MainWindow : Window
             ("L", Tr("Dim the room around the photo in the viewer (press again for black)")),
             ("F11", Tr("Full screen")),
             ("Ctrl+E  Ctrl+F", Tr("Search")),
+            ("Ctrl+Shift+F", Tr("Go to the folder of the selected photos, with them selected")),
+            ("Ctrl+Shift+A", Tr("Go to the album of the selected photos, with them selected")),
         ]),
         (Tr("Mark"),
         [
@@ -613,10 +704,22 @@ public sealed partial class MainWindow : Window
         (Tr("Edit and describe"),
         [
             ("Ctrl+,  Ctrl+.", Tr("Rotate left or right")),
+            ("E", Tr("Show or hide the Edit pane in the viewer: quick fixes, crop, light and colour")),
+            ("H", Tr("Remove spots in the viewer; Shift+H the magic eraser")),
+            ("J", Tr("Fix red eyes in the viewer")),
+            ("[ ]  - +", Tr("Make the retouch brush smaller or larger")),
             ("R", Tr("Crop the photo in the viewer")),
+            ("Enter", Tr("Apply the crop and straightening and go on editing")),
             ("Ctrl+U", Tr("Adjust contrast and brightness automatically in the viewer")),
+            ("Ctrl+Shift+U", Tr("Make dull colours livelier in the viewer")),
+            ("\\", Tr("Show the photo in the viewer as it was before the changes")),
+            ("Y", Tr("Show the photo before and after the changes side by side; drag the line across it")),
+            ("Ctrl+S", Tr("Save the changes in the viewer; Ctrl+Shift+S saves them as a copy")),
+            ("Esc", Tr("Cancel the crop or put away the retouch brush; once more goes back to the gallery")),
             ("Ctrl+Z", Tr("Undo the last change: rating, flag, reject, tags, rename or move")),
             ("Ctrl+Shift+D", Tr("Adjust the date and time of the selected photos")),
+            ("↑ ↓", Tr("In the Date taken box: change the year, month, day, hour, minute or second at the cursor")),
+            ("Alt+↓", Tr("In the Date taken box: pick the date and time from a calendar")),
             ("Ctrl+Shift+C", Tr("Copy the details of the photo (location, date, camera, tags …)")),
             ("Ctrl+Shift+V", Tr("Paste details onto the selected photos")),
         ]),
@@ -624,8 +727,8 @@ public sealed partial class MainWindow : Window
         [
             ("F2", Tr("Rename the selected photos")),
             ("Ctrl+C", Tr("Copy the photo files, to paste them in File Explorer or another folder")),
-            ("Ctrl+V", Tr("Paste copied photo files into the folder shown")),
-            ("Ctrl+D", Tr("Duplicate the selected photos")),
+            ("Ctrl+V", Tr("Paste copied photo files into the folder shown, or open a copied web address in Import from a website")),
+            ("Ctrl+D", Tr("Make a copy of the selected photos")),
             ("Del", Tr("Move the selected photos to the Recycle Bin (asks first)")),
             ("Ctrl+I", Tr("Import from a phone, camera or SD card")),
             ("F5", Tr("Look for new, changed and deleted photos")),
@@ -719,9 +822,10 @@ public sealed partial class MainWindow : Window
 
     private async void Flag_Click(object sender, RoutedEventArgs e) => await ViewModel.ToggleFlagAsync(SelectedPhotos);
 
-    private void SyncFlagButton()
+    private void SyncFlagButton() => SyncFlagButton(SelectedPhotos);
+
+    private void SyncFlagButton(IReadOnlyList<PhotoItemViewModel> photos)
     {
-        var photos = SelectedPhotos;
         FlagButton.IsChecked = photos.Count > 0 && photos.All(p => p.Photo.Flagged);
         RejectButton.IsChecked = photos.Count > 0 && photos.All(p => p.Photo.Rejected);
     }
@@ -883,33 +987,52 @@ public sealed partial class MainWindow : Window
 
     private async void PhotoGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        // While many photos are selected from code (SelectPhotos), the grid reports every one of them; the info
+        // pane follows once at the end instead of loading a growing selection thousands of times.
+        if (_carryingSelection)
+            return;
         // Before the info pane slides in or out and the grid reflows: the clicked photo stays where it is.
-        // (Not while the selection is carried over to new search results: that sets its own place.)
-        if (!_carryingSelection)
-            RememberAnchor(e.AddedItems.OfType<PhotoItemViewModel>().LastOrDefault());
+        RememberAnchor(e.AddedItems.OfType<PhotoItemViewModel>().LastOrDefault());
+        await FollowSelectionAsync();
+    }
+
+    /// <summary>The info pane, the selection bar, the people and the map follow the grid's selection.</summary>
+    private async Task FollowSelectionAsync()
+    {
         OnSelectionChromeChanged();
         if (_handlingSelection)
+        {
+            // Followed once more when the one under way ends: dropping it left the details showing an earlier
+            // photo than the viewer after quick steps through photos (Lasse 2026-12-11, test 15.6).
+            _selectionChangedAgain = true;
             return;
+        }
         _handlingSelection = true;
         try
         {
             // Like Windows Live Photo Gallery, edits are kept when moving on to other photos.
             if (ViewModel.Editor.IsDirty && !await ViewModel.SaveEditsAsync())
                 return; // Leave the panel showing the edit that needs fixing.
-            ViewModel.Editor.Load(SelectedPhotos);
-            SyncFlagButton();
-            _ = RefreshPeoplePanelAsync();
+            _selectionChangedAgain = false;
+            // The grid's selection is read once: with thousands selected, each read walks all of them.
+            var selected = SelectedPhotos;
+            ViewModel.Editor.Load(selected);
+            SyncFlagButton(selected);
+            _ = RefreshPeoplePanelAsync(selected);
             if (IsMapOpen)
             {
-                if (SelectedPhotos.Count > 0)
-                    _pinnedTrack = null; // the line around the selected photo again
-                MapView.ShowSelection(SelectedPhotos, fit: !_selectingFromMap); // don't jump away from a clicked marker
+                MapView.ShowSelection(selected, fit: !_selectingFromMap); // don't jump away from a clicked marker
                 _ = ShowTrackLineAsync();
             }
         }
         finally
         {
             _handlingSelection = false;
+        }
+        if (_selectionChangedAgain)
+        {
+            _selectionChangedAgain = false;
+            await FollowSelectionAsync();
         }
     }
 
@@ -945,6 +1068,128 @@ public sealed partial class MainWindow : Window
         // The details pane shows the new tags at once.
         if (!ViewModel.Editor.IsDirty)
             ViewModel.Editor.Load(SelectedPhotos);
+    }
+
+    // "Auto-tag with other tags…" (Lasse, 2026-11-30): a tag list typed for this one job, then the filters show the result.
+    private async void OtherAutoTag_Click(object sender, RoutedEventArgs e)
+    {
+        if (WaitsForBusyWork())
+            return;
+        var photos = SelectedPhotos;
+        if (photos.Count == 0)
+        {
+            ViewModel.Warn(Tr("Select the photos to tag."));
+            return;
+        }
+        if (await AskOtherTagsAsync(photos.Count) is not { } choice)
+            return;
+        if (choice.Remove)
+        {
+            if (ViewModel.Editor.IsDirty && !await ViewModel.SaveEditsAsync())
+                return;
+            await ViewModel.RemoveOtherTagsAsync(photos, choice.Tags);
+            if (!ViewModel.Editor.IsDirty)
+                ViewModel.Editor.Load(SelectedPhotos);
+            return;
+        }
+        if (!await EnsureTagModelAsync())
+            return;
+        // Unsaved edits in the panel would otherwise be written over the new tags afterwards.
+        if (ViewModel.Editor.IsDirty && !await ViewModel.SaveEditsAsync())
+            return;
+        await ViewModel.WaitForSavesAsync();
+        await ViewModel.AutoTagWithOtherTagsAsync(photos, choice.Tags, choice.BestOnly);
+        if (!ViewModel.Editor.IsDirty)
+            ViewModel.Editor.Load(SelectedPhotos);
+    }
+
+    // More photos than this get a warning first: a folder shows its subfolders' photos too, so Ctrl+A can
+    // select far more than meant (Lasse, 2026-12-01: about 25,000 photos instead of one trip).
+    private const int ManyPhotosToTag = 500;
+
+    // The tags to look for, whether each photo gets only the best one, and whether to remove them instead; null when cancelled.
+    private async Task<(IReadOnlyList<string> Tags, bool BestOnly, bool Remove)?> AskOtherTagsAsync(int count)
+    {
+        var earlier = ViewModel.OtherTagLists;
+        var list = new TagListEditor(Tr("Tags to look for"), earlier.Count > 0 ? earlier[0] : []);
+        var panel = new StackPanel { Spacing = 12, MinWidth = 420 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = Tr("Look for these tags in {0} instead of your list in Settings. They are added as auto tags.", MainViewModel.PhotoCount(count)),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        if (count > ManyPhotosToTag)
+        {
+            panel.Children.Add(new InfoBar
+            {
+                IsOpen = true,
+                IsClosable = false,
+                Severity = InfoBarSeverity.Warning,
+                Message = Tr("That is a lot of photos. A folder includes the photos of its subfolders, so check that you meant to select all {0:N0}.", count),
+            });
+        }
+        if (earlier.Count > 1)
+        {
+            var recent = new ComboBox { Header = Tr("Lists used before"), MinWidth = 320, PlaceholderText = Tr("Pick a list") };
+            foreach (var tags in earlier)
+                recent.Items.Add(string.Join(", ", tags));
+            recent.SelectionChanged += (_, _) =>
+            {
+                if (recent.SelectedIndex >= 0)
+                    list.Tags = earlier[recent.SelectedIndex];
+            };
+            panel.Children.Add(recent);
+        }
+        panel.Children.Add(list.View);
+        panel.Children.Add(new TextBlock
+        {
+            Text = Tr("Type Animals/Elephant to put the tag under Animals."),
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
+        });
+        var several = new RadioButton { Content = Tr("A photo can get several of these tags, e.g. animals at the zoo"), GroupName = "otherTags", IsChecked = !ViewModel.OtherTagsBestOnly };
+        var bestOnly = new RadioButton { Content = Tr("Each photo gets only the one that fits best, e.g. indoors or outdoors"), GroupName = "otherTags", IsChecked = ViewModel.OtherTagsBestOnly };
+        panel.Children.Add(new StackPanel { Children = { several, bestOnly } });
+        var missing = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = ThemeBrush("SystemFillColorCriticalBrush"), Visibility = Visibility.Collapsed };
+        panel.Children.Add(missing);
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot,
+            Title = Tr("Auto-tag with other tags"),
+            Content = new ScrollViewer { Content = panel },
+            PrimaryButtonText = Tr("Tag {0}", MainViewModel.PhotoCount(count)),
+            SecondaryButtonText = Tr("Remove these tags"),
+            CloseButtonText = Tr("Cancel"),
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        dialog.SecondaryButtonClick += (_, args) =>
+        {
+            list.AddTyped();
+            if (list.Tags.Count > 0)
+                return;
+            args.Cancel = true;
+            missing.Text = Tr("Add the tags to remove.");
+            missing.Visibility = Visibility.Visible;
+        };
+        dialog.PrimaryButtonClick += (_, args) =>
+        {
+            list.AddTyped();
+            var needed = bestOnly.IsChecked == true ? 2 : 1;
+            if (list.Tags.Count >= needed)
+                return;
+            // Nothing to look for, or to sort between, yet: the dialog stays open.
+            args.Cancel = true;
+            missing.Text = needed == 2 ? Tr("Add at least two tags to sort the photos between.") : Tr("Add a tag to look for.");
+            missing.Visibility = Visibility.Visible;
+        };
+        return await dialog.ShowThemedAsync() switch
+        {
+            ContentDialogResult.Primary => (list.Tags, bestOnly.IsChecked == true, false),
+            // Removes the auto tags of this list from the selected photos that have them.
+            ContentDialogResult.Secondary => (list.Tags, false, true),
+            _ => null,
+        };
     }
 
     /// <summary>
@@ -1023,8 +1268,6 @@ public sealed partial class MainWindow : Window
     private async void RefreshMap(bool fit)
     {
         var version = ++_mapVersion;
-        if (_pinnedTrack is not null)
-            fit = false; // the map zooms to the track shown with "Show on the map" instead
         if (_workspace == Workspace.Map)
         {
             // Picking a folder, month or place in the left pane narrows the map, and it zooms to them.
@@ -1035,7 +1278,11 @@ public sealed partial class MainWindow : Window
             if (version != _mapVersion)
                 return;
             _mapPhotos = all;
-            MapView.ShowPhotos(all, fitAll: fit && SelectedPhotos.Count == 0);
+            var fitAll = _mapFitAllNext || (fit && SelectedPhotos.Count == 0);
+            if (_mapFitAllNext)
+                fit = false; // all the photos, not the selected ones
+            _mapFitAllNext = false;
+            MapView.ShowPhotos(all, fitAll: fitAll);
         }
         else
         {
@@ -1044,6 +1291,9 @@ public sealed partial class MainWindow : Window
         MapView.ShowSelection(SelectedPhotos, fit);
         _ = ShowTrackLineAsync();
     }
+
+    // All Photos on the Map page: the next refresh zooms to every photo, whatever is selected.
+    private bool _mapFitAllNext;
 
     // The photos on the whole-library map, for opening one from its bubble.
     private List<IndexedPhoto> _mapPhotos = [];
@@ -1063,29 +1313,12 @@ public sealed partial class MainWindow : Window
             OpenViewer(item, items);
     }
 
-    private string? _revealPath;
-
     // "Show in library" in a photo's bubble on the map: the Library with the photo's folder open, the photo
-    // selected and scrolled to once the folder's photos are in.
+    // selected and scrolled to once the folder's photos are in (MainWindow.GoTo.cs).
     private void MapPhotoShown(string path)
     {
-        if (Path.GetDirectoryName(path) is not { } folder)
-            return;
-        _revealPath = path;
-        ShowWorkspace(Workspace.Library);
-        ClearBrowseTrees();
-        ViewModel.ShowFolder(folder);
-    }
-
-    private void RevealPendingPhoto()
-    {
-        if (_revealPath is not { } path ||
-            ViewModel.Photos.FirstOrDefault(p => string.Equals(p.Path, path, StringComparison.OrdinalIgnoreCase)) is not { } item)
-            return;
-        _revealPath = null;
-        PhotoGrid.SelectedItems.Clear();
-        PhotoGrid.SelectedItem = item;
-        PhotoGrid.ScrollIntoView(item, ScrollIntoViewAlignment.Leading);
+        if (Path.GetDirectoryName(path) is { } folder)
+            Reveal(folder, [path]);
     }
 
     private void MapPhotoClicked(string path, bool addToSelection)
@@ -1096,11 +1329,8 @@ public sealed partial class MainWindow : Window
         // Beside the viewer, a marker shows its photo there.
         if (IsViewerOpen)
         {
-            if (!IsEditing && _viewerItems.IndexOf(item) is >= 0 and var index && index != _viewerIndex)
-            {
-                _viewerIndex = index;
-                _ = ShowViewerImageAsync();
-            }
+            if (_viewerItems.IndexOf(item) is >= 0 and var index && index != _viewerIndex)
+                _ = GoToViewerPhotoAsync(index);
             return;
         }
         _selectingFromMap = true;
@@ -1199,6 +1429,20 @@ public sealed partial class MainWindow : Window
         OpenViewer(item, [item]);
     }
 
+    // The Edit button (or E) in compare: the photo opens with the Edit pane beside it; closing the viewer comes
+    // back to compare, which then shows the photo as saved.
+    private bool _editFromCompare;
+
+    private void EditFromCompare(PhotoItemViewModel item)
+    {
+        CompareLayer.Visibility = Visibility.Collapsed;
+        _viewerFromCompare = true;
+        _editFromCompare = true;
+        _viewerPane = SidePane.Edit;
+        _viewerFolded = false;
+        OpenViewer(item, [item]);
+    }
+
     // With one photo shown, Left and Right step through the grid, so photos can be rated one after another.
     private void CompareNavigate(int step)
     {
@@ -1248,7 +1492,9 @@ public sealed partial class MainWindow : Window
         App.Trace("viewer: open");
         var tile = TileImageBounds(item); // before the viewer covers it
         _viewerItems = items ?? ViewModel.Photos.ToList();
+        _viewerFollowsGrid = items is null;
         _viewerIndex = Math.Max(0, _viewerItems.IndexOf(item));
+        _viewerStepRapid = false;
         ViewerLayer.Visibility = Visibility.Visible;
         ApplyChrome(animate: false); // the details or the map stay beside the photo
         _ = StartViewerMapAsync();
@@ -1266,6 +1512,7 @@ public sealed partial class MainWindow : Window
         EndEdit();
         StartCloseMotion();
         StopVideo();
+        HidePanorama();
         ApplyChrome(animate: false);
         _viewerPixels = null;
         if (_viewerIndex < _viewerItems.Count)
@@ -1275,10 +1522,21 @@ public sealed partial class MainWindow : Window
             PhotoGrid.ScrollIntoView(current);
         }
         PhotoGrid.Focus(FocusState.Programmatic);
+        // The photo kept listed while it was on show leaves the list now if it no longer matches the filter; the
+        // grid then selects the next photo in its place.
+        ViewModel.KeptOnShow = null;
+        if (ViewModel.KeptOnShowAdded)
+        {
+            ViewModel.KeptOnShowAdded = false;
+            _ = ViewModel.SearchAsync();
+        }
         if (_viewerFromCompare)
         {
             _viewerFromCompare = false;
             CompareLayer.Visibility = Visibility.Visible;
+            if (_editFromCompare)
+                CompareLayer.ReloadImages();
+            _editFromCompare = false;
             CompareLayer.FocusHighlighted();
         }
     }
@@ -1289,8 +1547,12 @@ public sealed partial class MainWindow : Window
             return;
 
         EndEdit();
-        var version = ++_viewerLoadVersion;
+        ++_viewerLoadVersion;
         var item = _viewerItems[_viewerIndex];
+        _viewerShownItem = item;
+        if (_viewerFollowsGrid)
+            ViewModel.KeptOnShow = item.Path;
+        _lastViewerShownMs = _viewerClock.Elapsed.TotalMilliseconds;
         // The details beside the viewer show the photo being looked at.
         if (PhotoGrid.SelectedItems.Count != 1 || !ReferenceEquals(PhotoGrid.SelectedItem, item))
             PhotoGrid.SelectedItem = item;
@@ -1300,20 +1562,51 @@ public sealed partial class MainWindow : Window
         ViewerProgress.IsActive = true;
         UpdateUndoButtons();
 
+        HidePanorama();
         ShowVideoTools(item.IsVideo);
+        UpdateEditPane();
         if (item.IsVideo)
         {
-            await PlayVideoAsync(item, version);
+            await PlayVideoAsync(item, _viewerLoadVersion);
             return;
         }
         StopVideo();
 
+        // One photo is decoded at a time. A step taken meanwhile doesn't start another decode: the one under way goes
+        // on to the newest photo when it ends, and the photos stepped past are never decoded at all. Decoding each of
+        // them, as before, queued up work that kept the viewer behind long after a held arrow key was let go (15.6).
+        if (_viewerDecoding is { IsCompleted: false } running)
+        {
+            await running;
+            return;
+        }
+        _viewerDecoding = DecodeNewestViewerPhotoAsync();
+        await _viewerDecoding;
+    }
+
+    private Task? _viewerDecoding;
+
+    private async Task DecodeNewestViewerPhotoAsync()
+    {
+        while (IsViewerOpen && _viewerShownItem is { IsVideo: false } item)
+        {
+            var version = _viewerLoadVersion;
+            await DecodeViewerPhotoAsync(item, version);
+            if (version == _viewerLoadVersion)
+                return;
+        }
+    }
+
+    private async Task DecodeViewerPhotoAsync(PhotoItemViewModel item, int version)
+    {
         try
         {
             // Decode at screen resolution, not at the camera's full size.
             var scale = Root.XamlRoot?.RasterizationScale ?? 1.0;
             var maxSize = (uint)Math.Clamp(Math.Max(Root.ActualWidth, Root.ActualHeight) * scale, 800, 4096);
             var pixels = await ImageLoader.DecodePixelsAsync(item.Path, maxSize);
+            if (version != _viewerLoadVersion)
+                return; // stepped on meanwhile: no bitmap is made for a photo no longer on show
             var source = await ImageLoader.ToImageSourceAsync(pixels);
             if (version == _viewerLoadVersion)
             {
@@ -1340,6 +1633,8 @@ public sealed partial class MainWindow : Window
             {
                 ViewerProgress.IsActive = false;
                 OnViewerImageReady();
+                UpdateEditPane();
+                OfferPanorama(item, version);
             }
         }
     }
@@ -1355,62 +1650,178 @@ public sealed partial class MainWindow : Window
     }
 
     // Esc first leaves an edit, asking whether to save it, then the viewer.
-    private async void ViewerClose_Click(object sender, RoutedEventArgs e)
+    private async void ViewerClose_Click(object sender, RoutedEventArgs e) => await LeaveViewerAskingAsync();
+
+    /// <summary>
+    /// Closes the viewer; while editing it first asks whether to save. False when Cancel was picked (or the save
+    /// didn't happen), and the viewer stays open.
+    /// </summary>
+    private async Task<bool> LeaveViewerAskingAsync()
+    {
+        if (!IsViewerOpen)
+            return true;
+        // Discard leaves the viewer too, as the close button asked for (Lasse, 2026-11-06).
+        if (!await FinishEditAskingAsync())
+            return false;
+        CloseViewer();
+        return true;
+    }
+
+    /// <summary>
+    /// Before leaving an edit (another photo, closing, another app): asks whether to save it, as changes are never
+    /// dropped without asking (Lasse, 2026-11-07). True when it was saved or discarded, or there was none; false
+    /// when Cancel was picked or the save didn't happen, and the edit stays.
+    /// </summary>
+    private async Task<bool> FinishEditAskingAsync(string? saveText = null, string? discardText = null)
     {
         if (!IsEditing)
-        {
-            CloseViewer();
-            return;
-        }
+            return true;
         var dialog = new ContentDialog
         {
             XamlRoot = Root.XamlRoot,
             Title = Tr("Save the edit?"),
             Content = Tr("The photo is changed only when you save."),
-            PrimaryButtonText = Tr("Save"),
-            SecondaryButtonText = Tr("Discard"),
+            PrimaryButtonText = saveText ?? Tr("Save"),
+            SecondaryButtonText = discardText ?? Tr("Discard"),
             CloseButtonText = Tr("Cancel"),
             DefaultButton = ContentDialogButton.Primary,
         };
         switch (await dialog.ShowThemedAsync())
         {
             case ContentDialogResult.Primary:
-                ViewerSaveEdit_Click(sender, e);
-                break;
+                return await SaveViewerEditAsync();
             case ContentDialogResult.Secondary:
                 CancelEdit();
-                break;
+                return true;
+            default:
+                return false;
         }
     }
 
-    private void ViewerPrevious_Click(object sender, RoutedEventArgs e)
+    /// <summary>Shows another photo in the viewer; an edit of the one on show is saved or discarded first, after asking.</summary>
+    private async Task GoToViewerPhotoAsync(int index)
     {
-        if (_viewerIndex > 0)
+        if (index < 0 || index >= _viewerItems.Count || index == _viewerIndex)
+            return;
+        if (!await FinishEditAskingAsync())
         {
-            _viewerIndex--;
-            _ = ShowViewerImageAsync();
+            // The filmstrip goes back to the photo still being edited.
+            _syncingStrip = true;
+            ViewerStrip.SelectedIndex = StripIndex;
+            _syncingStrip = false;
+            return;
         }
+        _viewerIndex = index;
+        await ShowSteppedPhotoAsync();
     }
+
+    // When the last step and the last photo shown were (ViewerPace), so a held arrow key doesn't queue up work.
+    private readonly System.Diagnostics.Stopwatch _viewerClock = System.Diagnostics.Stopwatch.StartNew();
+    private double? _lastViewerStepMs;
+    private double? _lastViewerShownMs;
+    private bool _viewerStepRapid;
+    private bool _viewerShowQueued;
+
+    /// <summary>
+    /// Shows the photo a step went to. With steps faster than the viewer can follow (a held arrow key), only the title
+    /// and the arrows follow each step; the photo, the filmstrip and the details catch up at most every
+    /// ViewerPace.MaxLag and once more at the next quiet moment, always for the newest photo, so nothing lags behind
+    /// once the key is let go (Lasse 2026-12-11, test 15.6).
+    /// </summary>
+    private Task ShowSteppedPhotoAsync()
+    {
+        var now = _viewerClock.Elapsed.TotalMilliseconds;
+        _viewerStepRapid = ViewerPace.IsRapid(now - _lastViewerStepMs);
+        _lastViewerStepMs = now;
+        if (ViewerPace.ShowsAtOnce(_viewerStepRapid, now - _lastViewerShownMs))
+            return ShowViewerImageAsync();
+        UpdateViewerTitle();
+        UpdateViewerArrows();
+        if (!_viewerShowQueued)
+        {
+            _viewerShowQueued = true;
+            // Low: key presses waiting to be handled go first, so this runs once they are, for the photo they end on.
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                _viewerShowQueued = false;
+                CatchUpViewerStep();
+            });
+        }
+        return Task.CompletedTask;
+    }
+
+    // The photo ShowViewerImageAsync last went to: behind ViewerItem while a held arrow key steps faster than that.
+    private PhotoItemViewModel? _viewerShownItem;
+
+    // Whether the viewer steps through the grid's photos (and so follows new search results), not a list of its own
+    // (e.g. the photos of a map marker).
+    private bool _viewerFollowsGrid;
+
+    // Old path to new path of the photos just renamed, until the new search results show them.
+    private IReadOnlyDictionary<string, string>? _renamedPaths;
+
+    /// <summary>
+    /// After new search results replaced the grid's photos: the viewer steps through the new list and stays on the
+    /// photo it shows, found by its path (its new one when it was renamed), and the filmstrip and the details stay
+    /// with it. The photo on show stays listed while the viewer is open (PhotoOnShow); only when it is gone (e.g.
+    /// deleted) the viewer moves to the photo the grid selected in its place. Before, the viewer kept the old list:
+    /// the details followed the grid to the next photo while the viewer still showed the old one (Lasse 2026-12-12).
+    /// </summary>
+    private void FollowViewerToNewList(IReadOnlyDictionary<string, string>? renamed)
+    {
+        if (!IsViewerOpen || !_viewerFollowsGrid || _viewerItems.Count == 0)
+            return;
+        var current = _viewerItems[Math.Clamp(_viewerIndex, 0, _viewerItems.Count - 1)];
+        var path = PhotoOnShow.Now(current.Path, renamed);
+        var items = ViewModel.Photos.ToList();
+        if (items.Count == 0)
+        {
+            CloseViewer();
+            return;
+        }
+        var index = items.FindIndex(i => string.Equals(i.Path, path, StringComparison.OrdinalIgnoreCase));
+        if (index < 0 && ViewModel.AllShown.Any(i => string.Equals(i.Path, path, StringComparison.OrdinalIgnoreCase)))
+            return; // folded into a stack of similar shots: the viewer keeps its list, as before
+        if (index < 0)
+            index = PhotoGrid.SelectedItem is PhotoItemViewModel chosen && items.IndexOf(chosen) is >= 0 and var at
+                ? at
+                : Math.Min(_viewerIndex, items.Count - 1);
+        var item = items[index];
+        var caughtUp = ReferenceEquals(_viewerShownItem, current);
+        _viewerItems = items;
+        _viewerIndex = index;
+        if (!caughtUp || !string.Equals(item.Path, current.Path, StringComparison.OrdinalIgnoreCase))
+        {
+            // Another file (renamed, or another photo): shown afresh, with the details and the strip.
+            _ = ShowViewerImageAsync();
+            return;
+        }
+        // The same file: the picture on screen stays; the strip and the details move to the new list's item.
+        _viewerShownItem = item;
+        if (PhotoGrid.SelectedItems.Count != 1 || !ReferenceEquals(PhotoGrid.SelectedItem, item))
+            PhotoGrid.SelectedItem = item;
+        UpdateViewerTitle();
+        SyncViewerStrip();
+    }
+
+    /// <summary>Shows the photo the steps went to, if the viewer, filmstrip and details are still behind it.</summary>
+    private void CatchUpViewerStep()
+    {
+        if (IsViewerOpen && _viewerItems.Count > 0 && !ReferenceEquals(_viewerShownItem, ViewerItem))
+            _ = ShowViewerImageAsync();
+    }
+
+    private void ViewerPrevious_Click(object sender, RoutedEventArgs e) => _ = GoToViewerPhotoAsync(_viewerIndex - 1);
 
     // With auto-advance on (Settings › Gallery), a rating, flag or reject moves on to the next photo.
     private void AfterMarkInViewer()
     {
         UpdateViewerTitle();
         if (ViewModel.AutoAdvance && _viewerIndex < _viewerItems.Count - 1)
-        {
-            _viewerIndex++;
-            _ = ShowViewerImageAsync();
-        }
+            _ = GoToViewerPhotoAsync(_viewerIndex + 1);
     }
 
-    private void ViewerNext_Click(object sender, RoutedEventArgs e)
-    {
-        if (_viewerIndex < _viewerItems.Count - 1)
-        {
-            _viewerIndex++;
-            _ = ShowViewerImageAsync();
-        }
-    }
+    private void ViewerNext_Click(object sender, RoutedEventArgs e) => _ = GoToViewerPhotoAsync(_viewerIndex + 1);
 
     private async void ViewerRotateLeft_Click(object sender, RoutedEventArgs e) => await RotateInViewerAsync(clockwise: false);
 
@@ -1420,72 +1831,157 @@ public sealed partial class MainWindow : Window
     {
         if (_viewerIndex >= _viewerItems.Count)
             return;
-        if (!_viewerItems[_viewerIndex].CanRotate)
+        var item = _viewerItems[_viewerIndex];
+        if (!item.CanRotate)
         {
-            ViewModel.Warn(PixelTurner.AnimatedWebpHint);
+            ViewModel.Warn(PixelTurner.CantRotateHint(item.Path));
             return;
         }
-        await ViewModel.RotateAsync([_viewerItems[_viewerIndex]], clockwise);
+        // Turning saves at once, which would drop the edit being previewed.
+        if (IsEditing)
+        {
+            ViewModel.Inform(Tr("Save or cancel the edit first, then rotate."));
+            return;
+        }
+        // A playing video holds its file open, so it is let go before the turn is saved, then played again.
+        if (item.IsVideo)
+            StopVideo();
+        await ViewModel.RotateAsync([item], clockwise);
         await ShowViewerImageAsync();
     }
 
     // ---- Editing in the viewer: crop and auto adjust, previewed until Save ----
 
-    private bool IsEditing => ViewerCropButton.IsChecked == true || ViewerAutoButton.IsChecked == true;
+    private bool IsEditing => _cropping || _autoLight || _appliedCrop is not null || HasPixelChanges;
 
     private PhotoItemViewModel? ViewerItem => _viewerIndex < _viewerItems.Count ? _viewerItems[_viewerIndex] : null;
 
-    private void ViewerCrop_Click(object sender, RoutedEventArgs e)
+    /// <summary>
+    /// Starts or ends cropping (the Edit pane's Crop and straighten button, R, or Apply in its card). Ending keeps the
+    /// frame as the crop to save, shown with the rest all but hidden, so other edits can follow before Save (test 3.7);
+    /// starting again puts the frame back where it was. Cancel in the card ends it without keeping (CancelCropping).
+    /// </summary>
+    private void SetCropping(bool on)
     {
         if (_viewerPixels is null)
+            on = false;
+        if (on == _cropping)
         {
-            ViewerCropButton.IsChecked = false;
+            UpdateEditBar();
             return;
         }
-        if (ViewerCropButton.IsChecked == true)
-            ResetCropRatio();
+        RecordEditStep("crop", coalesce: false);
+        // Undo and Cancel put the crop back themselves (RestoreEdit, CancelCropping).
+        if (!on && !_restoringEditStep)
+        {
+            var frame = ViewerCanvas.Crop;
+            _appliedCrop = frame is { Width: < 0.999 } or { Height: < 0.999 } ? frame : null;
+            _appliedCropShape = _appliedCrop is null ? null : (CropRatioCombo.SelectedIndex, CropTurnButton.IsChecked == true);
+        }
+        if (on)
+        {
+            if (!_restoringEditStep)
+                _straightenAtCropStart = _straighten;
+            ResetCropRatio(); // before cropping starts, so the new shape is no step of its own
+            if (_appliedCropShape is { } shape && shape.Ratio >= 0 && shape.Ratio < CropRatioCombo.Items.Count)
+            {
+                CropRatioCombo.SelectedIndex = shape.Ratio;
+                CropTurnButton.IsChecked = shape.Turned;
+            }
+        }
+        if (on && ViewerCanvas.IsSplit)
+            SetSplit(false); // the crop frame needs the whole photo
+        _cropping = on;
+        if (_cropping)
+        {
+            // The crop frame takes the pointer again from the retouch brush.
+            foreach (var button in RetouchButtons)
+                button.IsChecked = false;
+            SyncRetouch();
+        }
         ViewerCanvas.Ratio = SelectedCropRatio();
-        ViewerCanvas.IsCropping = ViewerCropButton.IsChecked == true;
+        ViewerCanvas.IsCropping = _cropping;
+        if (_cropping && _appliedCrop is { } kept)
+            ViewerCanvas.ShowCrop(kept);
         UpdateEditBar();
     }
 
-    private async void ViewerAuto_Click(object sender, RoutedEventArgs e)
+    /// <summary>
+    /// Cancel in the crop card (or Esc): puts the crop and the straightening back as they were when the card opened.
+    /// It is a step of its own, so Undo brings the frame back.
+    /// </summary>
+    private void CancelCropping()
     {
-        if (_viewerPixels is not { } pixels)
+        if (!_cropping)
+            return;
+        RecordEditStep("crop", coalesce: false);
+        _restoringEditStep = true; // keeps the crop applied before, records no step of its own
+        try
         {
-            ViewerAutoButton.IsChecked = false;
+            SetCropping(false);
+        }
+        finally
+        {
+            _restoringEditStep = false;
+        }
+        if (Math.Abs(_straighten - _straightenAtCropStart) >= 0.01)
+        {
+            _straighten = _straightenAtCropStart;
+            SyncEditPane();
+        }
+        EditBeforeButton.IsChecked = false;
+        UpdateEditBar();
+        if (IsEditing)
+            RenderPreview();
+        else if (_viewerPixels is { } pixels)
+            _ = ShowPixelsAsync(pixels);
+    }
+
+    /// <summary>Turns Enhance light (the automatic contrast and brightness, Ctrl+U) on or off.</summary>
+    private async void SetAutoLight(bool on)
+    {
+        if (_viewerPixels is null)
+            on = false;
+        if (on == _autoLight)
+        {
+            UpdateEditBar();
             return;
         }
+        RecordEditStep("auto", coalesce: false);
+        _autoLight = on;
+        EditBeforeButton.IsChecked = false;
         UpdateEditBar();
-        if (ViewerAutoButton.IsChecked == true)
+        if (_autoLight && _viewerPixels is { } shown)
         {
-            var preview = await Task.Run(() =>
-            {
-                _autoCurve = ImageMath.AutoAdjustCurve(pixels.Pixels);
-                var copy = (byte[])pixels.Pixels.Clone();
-                ImageMath.ApplyCurve(copy, _autoCurve);
-                return pixels with { Pixels = copy };
-            });
-            if (ViewerAutoButton.IsChecked == true && ReferenceEquals(pixels, _viewerPixels))
-                ViewerCanvas.Source = await ImageLoader.ToImageSourceAsync(preview);
+            var curve = await Task.Run(() => ImageMath.AutoAdjustCurve(shown.Pixels));
+            if (!_autoLight || !ReferenceEquals(shown, _viewerPixels))
+                return;
+            _autoCurve = curve;
         }
         else
-        {
             _autoCurve = null;
-            ViewerCanvas.Source = await ImageLoader.ToImageSourceAsync(pixels);
-        }
+        // With the sliders, flips and the before/after button of the Edit pane (MainWindow.EditPane.cs).
+        RenderPreview();
     }
 
     private void CropRatio_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (ViewerCanvas is not null && ViewerCropButton.IsChecked == true)
+        if (ViewerCanvas is not null && _cropping && !_restoringEditStep)
+        {
+            RecordEditStep("crop shape", coalesce: false, cropShapeBefore: (_cropRatioShown, CropTurnButton.IsChecked == true));
             ViewerCanvas.Ratio = SelectedCropRatio();
+        }
+        _cropRatioShown = CropRatioCombo.SelectedIndex;
+        UpdateEditFooter();
     }
 
     private void CropTurn_Click(object sender, RoutedEventArgs e)
     {
-        if (ViewerCropButton.IsChecked == true)
-            ViewerCanvas.Ratio = SelectedCropRatio();
+        if (!_cropping)
+            return;
+        RecordEditStep("crop shape", coalesce: false, cropShapeBefore: (CropRatioCombo.SelectedIndex, CropTurnButton.IsChecked != true));
+        ViewerCanvas.Ratio = SelectedCropRatio();
+        UpdateEditFooter();
     }
 
     private double SelectedCropRatio() =>
@@ -1537,7 +2033,7 @@ public sealed partial class MainWindow : Window
         return text;
     }
 
-    private async Task ShowSettingsAsync(CloudService? cloudTab = null, string? tab = null)
+    private async Task ShowSettingsAsync(CloudService? cloudTab = null, string? tab = null, bool showDetailChoice = false)
     {
         // Tagging tab
         var language = new ComboBox { Header = Tr("Language of the tags"), MinWidth = 160 };
@@ -1547,23 +2043,41 @@ public sealed partial class MainWindow : Window
 
         var list = new TagListEditor(Tr("Tags the photos may get"), ViewModel.AutoTagLabels);
 
-        // Switching the language swaps in the starter list for it, unless the user has made their own list.
+        // Switching the language swaps the list for the same tags in that language when it is made of the
+        // starter list and tag packs only; a list with tags of the user's own is kept as it is.
         var shownLanguage = ViewModel.AutoTagLanguage;
         language.SelectionChanged += (_, _) =>
         {
             var picked = language.SelectedIndex == 1 ? "de" : "en";
-            if (list.Tags.SequenceEqual(AutoTags.StarterList(shownLanguage)))
-                list.Tags = AutoTags.StarterList(picked);
+            if (TagPacks.Translate(list.Tags, shownLanguage, picked) is { } translated)
+                list.Tags = translated;
             shownLanguage = picked;
         };
 
-        var threshold = new Slider { Foreground = ThemeBrush("AccentFillColorDefaultBrush"), Minimum = 5, Maximum = 80, StepFrequency = 1, Value = Math.Round(ViewModel.AutoTagThreshold * 100) };
-        void ShowThreshold() => threshold.Header = Tr("How clearly a tag must stand out: {0:0} % (higher: fewer, surer tags)", threshold.Value);
+        // Standard in the middle, curved scale (see AutoTagSettings.ThresholdFromSlider); words instead of percent.
+        var savedPosition = Math.Round(AutoTagSettings.SliderFromThreshold(ViewModel.AutoTagThreshold));
+        var threshold = new Slider
+        {
+            Foreground = ThemeBrush("AccentFillColorDefaultBrush"), Minimum = 0, Maximum = 100, StepFrequency = 1,
+            TickFrequency = AutoTagSettings.SliderMiddle, TickPlacement = Microsoft.UI.Xaml.Controls.Primitives.TickPlacement.Outside,
+            IsThumbToolTipEnabled = false, Value = savedPosition,
+        };
+        void ShowThreshold() => threshold.Header = Tr("How many tags: {0}", threshold.Value switch
+        {
+            < 20 => Tr("many, some may be wrong"),
+            < 42 => Tr("more"),
+            <= 58 => Tr("standard"),
+            <= 80 => Tr("fewer"),
+            _ => Tr("only very sure ones"),
+        });
         ShowThreshold();
         threshold.ValueChanged += (_, _) => ShowThreshold();
+        var standardThreshold = new HyperlinkButton { Content = Tr("Back to standard"), Padding = new Thickness(0) };
+        standardThreshold.Click += (_, _) => threshold.Value = AutoTagSettings.SliderMiddle;
 
         var reset = new HyperlinkButton { Content = Tr("Use the starter list"), Padding = new Thickness(0) };
         reset.Click += (_, _) => list.Tags = AutoTags.StarterList(language.SelectedIndex == 1 ? "de" : "en");
+        var packs = TagPacksButton(list, () => language.SelectedIndex == 1 ? "de" : "en");
 
         // In the background (L-7): which photos get tags by themselves, and searching in your own words.
         var automaticTagging = new ComboBox { Header = Tr("Tag photos by themselves, in the background"), MinWidth = 320 };
@@ -1582,6 +2096,7 @@ public sealed partial class MainWindow : Window
         var taggingProgress = ProgressText(() => ViewModel.VectorProgressText());
         var peopleProgress = ProgressText(() => ViewModel.FaceScanProgressText());
         var qualityProgress = ProgressText(() => ViewModel.QualityProgressText());
+        var duplicatesProgress = ProgressText(() => ViewModel.PictureHashProgressText());
 
         var tagging = new StackPanel
         {
@@ -1595,8 +2110,9 @@ public sealed partial class MainWindow : Window
                 },
                 language,
                 list.View,
-                reset,
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Children = { packs, reset } },
                 threshold,
+                standardThreshold,
                 new Border { Height = 1, Background = ThemeBrush("DividerStrokeColorDefaultBrush") },
                 automaticTagging,
                 searchByMeaning,
@@ -1687,6 +2203,7 @@ public sealed partial class MainWindow : Window
                 findPeople,
                 peopleProgress,
                 findDuplicates,
+                duplicatesProgress,
                 checkQuality,
                 qualityProgress,
                 new TextBlock
@@ -1722,10 +2239,28 @@ public sealed partial class MainWindow : Window
         {
             OnContent = Tr("On"),
             OffContent = Tr("Off"),
-            Header = Tr("Use only the processor for AI upscaling"),
+            Header = Tr("Use only the processor for AI upscaling, the magic eraser, noise reduction and blur removal"),
             IsOn = ViewModel.UpscaleOnProcessorOnly,
             Margin = new Thickness(0, 12, 0, 0),
         };
+
+        // Which model Scale up draws faces again with (Lasse, 2026-12-01: try both on real photos).
+        var faceModel = new ComboBox
+        {
+            Header = Tr("Scale up draws faces again with"),
+            Items = { Tr("GFPGAN (crisper)"), Tr("RestoreFormer++ (more natural)") },
+            SelectedIndex = ViewModel.FaceRestoreKind == FaceRestoreKind.RestoreFormer ? 1 : 0,
+            Margin = new Thickness(0, 12, 0, 0),
+        };
+
+        // What the Beauty look does (E-10); the same choice is in the right-click menu of its button.
+        var beautyChecks = BeautyPartLabels()
+            .Select(p => (p.Part, Box: new CheckBox { Content = p.Label, IsChecked = ViewModel.BeautyParts.HasFlag(p.Part) }))
+            .ToList();
+        var beautyPanel = new StackPanel { Spacing = 0, Margin = new Thickness(0, 12, 0, 0) };
+        beautyPanel.Children.Add(new TextBlock { Text = Tr("The Beauty look"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
+        foreach (var check in beautyChecks)
+            beautyPanel.Children.Add(check.Box);
 
         var croppingPanel = new StackPanel
         {
@@ -1742,7 +2277,7 @@ public sealed partial class MainWindow : Window
                 backUp,
                 new TextBlock
                 {
-                    Text = Tr("Like the app's own edits, the copy goes into a hidden .originals folder next to the photo, so Undo and Back to original still work after editing it elsewhere."),
+                    Text = Tr("Undo and Back to original still work after editing a photo in these apps."),
                     TextWrapping = TextWrapping.Wrap,
                 },
                 processorOnly,
@@ -1751,6 +2286,13 @@ public sealed partial class MainWindow : Window
                     Text = Tr("Repairing a damaged photo can bring back detail with AI. It runs on the graphics card when there is one; turn this on if it fails there or the result looks wrong."),
                     TextWrapping = TextWrapping.Wrap,
                 },
+                faceModel,
+                new TextBlock
+                {
+                    Text = Tr("The model is downloaded the next time Scale up needs it. Each face is checked against the person’s other photos, so it keeps looking like them."),
+                    TextWrapping = TextWrapping.Wrap,
+                },
+                beautyPanel,
             },
         };
         var cropping = new ScrollViewer
@@ -1809,6 +2351,7 @@ public sealed partial class MainWindow : Window
         });
         tags.Visibility = Visibility.Collapsed;
         var datesAndPlaces = DatesAndPlacesPage(out var chosenDatesAndPlaces);
+        var tracksPage = TracksPage(out var chosenTracks);
 
         // Info tab: version and credits
         var info = InfoPage();
@@ -1839,6 +2382,8 @@ public sealed partial class MainWindow : Window
             dialog?.Hide();
         }, out var chosenUpdates);
 
+        var detailHeading = new TextBlock { Text = Tr("More details in the info pane"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] };
+
         // App tab: how the gallery behaves, the details pane, the language and updates.
         gallery.Visibility = languagePage.Visibility = Visibility.Visible;
         var appPage = new ScrollViewer
@@ -1853,7 +2398,7 @@ public sealed partial class MainWindow : Window
                 {
                     gallery,
                     new Border { Height = 1, Background = ThemeBrush("DividerStrokeColorDefaultBrush") },
-                    new TextBlock { Text = Tr("More details in the info pane"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] },
+                    detailHeading,
                     detailGrid,
                     new Border { Height = 1, Background = ThemeBrush("DividerStrokeColorDefaultBrush") },
                     new TextBlock { Text = Tr("Language"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] },
@@ -1894,6 +2439,7 @@ public sealed partial class MainWindow : Window
             (Tr("Appearance"), "\uE790", appearance),
             (Tr("Tags"), "\uE8EC", tagsPage),
             (Tr("Dates and places"), "\uE787", datesAndPlaces),
+            (Tr("GPS tracks"), "\uE81D", tracksPage),
             (Tr("Editing"), "\uE7A8", cropping),
             (Tr("Linked apps"), "\uE71B", linked),
             (Tr("Keyboard"), "\uE765", keyboard),
@@ -1947,6 +2493,16 @@ public sealed partial class MainWindow : Window
         };
         // Wide enough for the tab list next to the pages.
         dialog.Resources["ContentDialogMaxWidth"] = 900.0;
+        if (showDetailChoice)
+        {
+            // From the hint under "More details": scroll to the choice and put the keyboard on its first box.
+            dialog.Opened += (_, _) =>
+            {
+                detailHeading.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0, AnimationDesired = false });
+                if (detailBoxes.Count > 0)
+                    detailBoxes[0].Box.Focus(FocusState.Programmatic);
+            };
+        }
         var answer = await dialog.ShowThemedAsync();
         dialogClosed.Cancel();
         if (showTag is not null)
@@ -1965,9 +2521,11 @@ public sealed partial class MainWindow : Window
 
         if (chosenLanguage() is { } uiLanguage)
             ViewModel.SaveUiLanguage(uiLanguage);
-        var (keepDatesInSync, placeLanguage, addPlaceNames) = chosenDatesAndPlaces();
+        var (keepDatesInSync, syncDatesInBackground, placeLanguage, addPlaceNames) = chosenDatesAndPlaces();
         ViewModel.SaveDatesAndPlaces(keepDatesInSync, placeLanguage);
+        ViewModel.SaveSyncDatesInBackground(syncDatesInBackground);
         ViewModel.SaveAddPlaceNamesAutomatically(addPlaceNames);
+        SaveTrackSettings(chosenTracks());
 
         var (theme, palette) = chosenAppearance();
         ViewModel.SaveAppearance(theme, palette);
@@ -1976,7 +2534,9 @@ public sealed partial class MainWindow : Window
         var labels = list.Tags;
         // Kept as "the starter list" while unchanged, so it follows the language.
         var isStarter = labels.SequenceEqual(AutoTags.StarterList(code));
-        ViewModel.SaveAutoTagSettings(isStarter ? null : labels, code, threshold.Value / 100);
+        // An untouched slider keeps the saved threshold exactly, so nothing counts as changed.
+        var chosenThreshold = threshold.Value == savedPosition ? ViewModel.AutoTagThreshold : AutoTagSettings.ThresholdFromSlider(threshold.Value);
+        ViewModel.SaveAutoTagSettings(isStarter ? null : labels, code, chosenThreshold);
         // Background tagging and searching in your own words need the tagging model: ask for it now (Settings
         // has closed), and leave both off if it isn't wanted, so the settings never say on while nothing happens.
         var automaticKey = MainViewModel.AutomaticTaggingChoices[Math.Max(0, automaticTagging.SelectedIndex)].Key;
@@ -2009,49 +2569,48 @@ public sealed partial class MainWindow : Window
             ViewModel.SaveBackUpBeforeOpenWith(backUp.IsOn);
         if (processorOnly.IsOn != ViewModel.UpscaleOnProcessorOnly)
             ViewModel.SaveUpscaleOnProcessorOnly(processorOnly.IsOn);
+        var chosenFaceModel = faceModel.SelectedIndex == 1 ? FaceRestoreKind.RestoreFormer : FaceRestoreKind.Gfpgan;
+        if (chosenFaceModel != ViewModel.FaceRestoreKind)
+            ViewModel.SaveFaceRestoreKind(chosenFaceModel);
+        var beautyParts = beautyChecks.Where(c => c.Box.IsChecked == true).Aggregate(BeautyParts.None, (all, c) => all | c.Part);
+        if (beautyParts != ViewModel.BeautyParts)
+            ViewModel.SaveBeautyParts(beautyParts);
         var (updateChannel, checkForUpdates) = chosenUpdates();
         ViewModel.SaveUpdateSettings(updateChannel, checkForUpdates);
         if (updateTo is not null)
             await UpdateAsync(updateTo);
     }
 
+    /// <summary>Brings the Edit pane, its crop controls and its footer up to date with the edit being previewed.</summary>
     private void UpdateEditBar()
     {
-        ViewerEditBar.Visibility = IsEditing ? Visibility.Visible : Visibility.Collapsed;
-        CropShapePanel.Visibility = ViewerCropButton.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-        if (ViewerItem is not { } item)
-            return;
-
-        // WebP and GIF can be read but not written by Windows, so those are saved as JPEG.
-        var canKeepFormat = ImageEncoder.CanEncode(Path.GetExtension(item.Path));
-        SaveFormatCombo.IsEnabled = canKeepFormat;
-        if (!canKeepFormat)
-            SaveFormatCombo.SelectedIndex = 1;
-        ViewerEditHint.Text = ViewerCropButton.IsChecked == true
-            ? Tr("Drag the frame to move it and its corners to resize it.")
-            : Tr("Showing the adjusted photo. Save keeps the original in a hidden .originals folder.");
+        SyncEditPane();
+        FlattenPanoramaForEdit();
+        ShowToolCard(CropShapePanel, _cropping);
+        SyncKeptCrop();
+        UpdateEditFooter();
     }
 
     private void UpdateUndoButtons()
     {
         var edits = ViewerItem is { } item ? EditHistory.EditCount(item.Path) : 0;
-        ViewerUndoButton.IsEnabled = edits > 0;
-        ViewerRevertButton.IsEnabled = edits > 0;
+        SavedEditsPanel.Visibility = edits > 0 ? Visibility.Visible : Visibility.Collapsed;
+        SavedEditsText.Text = edits == 1 ? Tr("Saved with 1 edit.") : Tr("Saved with {0} edits.", edits);
+        UpdateEditFooter();
 
-        // An animated WebP can't be turned. Faded rather than disabled, so the tooltip still says why (as Busy.Gate does).
-        var animated = ViewerItem is { } shown && PhotoGallery.Core.SupportedFormats.IsAnimatedWebp(shown.Path);
+        // An animated WebP or an AVI, MTS, MKV or WMV video can't be turned. Faded rather than disabled, so the
+        // tooltip still says why (as Busy.Gate does).
+        var stuck = ViewerItem is { CanRotate: false } shown ? PixelTurner.CantRotateHint(shown.Path) : null;
         foreach (var (button, tip) in new[] { (ViewerRotateLeftButton, Tr("Rotate left (Ctrl+,)")), (ViewerRotateRightButton, Tr("Rotate right (Ctrl+.)")) })
         {
-            button.Opacity = animated ? 0.4 : 1;
-            ToolTipService.SetToolTip(button, animated ? PixelTurner.AnimatedWebpHint : tip);
+            button.Opacity = stuck is null ? 1 : 0.4;
+            ToolTipService.SetToolTip(button, stuck ?? tip);
         }
     }
 
-    private void ViewerCancelEdit_Click(object sender, RoutedEventArgs e) => CancelEdit();
-
     private void CancelEdit()
     {
-        var wasAdjusted = ViewerAutoButton.IsChecked == true;
+        var wasAdjusted = _autoLight || HasPixelChanges;
         EndEdit();
         if (wasAdjusted && _viewerPixels is { } pixels)
             _ = ShowPixelsAsync(pixels);
@@ -2061,34 +2620,133 @@ public sealed partial class MainWindow : Window
 
     private void EndEdit()
     {
-        ViewerCropButton.IsChecked = false;
-        ViewerAutoButton.IsChecked = false;
+        _cropping = false;
+        _appliedCrop = null;
+        _appliedCropShape = null;
+        _autoLight = false;
         ViewerCanvas.IsCropping = false;
         _autoCurve = null;
+        ResetPixelChanges();
+        _editSteps.Clear();
         UpdateEditBar();
     }
 
-    private async void ViewerSaveEdit_Click(object sender, RoutedEventArgs e)
+    private async void ViewerSaveEdit_Click(object sender, RoutedEventArgs e) => await SaveViewerEditAsync();
+
+    private async void SaveAsJpeg_Click(object sender, RoutedEventArgs e) => await SaveViewerEditAsync(asJpeg: true);
+
+    private async void SaveCopy_Click(object sender, RoutedEventArgs e) => await SaveViewerEditAsync(asCopy: true);
+
+    private async void SaveJpegCopy_Click(object sender, RoutedEventArgs e) => await SaveViewerEditAsync(asJpeg: true, asCopy: true);
+
+    /// <summary>
+    /// Saves the edit on show, over the photo or (<paramref name="asCopy"/>) as a new file next to it; false when it
+    /// wasn't saved (still retouching, or the save failed).
+    /// </summary>
+    private async Task<bool> SaveViewerEditAsync(bool asJpeg = false, bool asCopy = false)
     {
         if (ViewerItem is not { } item)
-            return;
+            return true;
 
         // A crop that still covers (nearly) the whole photo is no crop.
-        Rect? crop = ViewerCropButton.IsChecked == true ? ViewerCanvas.Crop : null;
+        Rect? crop = _cropping ? ViewerCanvas.Crop : _appliedCrop;
         if (crop is { Width: > 0.999, Height: > 0.999 })
             crop = null;
-        var curve = ViewerAutoButton.IsChecked == true ? _autoCurve : null;
-        if (crop is null && curve is null)
+        var curve = _autoLight ? _autoCurve : null;
+        if (crop is null && curve is null && !HasPixelChanges)
         {
             CancelEdit();
-            return;
+            return true;
         }
 
-        ViewerProgress.IsActive = true;
-        var saved = await ViewModel.SaveEditAsync(item, crop, curve, asJpeg: SaveFormatCombo.SelectedIndex == 1);
-        ViewerProgress.IsActive = false;
+        if (_retouching)
+        {
+            ViewModel.Inform(Tr("Wait a moment until the retouch is done, then save."));
+            return false;
+        }
+        if (!await ConfirmEditLossAsync(item, asJpeg, asCopy))
+            return false;
+        // The models Scale up needs (the face model may have been changed in Settings since the size was chosen).
+        if (_scaleUp != ScaleUpTarget.None && !await EnsureScaleUpModelsAsync())
+            return false;
+        // Scale up asks first when it would take long here, and can then use the faster model instead.
+        var scaleUpQuality = MainViewModel.ScaleUpQuality;
+        var scaleUpEvenIfSlow = false;
+        bool saved;
+        while (true)
+        {
+            try
+            {
+                saved = await SaveViewerEditOnceAsync(item, crop, curve, asJpeg, asCopy, scaleUpQuality, scaleUpEvenIfSlow);
+                break;
+            }
+            catch (SlowUpscaleException slow)
+            {
+                ViewerProgress.IsActive = false;
+                if (await AskSlowScaleUpAsync(slow, scaleUpQuality) is not { } quality)
+                    return false;
+                (scaleUpQuality, scaleUpEvenIfSlow) = (quality, quality == scaleUpQuality);
+            }
+        }
         if (saved)
+        {
+            // A copy leaves this photo as it was: the edit ends and the photo shows unchanged.
+            if (asCopy)
+                CancelEdit();
             await ShowViewerImageAsync();
+        }
+        return saved;
+    }
+
+    private async Task<bool> SaveViewerEditOnceAsync(PhotoItemViewModel item, Rect? crop, byte[]? curve, bool asJpeg, bool asCopy,
+                                                     UpscaleQuality scaleUpQuality, bool scaleUpEvenIfSlow)
+    {
+        ViewerProgress.IsActive = true;
+        try
+        {
+            return await ViewModel.SaveEditAsync(item, crop, curve, _adjustments, _flipHorizontal, _flipVertical, StraightenBeforeFlip,
+                                                  ChosenLook, _lookStrength, _strokes.ToList(),
+                                                  ChosenLook is { Beauty: true } ? _beautyFaces ?? [] : [], ViewModel.BeautyParts,
+                                                  asJpeg: asJpeg, asCopy: asCopy, noiseStrength: AiNoiseStrength,
+                                                  deblurStrength: DeblurStrength, sharpenStrength: QuickSharpenStrength,
+                                                  quickNoiseStrength: QuickNoiseStrength,
+                                                  scaleUp: _scaleUp, scaleUpQuality: scaleUpQuality, scaleUpEvenIfSlow: scaleUpEvenIfSlow);
+        }
+        finally
+        {
+            ViewerProgress.IsActive = false;
+        }
+    }
+
+    /// <summary>
+    /// Says before saving what the edit can't keep (E-16): HDR, when the edited file can't carry the gain map, and
+    /// Lightroom's own edits, which are removed so Lightroom doesn't put them on top of this edit. One question for
+    /// both; true when there is nothing to say or the user chose to save.
+    /// </summary>
+    private async Task<bool> ConfirmEditLossAsync(PhotoItemViewModel item, bool asJpeg, bool asCopy)
+    {
+        if (await ViewModel.CheckEditAsync(item, asJpeg) is not { } check)
+            return true;
+        var lines = new List<string>();
+        if (check.LosesHdr)
+            lines.Add(asCopy
+                ? Tr("This is an HDR photo. The copy can’t keep the extra brightness for HDR screens, so it will look the same on every screen (SDR).")
+                : Tr("This is an HDR photo. The edited photo can’t keep the extra brightness for HDR screens, so it will look the same on every screen (SDR)."));
+        // A copy is a new file: the photo keeps Lightroom's edits, so there is nothing to ask.
+        if (check.RemovesLightroomEdits && !asCopy)
+            lines.Add(Tr("This photo has edits from Lightroom or Camera Raw. They will be removed, so Lightroom doesn’t put its edit on top of this one."));
+        if (lines.Count == 0)
+            return true;
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot,
+            Title = Tr("Save the edit?"),
+            Content = new TextBlock { Text = string.Join("\n\n", lines), TextWrapping = TextWrapping.Wrap },
+            PrimaryButtonText = Tr("Save"),
+            CloseButtonText = Tr("Cancel"),
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        return await dialog.ShowThemedAsync() == ContentDialogResult.Primary;
     }
 
     private async void ViewerUndo_Click(object sender, RoutedEventArgs e)
@@ -2124,7 +2782,14 @@ public sealed partial class MainWindow : Window
     // The viewer's keys (Esc, arrows) only act while the viewer is open.
     private void ViewerAccelerator_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (!IsViewerOpen)
+        // Esc first puts away the retouch brush or cancels the crop, and only then leaves the viewer.
+        if (sender.Key == VirtualKey.Escape && IsViewerOpen && EndEditTool(cancel: true))
+        {
+            args.Handled = true;
+            return;
+        }
+        // On a slider of the Edit pane the arrows move the slider, not to the next photo (which would drop the edit).
+        if (!IsViewerOpen || (sender.Key is VirtualKey.Left or VirtualKey.Right && FocusManager.GetFocusedElement(Root.XamlRoot) is Slider))
             args.Handled = true;
     }
 }

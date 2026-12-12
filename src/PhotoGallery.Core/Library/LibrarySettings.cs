@@ -29,11 +29,30 @@ public sealed class LibrarySettings
     /// <summary>AI upscaling runs on the processor even when a graphics card could do it (see Editing.Upscaler).</summary>
     public bool UpscaleOnProcessorOnly { get; set; }
 
+    /// <summary>The model Scale up draws faces again with (see Editing.FaceRestoreModel).</summary>
+    public Editing.FaceRestoreKind FaceRestoreModel { get; set; }
+
+    /// <summary>The looks pinned to the top of the Edit pane, in the order they were pinned (Look keys).</summary>
+    public List<string> PinnedLooks { get; set; } = [];
+
+    /// <summary>The Edit pane's sections folded away (false) or opened (true) by hand, by their key; the others keep their default.</summary>
+    public Dictionary<string, bool> EditSectionsOpen { get; set; } = [];
+
+    /// <summary>What the Beauty look does (E-10): smooth skin, brighten eyes, whiten teeth, soften shadows under the eyes.</summary>
+    public Editing.BeautyParts BeautyParts { get; set; } = Editing.BeautyParts.All;
+
     /// <summary>The order the photo grid starts in for every folder (a <see cref="PhotoSort"/> key).</summary>
     public string PhotoSort { get; set; } = Library.PhotoSort.Oldest;
 
     /// <summary>Editing or shifting the date taken also sets the file's other dates (see MetadataChanges.SyncOtherDates).</summary>
     public bool KeepDatesInSync { get; set; } = true;
+
+    /// <summary>
+    /// Every photo in the library has its dates brought in line with its date taken in the background
+    /// (Metadata.DateSync). Off until the user turns it on: it rewrites the details of many files at once, which
+    /// cloud folders such as OneDrive then upload again.
+    /// </summary>
+    public bool SyncDatesInBackground { get; set; }
 
     /// <summary>New photos are looked at for faces in the background, once the face models are downloaded.</summary>
     public bool FindPeopleAutomatically { get; set; } = true;
@@ -91,6 +110,9 @@ public sealed class LibrarySettings
     /// <summary>Width of the map beside the grid (the Map button in the Library), as last dragged.</summary>
     public double MapPaneWidth { get; set; } = 520;
 
+    /// <summary>The main window's size, position and maximized state as it closed; null until it first closes.</summary>
+    public Appearance.WindowPlacement? Window { get; set; }
+
     /// <summary>True when the folder pane was folded into its strip of icons.</summary>
     public bool NavPaneFolded { get; set; }
 
@@ -105,6 +127,9 @@ public sealed class LibrarySettings
 
     /// <summary>Where imported photos go (F-1); null: the first library folder.</summary>
     public string? ImportFolder { get; set; }
+
+    /// <summary>How fast the website import reads a site (F-8): 0 normal, 1 slow, 2 very slow.</summary>
+    public int WebImportPace { get; set; }
 
     /// <summary>The dated folders imported photos go into, e.g. "{year}/{date} {event}".</summary>
     public string ImportPattern { get; set; } = Import.ImportPlanner.DefaultPattern;
@@ -206,6 +231,22 @@ public sealed class AutoTagSettings
     public const double DefaultThreshold = 0.15;
 
     /// <summary>
+    /// The Settings slider runs from 0 to 100 with the standard threshold in the middle (Lasse, 2026-12-01: tweak
+    /// up or down from a sensible default without minding the maths). The scale is curved: each quarter of the
+    /// slider doubles or halves the threshold, from about 4 % to 60 %, so small thresholds aren't squeezed into a
+    /// sliver at one end.
+    /// </summary>
+    public static double ThresholdFromSlider(double position) =>
+        DefaultThreshold * Math.Pow(2, (Math.Clamp(position, 0, 100) - SliderMiddle) / SliderStepsPerDoubling);
+
+    /// <inheritdoc cref="ThresholdFromSlider"/>
+    public static double SliderFromThreshold(double threshold) =>
+        threshold <= 0 ? 0 : Math.Clamp(SliderMiddle + SliderStepsPerDoubling * Math.Log2(threshold / DefaultThreshold), 0, 100);
+
+    public const double SliderMiddle = 50;
+    private const double SliderStepsPerDoubling = 25;
+
+    /// <summary>
     /// Which photos are tagged in the background, without being asked (Lasse, 2026-10-31): "new" (photos that
     /// arrive in a folder the library already knew, e.g. an import), "all" (existing photos without auto tags
     /// too) or "off".
@@ -221,4 +262,27 @@ public sealed class AutoTagSettings
     /// ready for that in the background, once the tagging model is downloaded.
     /// </summary>
     public bool SearchByMeaning { get; set; } = true;
+
+    /// <summary>
+    /// The tag lists used with "Auto-tag with other tags…" (Lasse, 2026-11-30), newest first, so a list
+    /// like "indoors, outdoors" can be picked again for the next trip.
+    /// </summary>
+    public List<List<string>> OtherLists { get; set; } = [];
+
+    /// <summary>"Auto-tag with other tags…" gives each photo only the one tag that fits best (sorting into groups).</summary>
+    public bool OtherListBestOnly { get; set; }
+
+    /// <summary>How many lists <see cref="OtherLists"/> keeps.</summary>
+    public const int OtherListsKept = 8;
+
+    /// <summary>Puts <paramref name="list"/> first in <see cref="OtherLists"/>, dropping an earlier copy and the oldest beyond the limit.</summary>
+    public void RememberOtherList(IReadOnlyList<string> list)
+    {
+        if (list.Count == 0)
+            return;
+        OtherLists.RemoveAll(l => l.Count == list.Count && l.Zip(list).All(p => string.Equals(p.First, p.Second, StringComparison.OrdinalIgnoreCase)));
+        OtherLists.Insert(0, list.ToList());
+        if (OtherLists.Count > OtherListsKept)
+            OtherLists.RemoveRange(OtherListsKept, OtherLists.Count - OtherListsKept);
+    }
 }

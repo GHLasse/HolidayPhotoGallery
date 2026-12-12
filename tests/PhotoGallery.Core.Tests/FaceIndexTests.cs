@@ -74,6 +74,77 @@ public sealed class FaceIndexTests : IAsyncLifetime
         Assert.Equal(1, _index.CountUnnamedFaces());
     }
 
+    [Fact]
+    public void Photos_with_unnamed_faces_can_be_found()
+    {
+        string Add(string name, params PersonTag[] people)
+        {
+            var path = Path.Combine(_photos.Path, name + ".jpg");
+            _index!.Upsert([new IndexedPhoto { Path = path, Folder = _photos.Path, People = people }]);
+            return path;
+        }
+        NewFace Face(double x) => new(new FaceBox(x, 0.1, 0.1, 0.1), 0.9f, Vector(1, (float)x), null);
+        string[] Find(PhotoQuery query) => [.. _index!.Search(query).Select(p => Path.GetFileNameWithoutExtension(p.Path)).Order()];
+
+        var landscape = Add("landscape");                       // looked at, no faces
+        var notLooked = Add("not-looked-at");                    // never looked at for faces
+        var allNamed = Add("all-named", new PersonTag("Anna", new FaceBox(0.1, 0.1, 0.1, 0.1)));
+        var oneUnnamed = Add("one-unnamed", new PersonTag("Anna", new FaceBox(0.1, 0.1, 0.1, 0.1)));
+        var stranger = Add("stranger");
+        var hidden = Add("hidden");
+        var wholePhoto = Add("whole-photo", new PersonTag("Ben", new FaceBox(0, 0, 1, 1)));
+        var wholePhotoAndMore = Add("whole-photo-and-more", new PersonTag("Ben", new FaceBox(0, 0, 1, 1)));
+        var video = Path.Combine(_photos.Path, "clip.mp4");
+        _index!.Upsert([new IndexedPhoto { Path = video, Folder = _photos.Path }]);
+
+        _index.SaveFaces(landscape, []);
+        _index.SaveFaces(allNamed, [Face(0.1)]);
+        _index.SaveFaces(oneUnnamed, [Face(0.1), Face(0.6)]);
+        _index.SaveFaces(stranger, [Face(0.3)]);
+        _index.SaveFaces(hidden, [Face(0.3)]);
+        _index.IgnoreFace(_index.GetFaces(hidden)[0].Id);
+        _index.SaveFaces(wholePhoto, [Face(0.4)]);
+        _index.SaveFaces(wholePhotoAndMore, [Face(0.2), Face(0.7)]);
+
+        Assert.Equal(["Anna", null], _index.GetFaces(oneUnnamed).Select(f => f.Person));
+        // A person added to the whole photo doesn't name its faces: they still ask "Who is this?".
+        Assert.Equal(["one-unnamed", "stranger", "whole-photo", "whole-photo-and-more"], Find(new PhotoQuery { WithUnnamedFaces = true }));
+        Assert.Equal(["stranger"], Find(new PhotoQuery { WithUnnamedFaces = true, WithoutPeople = true }));
+        // The photos still to look at for faces (not videos), to offer finding them.
+        Assert.Equal(["not-looked-at"], Find(new PhotoQuery { NotFaceScanned = true }));
+        Assert.DoesNotContain(notLooked, _index.Search(new PhotoQuery { WithUnnamedFaces = true }).Select(p => p.Path));
+
+        // The faces choice under Still to do follows Find people automatically (Lasse, 2026-12-11): with it on,
+        // faces still to name; with it off, the photos still to look at for faces.
+        var all = new PhotoQuery { Folder = _photos.Path };
+        Assert.Equal(["one-unnamed", "stranger", "whole-photo", "whole-photo-and-more"], Find(FacesToDoFilter.Apply(all, on: true, findPeopleAutomatically: true)));
+        Assert.Equal(["not-looked-at"], Find(FacesToDoFilter.Apply(all, on: true, findPeopleAutomatically: false)));
+        Assert.Equal(Find(all), Find(FacesToDoFilter.Apply(all, on: false, findPeopleAutomatically: false)));
+        Assert.NotEqual(FacesToDoFilter.Label(true), FacesToDoFilter.Label(false));
+    }
+
+    [Fact]
+    public void Hidden_faces_can_be_listed_and_brought_back()
+    {
+        var path = Path.Combine(_photos.Path, "a.jpg");
+        _index!.Upsert([new IndexedPhoto { Path = path, Folder = _photos.Path }]);
+        _index.SaveFaces(path, [new NewFace(new FaceBox(0.1, 0.1, 0.2, 0.2), 0.9f, Vector(1, 0), null),
+                                new NewFace(new FaceBox(0.4, 0.1, 0.2, 0.2), 0.9f, Vector(0, 1), null),
+                                new NewFace(new FaceBox(0.7, 0.1, 0.2, 0.2), 0.9f, Vector(1, 1), null)]);
+        Assert.Empty(_index.GetHiddenFaces());
+
+        var faces = _index.GetFaces(path);
+        _index.IgnoreFace(faces[0].Id);
+        _index.IgnoreFace(faces[2].Id);
+        // Newest found first, and only the hidden ones.
+        Assert.Equal([faces[2].Id, faces[0].Id], _index.GetHiddenFaces().Select(f => f.Id));
+        Assert.All(_index.GetHiddenFaces(), f => Assert.True(f.Ignored));
+
+        _index.IgnoreFace(faces[0].Id, ignored: false);
+        Assert.Equal(faces[2].Id, Assert.Single(_index.GetHiddenFaces()).Id);
+        Assert.Equal(2, _index.GetAllFaces().Count);
+    }
+
     [ExifToolFact]
     public async Task Found_faces_take_the_names_in_the_file_and_people_can_be_searched()
     {
@@ -147,6 +218,54 @@ public sealed class FaceIndexTests : IAsyncLifetime
 
         Assert.Equal([(Path.Combine(_photos.Path, "c.jpg"), 6), (Path.Combine(_photos.Path, "a.jpg"), 6)], _index.GetNotFaceScanned(10));
         Assert.Single(_index.GetNotFaceScanned(1));
+    }
+
+    [Fact]
+    public void The_people_who_were_there_are_suggested_first()
+    {
+        // The brother looks a little more alike, but the trip's photos are all of Anna and Lasse.
+        var matcher = new FaceMatcher([("Brother", Vector(1, 0.6f, 0)), ("Anna", Vector(1, 0, 0.75f)), ("Lasse", Vector(0, 0, 1))]);
+        var face = Vector(1, 0.35f, 0.3f);
+        Assert.Equal("Brother", matcher.Suggest(face)?.Name);
+
+        var trip = new SuggestionHints([], [], new Dictionary<string, double>(StringComparer.CurrentCultureIgnoreCase) { ["anna"] = 0.8, ["Lasse"] = 0.9 });
+        Assert.Equal("Anna", matcher.Suggest(face, null, trip)?.Name);
+
+        // Tagged on the photo without a marked face counts even more; someone on another face is left out.
+        var tagged = new SuggestionHints(["Lasse"], ["Anna"], trip.InFolder);
+        var ranked = matcher.Rank(face, null, tagged, 5).Select(r => r.Name).ToList();
+        Assert.Equal(["Brother", "Lasse"], ranked);
+        var lasseAlike = Vector(0.5f, 0.3f, 0.8f);
+        Assert.Equal("Anna", matcher.Suggest(lasseAlike)?.Name);
+        Assert.Equal("Lasse", matcher.Suggest(lasseAlike, null, tagged)?.Name);
+
+        // A person tagged only in another program (no face to compare) is still offered to pick.
+        var other = new SuggestionHints(["Grandma"], [], new Dictionary<string, double>());
+        Assert.Contains("Grandma", matcher.Rank(face, null, other, 5).Select(r => r.Name));
+        Assert.NotEqual("Grandma", matcher.Suggest(face, null, other)?.Name);
+    }
+
+    [Fact]
+    public void Counts_the_people_of_a_folder_without_its_subfolders()
+    {
+        var face = new FaceBox(0.1, 0.1, 0.2, 0.2);
+        var trip = Path.Combine(_photos.Path, "Trip");
+        IndexedPhoto Photo(string folder, string name, params string[] people) =>
+            new() { Path = Path.Combine(folder, name), Folder = folder, People = [.. people.Select(p => new PersonTag(p, face))] };
+        _index!.Upsert([
+            Photo(trip, "a.jpg", "Anna", "Lasse"),
+            Photo(trip, "b.jpg", "Anna"),
+            Photo(trip, "c.jpg"),
+            Photo(Path.Combine(trip, "Day 2"), "d.jpg", "Brother"),
+            Photo(trip + " 2", "e.jpg", "Brother"),
+        ]);
+
+        var (people, photos) = _index.GetPeopleInFolder(trip);
+
+        Assert.Equal(2, photos);
+        Assert.Equal(2, people["anna"]);
+        Assert.Equal(1, people["Lasse"]);
+        Assert.False(people.ContainsKey("Brother"));
     }
 
     [Fact]
@@ -232,5 +351,58 @@ public sealed class FaceIndexTests : IAsyncLifetime
         Assert.Equal(["Opa", "Oma"], named.Select(p => p.Name));
         Assert.Equal(["Opa"], FaceLinks.Unname(named, face).Select(p => p.Name));
         Assert.Null(FaceLinks.PersonFor(new FaceBox(0.3, 0.3, 0.1, 0.1), [new("Oma", new FaceBox(0, 0, 1, 1))]));
+    }
+
+    [Fact]
+    public void Faces_found_twice_on_a_photo_become_one_when_the_index_opens()
+    {
+        // Lasse, 2026-12-08: a tight and a looser box around the same face were both kept by older scans.
+        var path = Path.Combine(_photos.Path, "a.jpg");
+        _index!.Upsert([new IndexedPhoto { Path = path, Folder = _photos.Path }]);
+        _index.SaveFaces(path, [new NewFace(new FaceBox(0.40, 0.30, 0.10, 0.12), 0.82f, Vector(1, 0), null),
+                                new NewFace(new FaceBox(0.37, 0.27, 0.17, 0.20), 0.93f, Vector(1, 0.1f), null),
+                                new NewFace(new FaceBox(0.55, 0.30, 0.10, 0.12), 0.90f, Vector(0, 1), null)]);
+        var tight = _index.GetFaces(path).Single(f => f.Score < 0.85f);
+        _index.RejectName(tight.Id, "Opa");
+        _index.Dispose();
+
+        _index = new PhotoIndex(Path.Combine(_data.Path, "index.db"));
+
+        var faces = _index.GetFaces(path);
+        Assert.Equal(2, faces.Count);
+        var kept = faces.Single(f => f.Box.X < 0.5);
+        Assert.Equal(0.93f, kept.Score, 3);
+        Assert.Equal(["Opa"], kept.Rejected);
+    }
+
+    [Fact]
+    public void A_hidden_copy_of_a_face_gives_way_to_the_one_shown()
+    {
+        var path = Path.Combine(_photos.Path, "a.jpg");
+        _index!.Upsert([new IndexedPhoto { Path = path, Folder = _photos.Path }]);
+        _index.SaveFaces(path, [new NewFace(new FaceBox(0.40, 0.30, 0.10, 0.12), 0.95f, Vector(1, 0), null),
+                                new NewFace(new FaceBox(0.38, 0.28, 0.15, 0.18), 0.85f, Vector(1, 0.1f), null)]);
+        _index.IgnoreFace(_index.GetFaces(path).Single(f => f.Score > 0.9f).Id);
+        _index.Dispose();
+
+        _index = new PhotoIndex(Path.Combine(_data.Path, "index.db"));
+
+        var face = Assert.Single(_index.GetFaces(path));
+        Assert.False(face.Ignored);
+        Assert.Equal(0.85f, face.Score, 3);
+    }
+
+    [Fact]
+    public void Naming_a_face_drops_the_persons_other_box_on_the_photo()
+    {
+        var face = new FaceBox(0.4, 0.3, 0.1, 0.12);
+        // Another program's box of Oma that does not cover this face well enough to be matched.
+        PersonTag[] people = [new("Oma", new FaceBox(0.2, 0.6, 0.1, 0.1)), new("Opa", new FaceBox(0.7, 0.3, 0.1, 0.12))];
+
+        var named = FaceLinks.Name(people, face, "oma ");
+        Assert.Equal(["Opa", "oma"], named.Select(p => p.Name));
+
+        PersonTag[] twice = [new("Oma", face), new("Oma", new FaceBox(0.2, 0.6, 0.1, 0.1)), new("Opa", new FaceBox(0.7, 0.3, 0.1, 0.12))];
+        Assert.Equal(["Opa"], FaceLinks.Unname(twice, face).Select(p => p.Name));
     }
 }

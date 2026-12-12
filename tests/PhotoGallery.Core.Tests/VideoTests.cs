@@ -1,4 +1,5 @@
 using PhotoGallery.Core.ExifTool;
+using PhotoGallery.Core.Faces;
 using PhotoGallery.Core.Library;
 using PhotoGallery.Core.Metadata;
 
@@ -32,12 +33,16 @@ public sealed class VideoTests : IAsyncLifetime
     }
 
     [Fact]
-    public void Videos_are_supported_but_not_turned()
+    public void Videos_are_supported_and_only_the_quicktime_family_is_turned()
     {
         Assert.True(SupportedFormats.IsSupported("clip.MP4"));
         Assert.True(SupportedFormats.IsVideo("clip.mov"));
         Assert.False(SupportedFormats.IsImage("clip.mov"));
-        Assert.False(SupportedFormats.CanRotate("clip.mov"));
+        Assert.True(SupportedFormats.CanRotate("clip.MOV"));
+        Assert.True(SupportedFormats.CanRotate("clip.mp4"));
+        Assert.False(SupportedFormats.CanRotate("clip.avi"));
+        Assert.False(SupportedFormats.CanRotate("clip.mkv"));
+        Assert.False(SupportedFormats.CanRotateLosslessly("clip.mov"));
         Assert.Equal("clip.mp4", SupportedFormats.MetadataTarget("clip.mp4"));
         Assert.Equal("clip.avi.xmp", SupportedFormats.MetadataTarget("clip.avi"));
     }
@@ -72,6 +77,96 @@ public sealed class VideoTests : IAsyncLifetime
         Assert.Equal(0.5, read.Duration!.Value, 1);
         Assert.Equal(4, read.FrameRate!.Value, 1);
         Assert.Equal(extension == ".avi", File.Exists(path + ".xmp"));
+    }
+
+    [ExifToolTheory]
+    [InlineData(".mov")]
+    [InlineData(".mp4")]
+    [InlineData(".avi")]
+    public async Task People_can_be_added_to_and_removed_from_a_video(string extension)
+    {
+        var path = _temp.CopySample(extension, "people");
+        await Service.WriteAsync(path, new MetadataChanges { People = [new PersonTag("Anna", new FaceBox(0, 0, 1, 1))] });
+        await Service.WriteAsync(path, new MetadataChanges { Tags = ["Strand"] }); // other details keep the people
+
+        var read = await Service.ReadAsync(path);
+        var person = Assert.Single(read.People);
+        Assert.Equal("Anna", person.Name);
+        Assert.Equal(["Strand"], read.Tags);
+        var names = await _exifTool!.RunAsync(["-s3", "-XMP-iptcExt:PersonInImage", SupportedFormats.MetadataTarget(path)]);
+        Assert.Equal("Anna", names.Output.Trim());
+        Assert.Equal(extension == ".avi", File.Exists(path + ".xmp"));
+
+        await Service.WriteAsync(path, new MetadataChanges { People = [] });
+        Assert.Empty((await Service.ReadAsync(path)).People);
+    }
+
+    [ExifToolTheory]
+    [InlineData(".mp4", true)]
+    [InlineData(".mov", true)]
+    [InlineData(".avi", false)] // its details go to the sidecar, so the video itself isn't replaced
+    [InlineData(".jpg", false)]
+    public async Task A_player_lets_go_of_a_video_while_it_is_saved(string extension, bool asked)
+    {
+        var path = _temp.CopySample(extension, "playing");
+        var service = Service;
+        var log = new List<string>();
+        service.ReleaseFile = p => { log.Add("let go " + Path.GetFileName(p)); return Task.FromResult(true); };
+        service.Released += p => log.Add("saved " + Path.GetFileName(p));
+
+        await service.WriteAsync(path, new MetadataChanges { Flagged = true });
+
+        var name = Path.GetFileName(path);
+        Assert.Equal(asked ? ["let go " + name, "saved " + name] : [], log);
+        Assert.True((await service.ReadAsync(path)).Flagged);
+    }
+
+    [ExifToolFact]
+    public async Task A_video_is_not_turned_by_the_photo_orientation()
+    {
+        var path = _temp.CopySample(".mov", "turn");
+        await Assert.ThrowsAsync<NotSupportedException>(() => Service.WriteAsync(path, new MetadataChanges { Orientation = 6 }));
+    }
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(90, 90)]
+    [InlineData(360, 0)]
+    [InlineData(-90, 270)]
+    [InlineData(450, 90)]
+    public void Video_turns_are_kept_to_quarter_turns(int degrees, int expected) =>
+        Assert.Equal(expected, PhotoMetadataService.NormalizeRotation(degrees));
+
+    [ExifToolTheory]
+    [InlineData(".mov")]
+    [InlineData(".mp4")]
+    public async Task A_video_is_turned_by_its_rotation_without_re_encoding(string extension)
+    {
+        var path = _temp.CopySample(extension, "turn");
+        var before = await Service.ReadAsync(path);
+        var size = new FileInfo(path).Length;
+        var modified = new DateTime(2024, 5, 1, 12, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(path, modified);
+        var start = int.Parse((await _exifTool!.RunAsync(["-s3", "-Composite:Rotation", path])).Output.Trim());
+
+        await Service.RotateVideoAsync(path, clockwise: true);
+
+        var turned = await Service.ReadAsync(path);
+        Assert.Equal((before.Height, before.Width), (turned.Width, turned.Height));
+        Assert.Equal(((start + 90) % 360).ToString(), (await _exifTool.RunAsync(["-s3", "-Composite:Rotation", path])).Output.Trim());
+        Assert.InRange(new FileInfo(path).Length, size - 1024, size + 1024); // only the header changed
+        // Windows' thumbnail cache needs a new modified time to show the turn; it stays as good as the old one.
+        Assert.Equal(modified.AddSeconds(2), File.GetLastWriteTimeUtc(path));
+
+        await Service.RotateVideoAsync(path, clockwise: false);
+        Assert.Equal(start.ToString(), (await _exifTool.RunAsync(["-s3", "-Composite:Rotation", path])).Output.Trim());
+    }
+
+    [ExifToolFact]
+    public async Task An_avi_video_is_not_turned()
+    {
+        var path = _temp.CopySample(".avi", "turn");
+        await Assert.ThrowsAsync<NotSupportedException>(() => Service.RotateVideoAsync(path, clockwise: true));
     }
 
     [ExifToolFact]

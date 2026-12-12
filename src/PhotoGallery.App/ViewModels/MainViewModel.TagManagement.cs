@@ -38,55 +38,19 @@ public sealed partial class MainViewModel
             return null;
 
         var paths = await Task.Run(() => _index.PathsWithTag(tag));
-        var failures = new List<string>();
-        var changed = new List<TagChange.File>();
-        await WaitForSavesAsync(); // the info pane's edits are in the files first
-        IsBusy = true;
-        try
+        // What each file had, to put back with Undo; only the files that were written are kept.
+        var planned = new Dictionary<string, TagChange.File>(StringComparer.OrdinalIgnoreCase);
+        var (written, failures) = await RewriteFilesAsync(paths, (path, read) =>
         {
-            for (var i = 0; i < paths.Count; i++)
-            {
-                if (_stopRequested)
-                    break; // Stop in the progress details: what is done stays done
-                var path = paths[i];
-                StatusText = newName is null
-                    ? Tr("Removing “{0}” from {1:N0} of {2:N0} photos…", tag, i + 1, paths.Count)
-                    : Tr("Renaming “{0}” in {1:N0} of {2:N0} photos…", tag, i + 1, paths.Count);
-                TagJobPercent = 100.0 * i / paths.Count;
-                try
-                {
-                    // Reading, writing and indexing run off the UI thread, so the app stays responsive.
-                    var metadata = _metadata;
-                    var indexer = _indexer;
-                    var done = await Task.Run<(TagChange.File File, IndexedPhoto? Updated)?>(async () =>
-                    {
-                        var read = await metadata.ReadAsync(path).ConfigureAwait(false);
-                        var current = read.Tags;
-                        if (TagList.Rename(current, tag, newName) is not { } tags)
-                            return null;
-                        // A renamed auto tag stays an auto tag.
-                        var autoTags = TagList.Rename(read.AutoTags, tag, newName);
-                        await metadata.WriteAsync(path, new MetadataChanges { Tags = tags, AutoTags = autoTags }).ConfigureAwait(false);
-                        var updated = await indexer.RefreshFileAsync(path).ConfigureAwait(false);
-                        return (File: new TagChange.File(path, current, tags, read.AutoTags), Updated: updated);
-                    });
-                    if (done is not { } result)
-                        continue;
-                    changed.Add(result.File);
-                    ShowRefreshed(path, result.Updated);
-                }
-                catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
-                {
-                    failures.Add($"{Path.GetFileName(path)}: {ex.Message}");
-                }
-            }
-        }
-        finally
-        {
-            IsBusy = false;
-            TagJobPercent = null;
-            StatusText = _countText;
-        }
+            if (TagList.Rename(read.Tags, tag, newName) is not { } tags)
+                return null;
+            planned[path] = new TagChange.File(path, read.Tags, tags, read.AutoTags);
+            // A renamed auto tag stays an auto tag.
+            return new MetadataChanges { Tags = tags, AutoTags = TagList.Rename(read.AutoTags, tag, newName) };
+        }, (n, total) => newName is null
+            ? ProgressLabel.Of(Tr("Removing “{0}”", tag), n, total)
+            : ProgressLabel.Of(Tr("Renaming “{0}”", tag), n, total), tagJob: true);
+        var changed = written.Select(p => planned[p]).ToList();
 
         if (failures.Count > 0)
             ErrorMessage = Tr("{0:N0} photo(s) could not be changed (for example read-only ones).", failures.Count) + " " + string.Join(" ", failures.Take(3));
@@ -117,49 +81,20 @@ public sealed partial class MainViewModel
         }
         change.Undone = true;
 
-        var failures = new List<string>();
-        int restored = 0, skipped = 0;
-        await WaitForSavesAsync(); // the info pane's edits are in the files first
-        IsBusy = true;
-        try
+        var files = change.Files.ToDictionary(f => f.Path, StringComparer.OrdinalIgnoreCase);
+        var skipped = 0;
+        var (restoredFiles, failures) = await RewriteFilesAsync([.. files.Keys], (path, read) =>
         {
-            for (var i = 0; i < change.Files.Count; i++)
+            var file = files[path];
+            // A photo whose tags changed again since is left as it is.
+            if (!new HashSet<string>(read.Tags, StringComparer.OrdinalIgnoreCase).SetEquals(file.After))
             {
-                var (path, before, after, autoBefore) = change.Files[i];
-                StatusText = Tr("Undoing the tag change in {0:N0} of {1:N0} photos…", i + 1, change.Files.Count);
-                TagJobPercent = 100.0 * i / change.Files.Count;
-                try
-                {
-                    var metadata = _metadata;
-                    var indexer = _indexer;
-                    var done = await Task.Run<(bool Restored, IndexedPhoto? Updated)>(async () =>
-                    {
-                        var current = (await metadata.ReadAsync(path).ConfigureAwait(false)).Tags;
-                        if (!new HashSet<string>(current, StringComparer.OrdinalIgnoreCase).SetEquals(after))
-                            return (false, null);
-                        await metadata.WriteAsync(path, new MetadataChanges { Tags = before, AutoTags = autoBefore }).ConfigureAwait(false);
-                        return (true, indexer is null ? null : await indexer.RefreshFileAsync(path).ConfigureAwait(false));
-                    });
-                    if (!done.Restored)
-                    {
-                        skipped++;
-                        continue;
-                    }
-                    restored++;
-                    ShowRefreshed(path, done.Updated);
-                }
-                catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
-                {
-                    failures.Add($"{Path.GetFileName(path)}: {ex.Message}");
-                }
+                skipped++;
+                return null;
             }
-        }
-        finally
-        {
-            IsBusy = false;
-            TagJobPercent = null;
-            StatusText = _countText;
-        }
+            return new MetadataChanges { Tags = file.Before, AutoTags = file.AutoBefore };
+        }, (n, total) => ProgressLabel.Of(Tr("Undoing the tag change"), n, total), tagJob: true);
+        var restored = restoredFiles.Count;
 
         if (failures.Count > 0)
             ErrorMessage = Tr("{0:N0} photo(s) could not be changed (for example read-only ones).", failures.Count) + " " + string.Join(" ", failures.Take(3));

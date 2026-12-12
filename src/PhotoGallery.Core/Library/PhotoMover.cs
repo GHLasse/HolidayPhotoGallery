@@ -10,30 +10,68 @@ namespace PhotoGallery.Core.Library;
 public static class PhotoMover
 {
     /// <summary>Moves or copies the photo into the folder and returns its new path; a name already taken there gets " (2)" and so on.</summary>
-    public static string Transfer(string path, string folder, bool copy)
+    public static string Transfer(string path, string folder, bool copy) => TransferTo(path, FreeName(folder, Path.GetFileName(path)), copy);
+
+    /// <summary>
+    /// "Make a copy" (E-5): duplicates the photo unedited next to it as "name (copy).ext", then "name (copy 2).ext" and so
+    /// on, with its details, edit backups, sidecar and Live Photo video. Returns the copy's path.
+    /// </summary>
+    public static string MakeCopy(string path) => TransferTo(path, LabelledName(path, "copy", Path.GetExtension(path)), copy: true);
+
+    /// <summary>
+    /// A free name next to the photo with a label in brackets: "name (label).ext", then "name (label 2).ext" and so on,
+    /// so no file is ever overwritten. A Live Photo's video under the new name must be free too.
+    /// </summary>
+    public static string LabelledName(string path, string label, string extension)
     {
-        var target = FreeName(folder, Path.GetFileName(path));
+        var folder = Path.GetDirectoryName(path) ?? "";
+        var name = Path.GetFileNameWithoutExtension(path);
+        var video = SupportedFormats.CompanionVideoOf(path) is { } v ? Path.GetExtension(v) : null;
+        for (var n = 1; ; n++)
+        {
+            var candidate = Path.Combine(folder, n == 1 ? $"{name} ({label}){extension}" : $"{name} ({label} {n}){extension}");
+            if (!File.Exists(candidate) && (video is null || !File.Exists(Path.ChangeExtension(candidate, video))))
+                return candidate;
+        }
+    }
+
+    private static string TransferTo(string path, string target, bool copy)
+    {
+        // Sidecar files (IMG_1.jpg.xmp, IMG_1.xmp, IMG_1.aae) go along, found before the photo leaves its folder.
+        var companion = SupportedFormats.CompanionVideoOf(path);
+        var sidecars = Sidecars(path).Where(s => !string.Equals(s.Path, companion, StringComparison.OrdinalIgnoreCase)).ToList();
         if (copy)
+        {
+            // A copy is a new file to Windows: it keeps the photo's creation date (D-4), as a move does.
             File.Copy(path, target);
+            FileDates.KeepCreated(target, path);
+        }
         else
             File.Move(path, target);
         EditHistory.Transfer(path, target, copy);
-        // A video's details in its sidecar go along.
-        if (SupportedFormats.MetadataTarget(path) is var sidecar && sidecar != path && File.Exists(sidecar) && !File.Exists(target + ".xmp"))
+        // A video's details in its sidecar go along, and so do a photo's sidecars from other apps; one already
+        // there under the new name is never overwritten.
+        foreach (var (sidecar, final) in sidecars)
         {
+            var sidecarTarget = final(target);
+            if (!File.Exists(sidecar) || File.Exists(sidecarTarget))
+                continue;
             if (copy)
-                File.Copy(sidecar, target + ".xmp");
+                File.Copy(sidecar, sidecarTarget);
             else
-                File.Move(sidecar, target + ".xmp");
+                File.Move(sidecar, sidecarTarget);
         }
         // A Live Photo's video goes with its photo, under the photo's new name.
-        if (SupportedFormats.CompanionVideoOf(path) is { } video)
+        if (companion is { } video)
         {
             var videoTarget = Path.ChangeExtension(target, Path.GetExtension(video));
             if (!File.Exists(videoTarget))
             {
                 if (copy)
+                {
                     File.Copy(video, videoTarget);
+                    FileDates.KeepCreated(videoTarget, video);
+                }
                 else
                     File.Move(video, videoTarget);
             }

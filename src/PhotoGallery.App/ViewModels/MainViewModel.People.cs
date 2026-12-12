@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using PhotoGallery.App.Imaging;
+using PhotoGallery.Core.Housekeeping;
 using PhotoGallery.Core.Editing;
 using PhotoGallery.Core.ExifTool;
 using PhotoGallery.Core.Faces;
@@ -33,7 +34,7 @@ public sealed partial class MainViewModel
     private static readonly string FaceModelFolder = FaceModel.DefaultFolder(DataFolder);
     private const uint FaceThumbnailSize = 96;
 
-    private FaceAnalyzer? _faceAnalyzer;
+    private readonly KeptModel<FaceAnalyzer> _faceAnalyzer = new("faces");
     private FaceMatcher? _matcher;
     private readonly SemaphoreSlim _faceFinding = new(1, 1);
     private readonly HashSet<string> _facesNotFound = new(StringComparer.OrdinalIgnoreCase);
@@ -189,10 +190,10 @@ public sealed partial class MainViewModel
                 todo = todo.Where(i => !done.Contains(i.Path)).ToList();
             }
 
-            if (todo.Count > 0 && _faceAnalyzer is null)
+            if (todo.Count > 0 && !_faceAnalyzer.IsLoaded)
             {
                 StatusText = Tr("Loading the face models…");
-                await LoadFaceAnalyzerAsync();
+                (await UseFaceAnalyzerAsync()).Dispose(); // loaded now, so a broken model shows before the first photo
             }
 
             for (var i = 0; i < todo.Count; i++)
@@ -200,7 +201,7 @@ public sealed partial class MainViewModel
                 if (_stopRequested)
                     break; // Stop in the progress details: what is done stays done
                 var item = todo[i];
-                StatusText = Tr("Looking for people in {0} of {1}…", i + 1, todo.Count);
+                StatusText = ProgressLabel.Of(Tr("Looking for people"), i + 1, todo.Count);
                 try
                 {
                     found += await LookForFacesAsync(item.Path, item.Photo.Orientation);
@@ -208,14 +209,13 @@ public sealed partial class MainViewModel
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException)
                 {
-                    failures.Add($"{item.FileName}: {ex.Message}");
+                    failures.Add(FailureLine(item.FileName, ex));
                 }
             }
         }
         catch (Exception ex) when (ex is Microsoft.ML.OnnxRuntime.OnnxRuntimeException or IOException or InvalidDataException)
         {
-            _faceAnalyzer?.Dispose();
-            _faceAnalyzer = null;
+            _faceAnalyzer.Drop();
             failures.Add(Tr("The face models could not be loaded ({0}).", ex.Message));
         }
         finally
@@ -243,9 +243,9 @@ public sealed partial class MainViewModel
         await _faceFinding.WaitAsync();
         try
         {
-            var analyzer = await LoadFaceAnalyzerAsync();
+            using var analyzer = await UseFaceAnalyzerAsync();
             var image = await ImageLoader.DecodePixelsAsync(path, FaceAnalyzer.ImageSize);
-            var faces = await Task.Run(() => analyzer.Analyze(image.Pixels, image.Width, image.Height));
+            var faces = await Task.Run(() => analyzer.Model.Analyze(image.Pixels, image.Width, image.Height));
             var newFaces = new List<NewFace>();
             foreach (var face in faces)
             {
@@ -263,11 +263,17 @@ public sealed partial class MainViewModel
         }
     }
 
-    private async Task<FaceAnalyzer> LoadFaceAnalyzerAsync() =>
-        _faceAnalyzer ??= await Task.Run(() => FaceAnalyzer.Load(FaceModelFolder));
+    // The models stay loaded while they are used, and go some minutes after their last use (MemoryPolicy).
+    private Task<KeptModel<FaceAnalyzer>.Lease> UseFaceAnalyzerAsync() =>
+        Task.Run(() => _faceAnalyzer.Use(() => FaceAnalyzer.Load(FaceModelFolder)));
 
     /// <summary>Whether new photos are looked at for faces without being asked (Settings › App).</summary>
     public bool FindPeopleAutomatically => _settings.FindPeopleAutomatically;
+
+    /// <summary>The Still to do faces choice's name: it follows <see cref="FindPeopleAutomatically"/>.</summary>
+    public string FacesToDoLabel => FacesToDoFilter.Label(FindPeopleAutomatically);
+
+    public string FacesToDoTip => FacesToDoFilter.Tip(FindPeopleAutomatically);
 
     public void SaveFindPeopleAutomatically(bool on)
     {
@@ -275,6 +281,14 @@ public sealed partial class MainViewModel
         {
             _settings.FindPeopleAutomatically = on;
             _settings.Save(SettingsPath);
+            // The faces choice under Still to do means something else now.
+            OnPropertyChanged(nameof(FacesToDoLabel));
+            OnPropertyChanged(nameof(FacesToDoTip));
+            if (UnnamedFacesOnly)
+            {
+                _ = SearchAsync();
+                OnPropertyChanged(nameof(UnnamedFacesOnly));
+            }
         }
         // Also when it was on already but the face models only came just now.
         if (on)
@@ -294,7 +308,7 @@ public sealed partial class MainViewModel
         _findingNewFaces = true;
         try
         {
-            await LoadFaceAnalyzerAsync();
+            (await UseFaceAnalyzerAsync()).Dispose();
             while (true)
             {
                 const int Batch = 50;
@@ -307,10 +321,10 @@ public sealed partial class MainViewModel
                 var n = 0;
                 foreach (var (path, orientation) in todo)
                 {
-                    ShowBackground("faces", Tr("Looking for faces: {0:N0} of {1:N0}", Math.Min(progress.Done + n++, progress.Total), progress.Total));
+                    ShowBackground("faces", ProgressLabel.Of(Tr("Looking for faces"), progress.Done + ++n, progress.Total));
                     // What the user asked for goes first.
-                    while (IsBusy || HasPendingSaves)
-                        await Task.Delay(2000);
+                    // One photo at a time among all the background jobs, and only while the user isn't busy (BackgroundTurnAsync).
+                    using var turn = await BackgroundTurnAsync();
                     if (!_settings.FindPeopleAutomatically)
                         return;
                     try
@@ -332,8 +346,7 @@ public sealed partial class MainViewModel
         catch (Exception ex) when (ex is Microsoft.ML.OnnxRuntime.OnnxRuntimeException or IOException or InvalidDataException)
         {
             // The models could not be loaded; Find people says why when the user asks.
-            _faceAnalyzer?.Dispose();
-            _faceAnalyzer = null;
+            _faceAnalyzer.Drop();
         }
         finally
         {
@@ -396,21 +409,97 @@ public sealed partial class MainViewModel
 
     public Task<IReadOnlyList<FoundFace>> GetFacesAsync(string path) => Task.Run(() => _index.GetFaces(path));
 
+    /// <summary>
+    /// The photos in the folder shown (or the whole library) that haven't been looked at for faces yet: their
+    /// faces can't count for the unnamed faces filter, and with Find people automatically off they are what
+    /// the faces filter lists.
+    /// </summary>
+    public async Task<IReadOnlyList<PhotoItemViewModel>> NotFaceScannedPhotosAsync()
+    {
+        var query = new PhotoQuery { Folder = SelectedFolder?.FullPath, NotFaceScanned = true };
+        var photos = await Task.Run(() => _index.Search(query));
+        return [.. photos.Select(NewPhotoItem)];
+    }
+
     public Task<bool> IsFaceScannedAsync(string path) => Task.Run(() => _index.GetFaceScanned([path]).Count > 0);
 
-    /// <summary>Who an unnamed face probably is, from the faces already named.</summary>
-    public async Task<NameSuggestion?> SuggestAsync(FoundFace face)
+    /// <summary>
+    /// Who an unnamed face probably is, from the faces already named, preferring the people tagged on the
+    /// photo (<paramref name="taggedWithoutFace"/>) and those often named in its folder.
+    /// </summary>
+    public async Task<NameSuggestion?> SuggestAsync(FoundFace face, IReadOnlyCollection<string> taggedWithoutFace)
     {
         var matcher = await GetMatcherAsync();
-        return matcher.Suggest(face.Embedding, face.Rejected);
+        return matcher.Suggest(face.Embedding, face.Rejected, await HintsAsync(face, taggedWithoutFace));
     }
+
+    /// <summary>The names to offer for a face when typing, most likely first.</summary>
+    public async Task<IReadOnlyList<string>> LikelyNamesAsync(FoundFace face, IReadOnlyCollection<string> taggedWithoutFace, int count = 6)
+    {
+        var matcher = await GetMatcherAsync();
+        var hints = await HintsAsync(face, taggedWithoutFace);
+        return [.. matcher.Rank(face.Embedding, face.Rejected, hints, count).Select(s => s.Name)];
+    }
+
+    private async Task<SuggestionHints> HintsAsync(FoundFace face, IReadOnlyCollection<string> taggedWithoutFace)
+    {
+        var onOtherFaces = (await GetFacesAsync(face.Path)).Where(f => f.Id != face.Id && f.Person is not null).Select(f => f.Person!).ToList();
+        var folder = Path.GetDirectoryName(face.Path) ?? "";
+        if (!_folderPeople.TryGetValue(folder, out var inFolder))
+        {
+            inFolder = await Task.Run(() =>
+            {
+                var (people, photos) = _index.GetPeopleInFolder(folder);
+                return (IReadOnlyDictionary<string, double>)people.ToDictionary(p => p.Key, p => (double)p.Value / Math.Max(1, photos),
+                                                                                StringComparer.CurrentCultureIgnoreCase);
+            });
+            _folderPeople[folder] = inFolder;
+        }
+        return new SuggestionHints(taggedWithoutFace, onOtherFaces, inFolder);
+    }
+
+    // Who is named in each folder, for suggestions; forgotten with the matcher when names change.
+    private readonly Dictionary<string, IReadOnlyDictionary<string, double>> _folderPeople = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The unnamed faces in the library that look like this one, most alike first, e.g. the other shop
+    /// window dummies when one is hidden (Lasse, 2026-11-21). The face itself is not included.
+    /// </summary>
+    public async Task<IReadOnlyList<FoundFace>> FindSimilarUnnamedFacesAsync(FoundFace face)
+    {
+        IsBusy = true;
+        StatusText = Tr("Looking for faces like this one…");
+        try
+        {
+            return await Task.Run(() => SimilarFaces.Unnamed(_index.GetAllFaces(withThumbnails: true), face, SimilarToHide));
+        }
+        finally
+        {
+            IsBusy = false;
+            StatusText = _countText;
+        }
+    }
+
+    // A bit below "same person": the faces are shown to check before they are hidden.
+    private const double SimilarToHide = FaceAnalyzer.SamePerson - 0.05;
 
     private async Task<FaceMatcher> GetMatcherAsync() =>
         _matcher ??= await Task.Run(() => new FaceMatcher(_index.GetAllFaces()
             .Where(f => f.Person is not null)
             .Select(f => (f.Person!, f.Embedding))));
 
-    private void ForgetMatcher() => _matcher = null;
+    private void ForgetMatcher()
+    {
+        _matcher = null;
+        _folderPeople.Clear();
+    }
+
+    /// <summary>
+    /// Everyone named anywhere in the library, most photos first, whatever folder or search is shown: the names
+    /// to search when typing who a face is. Each name box asks once, as it first gets the focus.
+    /// </summary>
+    public Task<IReadOnlyList<string>> AllPeopleNamesAsync() =>
+        Task.Run(() => (IReadOnlyList<string>)[.. _index.GetPeopleCounts().Select(p => p.Name)]);
 
     /// <summary>
     /// The unnamed faces of the library in groups that look like the same person, biggest group first,
@@ -487,13 +576,13 @@ public sealed partial class MainViewModel
         if (string.IsNullOrEmpty(name))
             return 0;
         return await ChangePeopleAsync(faces, (people, face) => FaceLinks.Name(people, face.Box, name),
-            (n, total) => Tr("Naming {0} in {1} of {2} photo(s)…", name, n, total));
+            (n, total) => ProgressLabel.Of(Tr("Naming {0}", name), n, total));
     }
 
     /// <summary>Takes the name off a face, in the file too.</summary>
     public Task<int> UnnameFaceAsync(FoundFace face) =>
         ChangePeopleAsync([face], (people, f) => FaceLinks.Unname(people, f.Box),
-            (n, total) => Tr("Removing the name from {0} of {1} photo(s)…", n, total));
+            (n, total) => ProgressLabel.Of(Tr("Removing the name"), n, total));
 
     /// <summary>Removes a person named in the file of a photo, e.g. one tagged without a found face.</summary>
     public async Task RemovePersonAsync(PhotoItemViewModel item, PersonTag person)
@@ -509,7 +598,7 @@ public sealed partial class MainViewModel
             if (await _indexer.RefreshFileAsync(item.Path) is { } updated)
                 item.Photo = updated;
         }
-        catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException or NotSupportedException)
         {
             ErrorMessage = Tr("Could not change {0}: {1}", item.FileName, ex.Message);
         }
@@ -529,36 +618,18 @@ public sealed partial class MainViewModel
         if (named.Count == 0)
             return;
         await _peopleWriting.WaitAsync();
-        var failures = new List<string>();
-        var changed = 0;
-        await WaitForSavesAsync(); // the info pane's edits are in the files first
-        IsBusy = true;
+        int changed;
+        List<string> failures;
         try
         {
-            for (var i = 0; i < named.Count; i++)
-            {
-                if (_stopRequested)
-                    break;
-                var item = named[i];
-                StatusText = Tr("Removing {0} from {1} of {2} photo(s)…", name, i + 1, named.Count);
-                try
-                {
-                    var current = await _metadata.ReadAsync(item.Path);
-                    var people = current.People.Where(p => !string.Equals(p.Name, name, StringComparison.CurrentCultureIgnoreCase)).ToList();
-                    await _metadata.WriteAsync(item.Path, new MetadataChanges { People = people });
-                    if (await _indexer.RefreshFileAsync(item.Path) is { } updated)
-                        item.Photo = updated;
-                    changed++;
-                }
-                catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
-                {
-                    failures.Add($"{item.FileName}: {ex.Message}");
-                }
-            }
+            (changed, failures) = await ChangePeopleInFilesAsync([.. named.Select(i => i.Path)],
+                (_, people) => people.Any(p => string.Equals(p.Name, name, StringComparison.CurrentCultureIgnoreCase))
+                    ? people.Where(p => !string.Equals(p.Name, name, StringComparison.CurrentCultureIgnoreCase)).ToList()
+                    : null,
+                (n, total) => ProgressLabel.Of(Tr("Removing {0}", name), n, total));
         }
         finally
         {
-            IsBusy = false;
             _peopleWriting.Release();
         }
         ErrorMessage = failures.Count == 0 ? null : Tr("Some photos could not be changed.") + " " + string.Join(" ", failures);
@@ -579,43 +650,21 @@ public sealed partial class MainViewModel
         if (paths.Count == 0)
             return 0;
         await _peopleWriting.WaitAsync();
-        var failures = new List<string>();
-        var changed = 0;
-        await WaitForSavesAsync(); // the info pane's edits are in the files first
-        IsBusy = true;
+        int changed;
+        List<string> failures;
         try
         {
-            for (var i = 0; i < paths.Count; i++)
-            {
-                if (_stopRequested)
-                    break; // what is done stays done
-                var path = paths[i];
-                StatusText = Tr("Renaming {0} to {1} in {2} of {3} photo(s)…", from, to, i + 1, paths.Count);
-                try
-                {
-                    var current = await _metadata.ReadAsync(path);
-                    if (!current.People.Any(p => string.Equals(p.Name, from, StringComparison.CurrentCultureIgnoreCase)))
-                        continue;
-                    var people = current.People
-                        .Select(p => string.Equals(p.Name, from, StringComparison.CurrentCultureIgnoreCase) ? p with { Name = to } : p)
-                        .DistinctBy(p => (p.Name.ToUpperInvariant(), p.Box))
-                        .ToList();
-                    await _metadata.WriteAsync(path, new MetadataChanges { People = people });
-                    var updated = await _indexer.RefreshFileAsync(path);
-                    if (updated is not null && Photos.FirstOrDefault(p => string.Equals(p.Path, path, StringComparison.OrdinalIgnoreCase)) is { } item)
-                        item.Photo = updated;
-                    changed++;
-                }
-                catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
-                {
-                    failures.Add($"{Path.GetFileName(path)}: {ex.Message}");
-                }
-            }
+            (changed, failures) = await ChangePeopleInFilesAsync(paths,
+                (_, people) => people.Any(p => string.Equals(p.Name, from, StringComparison.CurrentCultureIgnoreCase))
+                    ? people.Select(p => string.Equals(p.Name, from, StringComparison.CurrentCultureIgnoreCase) ? p with { Name = to } : p)
+                            .DistinctBy(p => (p.Name.ToUpperInvariant(), p.Box))
+                            .ToList()
+                    : null,
+                (n, total) => ProgressLabel.Of(Tr("Renaming {0} to {1}", from, to), n, total));
             await Task.Run(() => _index.RenameRejectedName(from, to));
         }
         finally
         {
-            IsBusy = false;
             _peopleWriting.Release();
         }
         ErrorMessage = failures.Count == 0 ? null : Tr("Some photos could not be changed.") + " " + string.Join(" ", failures.Take(3));
@@ -632,41 +681,21 @@ public sealed partial class MainViewModel
         // Naming runs in the background while the user browses, so changes wait their turn instead of
         // writing the same file at once.
         await _peopleWriting.WaitAsync();
-        var failures = new List<string>();
-        var photos = faces.GroupBy(f => f.Path, StringComparer.OrdinalIgnoreCase).ToList();
-        var changed = 0;
-        await WaitForSavesAsync(); // the info pane's edits are in the files first
-        IsBusy = true;
+        var photos = faces.GroupBy(f => f.Path, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+        int changed;
+        List<string> failures;
         try
         {
-            for (var i = 0; i < photos.Count; i++)
+            // The file is the source of truth, so its people are read fresh before changing them.
+            (changed, failures) = await ChangePeopleInFilesAsync([.. photos.Keys], (path, people) =>
             {
-                if (_stopRequested)
-                    break; // Stop in the progress details: what is done stays done
-                var path = photos[i].Key;
-                StatusText = doing(i + 1, photos.Count);
-                try
-                {
-                    // The file is the source of truth, so its people are read fresh before changing them.
-                    var current = await _metadata.ReadAsync(path);
-                    var people = current.People;
-                    foreach (var face in photos[i])
-                        people = change(people, face);
-                    await _metadata.WriteAsync(path, new MetadataChanges { People = people });
-                    var updated = await _indexer.RefreshFileAsync(path);
-                    if (updated is not null && Photos.FirstOrDefault(p => string.Equals(p.Path, path, StringComparison.OrdinalIgnoreCase)) is { } item)
-                        item.Photo = updated;
-                    changed++;
-                }
-                catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
-                {
-                    failures.Add($"{Path.GetFileName(path)}: {ex.Message}");
-                }
-            }
+                foreach (var face in photos[path])
+                    people = change(people, face);
+                return people;
+            }, doing);
         }
         finally
         {
-            IsBusy = false;
             _peopleWriting.Release();
         }
 
@@ -687,37 +716,18 @@ public sealed partial class MainViewModel
             return 0;
 
         await _peopleWriting.WaitAsync();
-        var failures = new List<string>();
-        var changed = 0;
-        await WaitForSavesAsync(); // the info pane's edits are in the files first
-        IsBusy = true;
+        int changed;
+        List<string> failures;
         try
         {
-            for (var i = 0; i < items.Count; i++)
-            {
-                if (_stopRequested)
-                    break; // Stop in the progress details: what is done stays done
-                var item = items[i];
-                StatusText = Tr("Adding {0} to {1} of {2} photo(s)…", name, i + 1, items.Count);
-                try
-                {
-                    var current = await _metadata.ReadAsync(item.Path);
-                    if (current.People.Any(p => p.Name.Equals(name, StringComparison.CurrentCultureIgnoreCase)))
-                        continue;
-                    await _metadata.WriteAsync(item.Path, new MetadataChanges { People = [.. current.People, new PersonTag(name, new FaceBox(0, 0, 1, 1))] });
-                    if (await _indexer.RefreshFileAsync(item.Path) is { } updated)
-                        item.Photo = updated;
-                    changed++;
-                }
-                catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
-                {
-                    failures.Add($"{item.FileName}: {ex.Message}");
-                }
-            }
+            (changed, failures) = await ChangePeopleInFilesAsync([.. items.Select(i => i.Path)],
+                (_, people) => people.Any(p => p.Name.Equals(name, StringComparison.CurrentCultureIgnoreCase))
+                    ? null
+                    : [.. people, new PersonTag(name, new FaceBox(0, 0, 1, 1))],
+                (n, total) => ProgressLabel.Of(Tr("Adding {0}", name), n, total));
         }
         finally
         {
-            IsBusy = false;
             _peopleWriting.Release();
         }
 
@@ -725,6 +735,15 @@ public sealed partial class MainViewModel
         Inform(Tr("Added {0} to {1}", name, PhotoCount(changed)));
         await AfterPeopleChangedAsync();
         return changed;
+    }
+
+    // The people of many files, changed by RewriteFilesAsync; returns how many files changed and what failed.
+    private async Task<(int Changed, List<string> Failures)> ChangePeopleInFilesAsync(
+        IReadOnlyList<string> paths, Func<string, IReadOnlyList<PersonTag>, IReadOnlyList<PersonTag>?> change, Func<int, int, string> doing)
+    {
+        var (changed, failures) = await RewriteFilesAsync(paths,
+            (path, metadata) => change(path, metadata.People) is { } people ? new MetadataChanges { People = people } : null, doing);
+        return (changed.Count, failures);
     }
 
     /// <summary>Remembers that the face is not this person, so they are not suggested for it again.</summary>
@@ -745,13 +764,27 @@ public sealed partial class MainViewModel
     }
 
     /// <summary>Hides faces that are not worth naming; they stay out of suggestions and groups.</summary>
-    public async Task IgnoreFacesAsync(IEnumerable<FoundFace> faces)
+    public async Task IgnoreFacesAsync(IEnumerable<FoundFace> faces, bool withUndo = false)
     {
         var ids = faces.Select(f => f.Id).ToList();
+        await SetIgnoredAsync(ids, true);
+        // Several faces at once are easy to hide by mistake, so they can be brought back from the banner.
+        if (withUndo && ids.Count > 1)
+            Inform(Tr("Hid {0} faces", ids.Count), () => SetIgnoredAsync(ids, false));
+    }
+
+    /// <summary>Brings hidden faces back, so they are grouped and suggested again.</summary>
+    public Task UnhideFacesAsync(IEnumerable<FoundFace> faces) => SetIgnoredAsync([.. faces.Select(f => f.Id)], false);
+
+    /// <summary>The faces hidden as not worth naming, newest found first.</summary>
+    public Task<IReadOnlyList<FoundFace>> GetHiddenFacesAsync() => Task.Run(() => _index.GetHiddenFaces());
+
+    private async Task SetIgnoredAsync(IReadOnlyList<long> ids, bool ignored)
+    {
         await Task.Run(() =>
         {
             foreach (var id in ids)
-                _index.IgnoreFace(id);
+                _index.IgnoreFace(id, ignored);
         });
         ForgetMatcher();
         FacesChanged?.Invoke();

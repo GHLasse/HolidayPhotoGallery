@@ -17,6 +17,19 @@ public sealed class UpscaleModelFactAttribute : FactAttribute
     }
 }
 
+/// <summary>
+/// A test that needs one of the Nomos upscaling models (4xNomosWebPhoto, or 4xNomos8kDAT for Detail) in the same
+/// folder; skipped otherwise.
+/// </summary>
+public sealed class PhotoUpscaleModelFactAttribute : FactAttribute
+{
+    public PhotoUpscaleModelFactAttribute(UpscaleQuality quality = UpscaleQuality.Photo)
+    {
+        if (UpscaleModelFactAttribute.Folder is not { } folder || !UpscaleModel.IsInstalled(folder, quality))
+            Skip = $"The {quality} upscaling model is not downloaded (put it in the PHOTOGALLERY_UPSCALE_MODEL folder).";
+    }
+}
+
 public sealed class UpscalerTests
 {
     [Fact]
@@ -61,7 +74,51 @@ public sealed class UpscalerTests
     }
 
     [UpscaleModelFact]
-    public void Scales_a_picture_up_four_times_and_keeps_its_colours()
+    public void Scales_a_picture_up_four_times_and_keeps_its_colours() => ScalesUpAndKeepsColours(UpscaleQuality.Fast);
+
+    [PhotoUpscaleModelFact]
+    public void The_photo_model_scales_a_picture_up_four_times_and_keeps_its_colours() => ScalesUpAndKeepsColours(UpscaleQuality.Photo);
+
+    [PhotoUpscaleModelFact(UpscaleQuality.Detail)]
+    public void The_detail_model_scales_a_picture_up_four_times_and_keeps_its_colours() => ScalesUpAndKeepsColours(UpscaleQuality.Detail);
+
+    [Theory]
+    [InlineData(UpscaleQuality.Photo)]
+    [InlineData(UpscaleQuality.Detail)]
+    public void The_nomos_models_are_one_file(UpscaleQuality quality)
+    {
+        var folder = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            Assert.False(UpscaleModel.IsInstalled(folder, quality));
+            File.WriteAllBytes(UpscaleModel.ModelPath(folder, quality), [1]);
+            Assert.True(UpscaleModel.IsInstalled(folder, quality)); // no ".data" file next to it
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+    }
+
+    [Fact]
+    public void The_photo_model_is_one_file()
+    {
+        var folder = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            Assert.False(UpscaleModel.IsInstalled(folder, UpscaleQuality.Photo));
+            File.WriteAllBytes(UpscaleModel.ModelPath(folder, UpscaleQuality.Photo), [1]);
+            Assert.True(UpscaleModel.IsInstalled(folder, UpscaleQuality.Photo)); // no ".data" file next to it
+            File.WriteAllBytes(UpscaleModel.ModelPath(folder, UpscaleQuality.Best), [1]);
+            Assert.False(UpscaleModel.IsInstalled(folder, UpscaleQuality.Best));
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+    }
+
+    private static void ScalesUpAndKeepsColours(UpscaleQuality quality)
     {
         const int W = 150, H = 130; // more than one tile each way, and not a whole number of them
         var bgra = new byte[W * H * 4];
@@ -73,7 +130,7 @@ public sealed class UpscalerTests
                 (bgra[i], bgra[i + 1], bgra[i + 2], bgra[i + 3]) = (128, (byte)(y * 255 / H), (byte)(x * 255 / W), 255);
             }
         }
-        using var upscaler = Upscaler.Load(UpscaleModel.ModelPath(UpscaleModelFactAttribute.Folder!, UpscaleQuality.Fast));
+        using var upscaler = Upscaler.Load(UpscaleModel.ModelPath(UpscaleModelFactAttribute.Folder!, quality));
         Assert.False(upscaler.OnGraphicsCard); // the test runs on the plain ONNX Runtime, without DirectML
         Assert.True(upscaler.TimeTile() > TimeSpan.Zero);
 

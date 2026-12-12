@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using PhotoGallery.App.ViewModels;
+using PhotoGallery.Core.Albums;
 using static PhotoGallery.Core.Localization.Strings;
 
 namespace PhotoGallery.App;
@@ -153,6 +154,48 @@ public sealed partial class MainWindow
         };
         if (await dialog.ShowThemedAsync() == ContentDialogResult.Primary)
             await ViewModel.RenameAlbumAsync(folder, box.Text, alsoFolder.IsChecked == true);
+    }
+
+    // "New album from selection…": asks for the album's name, then makes a subfolder for the photos and moves
+    // them into it. The line under the box shows the folder that will be made, so a left-out ":" or an added
+    // " (2)" is no surprise.
+    private async Task NewAlbumFromSelectionAsync()
+    {
+        var photos = CommandTargets();
+        if (photos.Count == 0 || WaitsForBusyWork())
+            return;
+        if (ViewModel.NewAlbumParent(photos) is not { } parent)
+        {
+            ViewModel.Warn(Tr("Select photos from one folder to make an album of them."));
+            return;
+        }
+        var box = new TextBox { Text = Tr("New album"), Header = Tr("Album name") };
+        box.SelectAll();
+        var where = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = ThemeBrush("TextFillColorSecondaryBrush") };
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot,
+            Title = Tr("New album from {0}", MainViewModel.PhotoCount(photos.Count)),
+            Content = new StackPanel { Spacing = 8, Children = { box, where } },
+            PrimaryButtonText = Tr("Make album"),
+            CloseButtonText = Tr("Cancel"),
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        void ShowWhere()
+        {
+            var folder = NewAlbum.FreeFolder(parent, box.Text);
+            dialog.IsPrimaryButtonEnabled = folder is not null;
+            where.Text = folder is null
+                ? Tr("Type a name for the album.")
+                : Tr("The photos move into the new folder {0}.", folder);
+        }
+        box.TextChanged += (_, _) => ShowWhere();
+        ShowWhere();
+        if (await dialog.ShowThemedAsync() != ContentDialogResult.Primary || NewAlbum.FolderName(box.Text).Length == 0)
+            return;
+        if (IsViewerOpen)
+            CloseViewer();
+        await ViewModel.CreateAlbumFromAsync(photos, parent, box.Text);
     }
 
     // Like File Explorer: right-clicking a photo outside the selection selects just that photo; inside the

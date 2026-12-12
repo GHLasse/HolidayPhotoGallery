@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using PhotoGallery.App.ViewModels;
+using PhotoGallery.Core.Import;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
 using static PhotoGallery.Core.Localization.Strings;
@@ -109,6 +110,8 @@ public sealed partial class MainWindow
                     Run = () => Do(AddPlaceNames_Click) },
             new() { Label = Tr("Auto-tag"), Also = Tr("keywords AI recognise"), Glyph = AppIcons.TagSparkle, Group = CommandGroup.Describe, Enabled = Any, Gated = true,
                     Tip = Tr("Recognise what is in the selected photos on this PC and add tags from your tag list"), Run = () => Do(AutoTag_Click) },
+            new() { Label = Tr("Auto-tag with other tags…"), Also = Tr("sort group keywords AI recognise own words"), Glyph = AppIcons.TagSparkle, Group = CommandGroup.Describe, Enabled = Any, Gated = true,
+                    Tip = Tr("Type tags just for the selected photos, e.g. indoors and outdoors, and let the app add the ones that fit"), Run = () => Do(OtherAutoTag_Click) },
             new() { Label = Tr("Remove auto tags"), Glyph = AppIcons.RemoveAutoTags, Group = CommandGroup.Describe, Enabled = Any, Gated = true,
                     Tip = Tr("Remove the tags auto-tagging added to the selected photos; your own tags stay"), Run = () => Do(RemoveAutoTags_Click) },
             new() { Label = Tr("Find people"), Glyph = AppIcons.FindPeople, Group = CommandGroup.Describe, Enabled = p => p.Any(i => !i.IsVideo), Gated = true,
@@ -128,25 +131,32 @@ public sealed partial class MainWindow
             new() { Label = Tr("Upload to Google Photos"), Glyph = "\uE898", Group = CommandGroup.Send, Enabled = Any,
                     LabelFor = p => p.Count > 1 ? Tr("Upload {0} photos to Google Photos", p.Count) : Tr("Upload to Google Photos"),
                     Run = () => Do(UploadPhotosToGoogle_Click) },
+            new() { Label = Tr("Remove from Google Photos…"), Also = Tr("delete take out"), Glyph = "\uE738", Group = CommandGroup.Send,
+                    Enabled = p => p.Any(i => i.IsOnGoogle),
+                    Tip = Tr("Take the photos out of their Google Photos album and clear the mark (Google doesn’t let apps delete photos)"),
+                    Run = () => Do(RemoveFromGoogle_Click) },
             new() { Label = Tr("Upload to OneDrive"), Glyph = "\uE753", Group = CommandGroup.Send, Enabled = Any,
                     LabelFor = p => p.Count > 1 ? Tr("Upload {0} photos to OneDrive", p.Count) : Tr("Upload to OneDrive"),
                     Run = () => Do(UploadPhotosToOneDrive_Click) },
             new() { Label = Tr("Share…"), Also = Tr("send email"), Glyph = "\uE72D", Group = CommandGroup.Send, Enabled = Any,
                     Tip = Tr("Send the photos with another app or to a nearby PC, as Share does in File Explorer"), Run = () => Do(Share_Click) },
             new() { Label = Tr("Open with…"), Glyph = "\uE7AC", Group = CommandGroup.Send, Enabled = One,
-                    Tip = Tr("Open this photo in another app, e.g. to edit it there. A copy is kept in .originals first, so Back to original still works."),
+                    Tip = Tr("Open this photo in another app, e.g. to edit it there."),
                     Run = () => Do(IsViewerOpen ? (RoutedEventHandler)ViewerOpenWith_Click : OpenWith_Click) },
 
             // Organise
             new() { Label = Tr("Rename…"), Glyph = "\uE8AC", Group = CommandGroup.Organise, Keys = "F2", Enabled = Any, Gated = true, InViewer = false,
                     Tip = Tr("Rename the selected photos with a name pattern such as date and counter"), Run = () => Do(RenamePhotos_Click) },
-            new() { Label = Tr("Duplicate"), Also = Tr("copy"), Glyph = AppIcons.Duplicate, Group = CommandGroup.Organise, Keys = "Ctrl+D", Enabled = Any, Gated = true,
-                    Tip = Tr("Make a copy of each photo next to it, with all its details"), Run = () => _ = DuplicateAsync() },
+            new() { Label = Tr("Make a copy"), Also = Tr("duplicate"), Glyph = AppIcons.Duplicate, Group = CommandGroup.Organise, Keys = "Ctrl+D", Enabled = Any, Gated = true,
+                    Tip = Tr("Make an unedited copy of each photo next to it, named “(copy)”, with all its details"), Run = () => _ = DuplicateAsync() },
             new() { Label = Tr("Copy files"), Glyph = "\uE8C8", Group = CommandGroup.Organise, Keys = "Ctrl+C", Enabled = Any,
                     Tip = Tr("Copy the photo files, to paste them in File Explorer, another app or another folder here"), Run = () => _ = CopyFilesAsync() },
             new() { Label = Tr("Paste files"), Glyph = "\uE77F", Group = CommandGroup.Organise, Keys = "Ctrl+V", Gated = true, InViewer = false,
                     Enabled = _ => ViewModel.SelectedFolder is not null && ClipboardHasFiles(),
                     Tip = Tr("Copy the files from the clipboard into the folder shown"), Run = () => _ = PasteFilesAsync() },
+            new() { Label = Tr("New album from selection…"), Also = Tr("create album subfolder group trip"), Glyph = "\uE8F4", Group = CommandGroup.Organise,
+                    Enabled = p => ViewModel.NewAlbumParent(p) is not null, Gated = true, InViewer = false,
+                    Tip = Tr("Make a subfolder for the selected photos, move them into it and make it an album"), Run = () => _ = NewAlbumFromSelectionAsync() },
             new() { Label = Tr("Move to folder…"), Glyph = "\uE8DE", Group = CommandGroup.Organise, Enabled = Any, Gated = true,
                     Tip = Tr("Move the selected photos into another folder of your library"), Run = () => _ = MoveToFolderAsync() },
             new() { Label = Tr("Make private"), Also = Tr("hide"), Glyph = "\uE72E", Group = CommandGroup.Organise, Enabled = Any,
@@ -160,7 +170,14 @@ public sealed partial class MainWindow
                     Run = () => Do(UseAsAlbumCover_Click) },
             new() { Label = Tr("Move to the Recycle Bin…"), Also = Tr("delete remove trash"), Glyph = "\uE74D", Group = CommandGroup.Organise, Keys = "Del", Enabled = Any, Gated = true,
                     Tip = Tr("Move the selected photos to the Recycle Bin, from where they can be restored"), Run = () => _ = RecycleSelectedAsync() },
-            new() { Label = Tr("Show in folder"), Glyph = "\uE838", Group = CommandGroup.Organise, Enabled = One,
+            new() { Label = Tr("Go to folder"), Also = Tr("trip show where jump open folder"), Glyph = "\uE8B7", Group = CommandGroup.Organise,
+                    Keys = "Ctrl+Shift+F", Enabled = p => FolderOfAll(p) is not null,
+                    Tip = Tr("Show the folder the photo is in, with the photo selected"), Run = () => GoToFolder(CommandTargets()) },
+            new() { Label = Tr("Go to album"), Also = Tr("trip show where jump open album"), Glyph = "\uE8F1", Group = CommandGroup.Organise,
+                    Keys = "Ctrl+Shift+A", Enabled = p => AlbumOfAll(p) is not null,
+                    LabelFor = p => AlbumOfAll(p) is { } album ? Tr("Go to album “{0}”", MetadataEditorViewModel.AlbumName(album)) : Tr("Go to album"),
+                    Tip = Tr("Show the album the photo belongs to, with the photo selected"), Run = () => GoToAlbum(CommandTargets()) },
+            new() { Label = Tr("Show in File Explorer"), Glyph = "\uE838", Group = CommandGroup.Organise, Enabled = One,
                     Tip = Tr("Open the folder in File Explorer with the photo selected"), Run = () => Do(ShowInFolderMenu_Click) },
         ];
     }
@@ -242,7 +259,7 @@ public sealed partial class MainWindow
                 IsEnabled = targets.Count > 0,
                 Icon = i < _favouriteIcons.Count && _favouriteIcons[i] is { } source ? new ImageIcon { Source = source } : (IconElement)new FontIcon { Glyph = "\uE70F" },
             };
-            ToolTipService.SetToolTip(item, Tr("Open the selected photos in {0}. A copy is kept in .originals first, so Back to original still works.", apps[i].Name));
+            ToolTipService.SetToolTip(item, Tr("Open the selected photos in {0}.", apps[i].Name));
             item.Click += viewer ? (RoutedEventHandler)ViewerFavouriteApp_Click : FavouriteApp_Click;
             items.Add(item);
         }
@@ -397,7 +414,8 @@ public sealed partial class MainWindow
 
     /// <summary>
     /// The keys of the command list that are not single letters (those are in Root_KeyDown): Ctrl+C, Ctrl+V,
-    /// Ctrl+D, Ctrl+Z, Ctrl+Shift+D, Ctrl+I, Ctrl+K, Ctrl+1–3, Del and F5, and in the viewer R, Ctrl+U and the rotate keys.
+    /// Ctrl+D, Ctrl+Z, Ctrl+Shift+D, Ctrl+Shift+F, Ctrl+Shift+A, Ctrl+I, Ctrl+K, Ctrl+1–3, Del and F5, and in the viewer R, Y,
+    /// Ctrl+U, Ctrl+Shift+U, Ctrl+S, Ctrl+Shift+S and the rotate keys.
     /// True when the key was used. Typing in a box keeps its own Ctrl+C and Ctrl+V.
     /// </summary>
     private bool HandleCommandKeys(KeyRoutedEventArgs e)
@@ -415,30 +433,51 @@ public sealed partial class MainWindow
         var shift = IsDown(VirtualKey.Shift);
         var viewer = IsViewerOpen;
         var photoTools = viewer && !IsEditing && !_viewerShowsVideo; // also when a narrow bar hides the buttons
+        var editTools = viewer && !_viewerShowsVideo && _viewerPixels is not null;
+        var turnTools = photoTools || (viewer && _viewerShowsVideo && ViewerItem is { CanRotate: true });
         Action? action = (ctrl, shift, e.Key) switch
         {
             (true, false, VirtualKey.C) => () => _ = CopyFilesAsync(),
-            (true, false, VirtualKey.V) when !viewer => () => _ = PasteFilesAsync(),
+            (true, false, VirtualKey.V) => () => _ = PasteAsync(viewer),
             (true, false, VirtualKey.D) => () => _ = DuplicateAsync(),
+            // While editing, Ctrl+Z steps back through the changes not saved yet, as the Edit pane's Undo does.
+            (true, false, VirtualKey.Z) when viewer && HasEditSteps => () => UndoEditStep(),
             (true, false, VirtualKey.Z) when !viewer || !IsEditing => () => _ = UndoAsync(),
             (true, true, VirtualKey.D) => () => ShiftDates_Click(this, new RoutedEventArgs()),
+            (true, true, VirtualKey.F) => () => GoToFolder(CommandTargets()),
+            (true, true, VirtualKey.A) => () => GoToAlbum(CommandTargets()),
             (true, false, VirtualKey.I) when !viewer => () => Import_Click(this, new RoutedEventArgs()),
             (true, false, VirtualKey.Number1 or VirtualKey.NumberPad1) when !viewer => () => ShowWorkspace(Workspace.Library),
             (true, false, VirtualKey.Number2 or VirtualKey.NumberPad2) when !viewer => () => ShowWorkspace(Workspace.Map),
             (true, false, VirtualKey.Number3 or VirtualKey.NumberPad3) when !viewer => () => ShowWorkspace(Workspace.People),
-            (true, false, VirtualKey.U) when photoTools => () =>
+            // The edit keys open the Edit pane and use the tool there (Lasse, 2026-11-07), also while editing.
+            (true, false, VirtualKey.U) when editTools => () =>
             {
-                ViewerAutoButton.IsChecked = true;
-                ViewerAuto_Click(this, new RoutedEventArgs());
+                ShowEditPane();
+                SetAutoLight(!_autoLight);
             },
+            (true, true, VirtualKey.U) when editTools => () =>
+            {
+                ShowEditPane();
+                EditEnhanceButton.IsChecked = EditEnhanceButton.IsChecked != true;
+                EditEnhance_Click(EditEnhanceButton, new RoutedEventArgs());
+            },
+            // Save and Save as a copy, like the footer's Save button and its menu (Lasse, 2026-11-27).
+            (true, false, VirtualKey.S) when viewer && EditSaveButton.IsEnabled => () => ViewerSaveEdit_Click(this, new RoutedEventArgs()),
+            (true, true, VirtualKey.S) when viewer && EditSaveButton.IsEnabled => () => SaveCopy_Click(this, new RoutedEventArgs()),
+            // Y shows before and after side by side, like Lightroom (\ toggles Before, MainWindow.xaml.cs).
+            (false, false, VirtualKey.Y) when viewer && EditSplitButton.IsEnabled => () => ToggleSplit(),
             // In the grid Ctrl+, and Ctrl+. are keyboard accelerators (MainWindow.Frame.cs).
-            (true, false, CommaKey) when photoTools => () => ViewerRotateLeft_Click(this, new RoutedEventArgs()),
-            (true, false, PeriodKey) when photoTools => () => ViewerRotateRight_Click(this, new RoutedEventArgs()),
-            (false, false, VirtualKey.R) when photoTools => () =>
+            (true, false, CommaKey) when turnTools => () => ViewerRotateLeft_Click(this, new RoutedEventArgs()),
+            (true, false, PeriodKey) when turnTools => () => ViewerRotateRight_Click(this, new RoutedEventArgs()),
+            (false, false, VirtualKey.R) when editTools => () =>
             {
-                ViewerCropButton.IsChecked = true;
-                ViewerCrop_Click(this, new RoutedEventArgs());
+                ShowEditPane();
+                SetCropping(!_cropping);
             },
+            // Enter applies the crop, like Apply in the crop card (test 3.7); a focused button keeps its own Enter.
+            (false, false, VirtualKey.Enter) when viewer && _cropping
+                && FocusManager.GetFocusedElement(Root.XamlRoot) is not (Microsoft.UI.Xaml.Controls.Primitives.ButtonBase or ComboBox) => () => SetCropping(false),
             (false, false, VirtualKey.Delete) when !viewer || !IsEditing => () => _ = RecycleSelectedAsync(),
             (false, false, VirtualKey.F5) when !viewer => () => Rescan_Click(this, new RoutedEventArgs()),
             _ => null,
@@ -506,7 +545,41 @@ public sealed partial class MainWindow
         }
     }
 
-    // Ctrl+V: files copied here or in File Explorer go into the folder shown.
+    // Ctrl+V: a web address copied in the browser opens Import from a website with it; files copied here or in
+    // File Explorer go into the folder shown (not while a photo is open).
+    private async Task PasteAsync(bool viewer)
+    {
+        if (await PastedWebAddressAsync() is { } address)
+        {
+            await WebImportAsync(address);
+            return;
+        }
+        if (!viewer)
+            await PasteFilesAsync();
+    }
+
+    // The web address on the clipboard, when it holds one and no files: a link copied in the browser, or text that is
+    // just an address.
+    private static async Task<Uri?> PastedWebAddressAsync()
+    {
+        try
+        {
+            var content = Clipboard.GetContent();
+            if (content.Contains(StandardDataFormats.StorageItems))
+                return null;
+            if (content.Contains(StandardDataFormats.WebLink) && await content.GetWebLinkAsync() is { } link &&
+                WebAddress.FromPastedText(link.AbsoluteUri) is { } fromLink)
+                return fromLink;
+            if (content.Contains(StandardDataFormats.Text))
+                return WebAddress.FromPastedText(await content.GetTextAsync());
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or UnauthorizedAccessException)
+        {
+            App.Trace($"paste web address: {ex.Message}");
+        }
+        return null;
+    }
+
     private async Task PasteFilesAsync()
     {
         if (WaitsForBusyWork())

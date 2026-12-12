@@ -1,0 +1,87 @@
+using PhotoGallery.Core.Housekeeping;
+
+namespace PhotoGallery.App.ViewModels;
+
+// ---- Giving memory back when the app is quiet ----
+// The AI models used to stay loaded for the whole session once anything had used them: with tagging and faces
+// loaded, the app sat at 1 GB or more while the user did nothing and only a finished fingerprint job showed (Lasse
+// 2026-12-11). Now each model goes 5 minutes after its last use (Lasse chose 5 minutes: models stay ready through an
+// edit or a search session, and the memory comes back soon after). A background job that is still running keeps its
+// model. After 5 minutes with no key press or click and no work going on, the thumbnails no tile shows go too, and
+// the garbage collector is asked to hand the freed memory back to Windows. Each time, activity.log notes how much
+// memory the app used before and after, so Lasse's logs show where it goes.
+public sealed partial class MainViewModel
+{
+    private bool _keepingMemoryTidy;
+    private bool _tidiedSinceActivity;
+    private long _tidyActivityMark;
+
+    /// <summary>Every 30 s: lets go of models left unused, and of more once the app has been quiet a while. Runs while the app does.</summary>
+    public async Task KeepMemoryTidyAsync()
+    {
+        if (_keepingMemoryTidy)
+            return;
+        _keepingMemoryTidy = true;
+        while (true)
+        {
+            await Task.Delay(MemoryPolicy.CheckEvery);
+            try
+            {
+                TidyMemory();
+            }
+            catch (Exception ex)
+            {
+                App.Trace($"memory: tidying up failed: {ex.Message}"); // only a help; nothing depends on it
+            }
+        }
+    }
+
+    private void TidyMemory()
+    {
+        var released = new List<string>();
+        // The background jobs keep their own model while they run (they let go of it between photos, and may wait
+        // a long time for their turn while the user is busy).
+        if (!_taggingInBackground && _tagger.ReleaseIfUnused(MemoryPolicy.KeepModelsFor))
+            released.Add(_tagger.Name);
+        if (!_findingNewFaces && _faceAnalyzer.ReleaseIfUnused(MemoryPolicy.KeepModelsFor))
+            released.Add(_faceAnalyzer.Name);
+        foreach (var model in new IKeptModel[] { _beautyAnalyzer, _eraser, _denoiser, _deblurrer })
+            if (model.ReleaseIfUnused(MemoryPolicy.KeepModelsFor))
+                released.Add(model.Name);
+
+        if (_lastUserActivity != _tidyActivityMark)
+        {
+            _tidyActivityMark = _lastUserActivity;
+            _tidiedSinceActivity = false;
+        }
+        var quiet = TimeSpan.FromMilliseconds(Environment.TickCount64 - _lastUserActivity);
+        var forgotten = 0;
+        if (MemoryPolicy.TimeToTidy(quiet, IsBusy || IsWorkingInBackground || HasPendingSaves, _tidiedSinceActivity))
+        {
+            _tidiedSinceActivity = true;
+            forgotten = PhotoItemViewModel.ForgetHidden();
+        }
+        else if (released.Count == 0)
+            return;
+
+        var what = string.Join(", ", released.Select(n => n + " model")
+                                             .Concat(forgotten > 0 ? [$"{forgotten:N0} thumbnails off screen"] : []));
+        var before = MemoryUse.Now();
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            try
+            {
+                // Large pictures and model buffers sit on the large object heap, which only a compacting collection
+                // hands back to Windows. The app is idle, so the short pause goes unnoticed.
+                System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+                GC.WaitForPendingFinalizers();
+                App.Trace($"memory: let go of {(what.Length > 0 ? what : "nothing new")}; before {before}; after {MemoryUse.Now()}");
+            }
+            catch (Exception)
+            {
+                // Only a help; nothing depends on it.
+            }
+        });
+    }
+}

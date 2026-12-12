@@ -4,6 +4,12 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
+    <UserControl.Resources>
+        <!-- The brush stroke: a light, see-through line with a dark edge under it. -->
+        <SolidColorBrush x:Key="StrokeEdgeBrush" Color="#B3000000" />
+        <SolidColorBrush x:Key="StrokeLineBrush" Color="#80FFFFFF" />
+    </UserControl.Resources>
+
     <!-- The photo, fitted into the space, with the crop frame drawn over it while cropping. The mouse wheel
          zooms it, and zoomed in it is dragged around (EditCanvas.xaml.cs). -->
     <Grid x:Name="Host" SizeChanged="Host_SizeChanged" Background="Transparent"
@@ -14,6 +20,18 @@
                 <CompositeTransform x:Name="Zoom" />
             </Grid.RenderTransform>
             <Image x:Name="Picture" Stretch="Fill" />
+            <!-- Split Before view (Lasse, 2026-11-27): the photo before the changes over the edited one, cut off at the divider. -->
+            <Image x:Name="BeforePicture" Stretch="Fill" Visibility="Collapsed" IsHitTestVisible="False" />
+            <!-- A fine grid to line the horizon up with while straightening (E-14), built in code. -->
+            <Grid x:Name="FineGrid" IsHitTestVisible="False" Visibility="Collapsed" />
+            <!-- An applied crop (Apply in the crop card, test 3.7): the part that Save cuts away is all but hidden, so the
+                 crop can be seen while other edits are made. The photo keeps its place and size. -->
+            <Canvas x:Name="KeptMask" IsHitTestVisible="False" Visibility="Collapsed" Opacity="0.88">
+                <Rectangle x:Name="KeptTop" Fill="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
+                <Rectangle x:Name="KeptBottom" Fill="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
+                <Rectangle x:Name="KeptLeft" Fill="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
+                <Rectangle x:Name="KeptRight" Fill="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
+            </Canvas>
             <Canvas x:Name="Overlay" Visibility="Collapsed" Background="Transparent"
                     PointerPressed="Overlay_PointerPressed" PointerMoved="Overlay_PointerMoved"
                     PointerReleased="Overlay_PointerReleased" PointerCaptureLost="Overlay_PointerCaptureLost">
@@ -32,6 +50,48 @@
                 <Rectangle x:Name="HandleBottomLeft" Width="14" Height="14" Fill="White" Stroke="#99000000" />
                 <Rectangle x:Name="HandleBottomRight" Width="14" Height="14" Fill="White" Stroke="#99000000" />
             </Canvas>
+            <!-- Retouching (E-11): the brush follows the pointer and a stroke shows where it went until it is applied.
+                 It lies over the crop frame, which takes the pointer again when no retouch tool is chosen. -->
+            <!-- Strokes the eraser is still working on shimmer here until their fill is shown. -->
+            <Canvas x:Name="WorkingLayer" IsHitTestVisible="False" />
+            <Canvas x:Name="PaintLayer" Visibility="Collapsed" Background="Transparent"
+                    PointerPressed="PaintLayer_PointerPressed" PointerMoved="PaintLayer_PointerMoved"
+                    PointerReleased="PaintLayer_PointerReleased" PointerCaptureLost="PaintLayer_PointerCaptureLost"
+                    PointerExited="PaintLayer_PointerExited">
+                <!-- A light, see-through stroke with a dark edge, so it shows on red, dark and bright parts alike.
+                     The stroke is drawn in pieces, a new one each time the brush size changes; all edges lie under all lines. -->
+                <Canvas x:Name="StrokeEdges" IsHitTestVisible="False" />
+                <Canvas x:Name="StrokeLines" IsHitTestVisible="False" />
+                <Ellipse x:Name="BrushRing" Stroke="White" IsHitTestVisible="False" Visibility="Collapsed" />
+                <Ellipse x:Name="BrushRingShade" Stroke="#99000000" IsHitTestVisible="False" Visibility="Collapsed" />
+            </Canvas>
+            <!-- The divider of the split Before view, dragged sideways; on top, so it wins over the brush and the frame. -->
+            <Canvas x:Name="SplitLayer" Visibility="Collapsed">
+                <Grid x:Name="SplitHandle" Background="Transparent"
+                      PointerPressed="SplitHandle_PointerPressed" PointerMoved="SplitHandle_PointerMoved"
+                      PointerReleased="SplitHandle_PointerReleased" PointerCaptureLost="SplitHandle_PointerReleased">
+                    <Rectangle x:Name="SplitLine" Fill="White" HorizontalAlignment="Center" IsHitTestVisible="False" />
+                    <Border x:Name="SplitKnob" Width="30" Height="30" CornerRadius="15" HorizontalAlignment="Center" VerticalAlignment="Center"
+                            Background="#CC101420" BorderBrush="White" BorderThickness="1.5" RenderTransformOrigin="0.5,0.5">
+                        <Border.RenderTransform>
+                            <ScaleTransform x:Name="SplitKnobScale" />
+                        </Border.RenderTransform>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE76B;" FontSize="9" Foreground="White" />
+                            <FontIcon Glyph="&#xE76C;" FontSize="9" Foreground="White" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </Canvas>
         </Grid>
+        <!-- Which side is which, in the corners of the space (not zoomed). -->
+        <Border x:Name="SplitBeforeLabel" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8"
+                Padding="8,3" CornerRadius="4" Background="#CC101420" IsHitTestVisible="False">
+            <TextBlock x:Name="SplitBeforeText" Foreground="White" FontSize="12" />
+        </Border>
+        <Border x:Name="SplitAfterLabel" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8"
+                Padding="8,3" CornerRadius="4" Background="#CC101420" IsHitTestVisible="False">
+            <TextBlock x:Name="SplitAfterText" Foreground="White" FontSize="12" />
+        </Border>
     </Grid>
 </UserControl>

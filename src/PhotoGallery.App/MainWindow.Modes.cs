@@ -21,21 +21,41 @@ public sealed partial class MainWindow
     private bool _syncingWorkspace;
     private int _peoplePageVersion;
 
-    private void ModeBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    private async void ModeBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
         if (_syncingWorkspace)
             return;
         var item = sender.SelectedItem;
-        ShowWorkspace(item == MapTab ? Workspace.Map
+        var workspace = item == MapTab ? Workspace.Map
                       : item == PeopleTab ? Workspace.People
-                      : Workspace.Library);
+                      : Workspace.Library;
+        // The open photo would cover the Map or People page: it closes first, asking about an unsaved edit
+        // (Lasse 2026-11-07). Cancel stays with the photo and puts the tab back.
+        if (IsViewerOpen && workspace != _workspace && !await LeaveViewerAskingAsync())
+        {
+            _syncingWorkspace = true;
+            try
+            {
+                ModeBar.SelectedItem = _workspace switch { Workspace.Map => MapTab, Workspace.People => PeopleTab, _ => LibraryTab };
+            }
+            finally
+            {
+                _syncingWorkspace = false;
+            }
+            return;
+        }
+        ShowWorkspace(workspace);
     }
 
     private async void ShowWorkspace(Workspace workspace)
     {
         App.Trace($"workspace: {workspace}");
-        if (workspace != Workspace.Map)
-            _pinnedTrack = null;
+        // Whether the map was on screen before, and where: the panes change at once in ApplyChrome below (and only then
+        // slide), so the map's place is noted first; ApplyMapLayoutAsync glides it from there.
+        var mapWasOpen = IsMapOpen;
+        var mapWasAt = mapWasOpen && MapView.ActualWidth > 0 ? MapView.TransformToVisual(Root).TransformPoint(default) : (Windows.Foundation.Point?)null;
+        var mapControlsWere = mapWasAt is null ? default : MapView.CaptureControls();
+        var photosWereHidden = PhotoArea.Visibility != Visibility.Visible;
         _workspace = workspace;
         _syncingWorkspace = true;
         try
@@ -67,7 +87,12 @@ public sealed partial class MainWindow
         SyncSearchBox();
         TipForWorkspace(workspace);
         ApplyChrome(); // the People page has no use for the filter bar
-        await ApplyMapLayoutAsync();
+        var mapLayout = ApplyMapLayoutAsync(mapWasOpen, mapWasAt, mapControlsWere);
+        // Back on the photos from the Map or People page: the selected photo is in view, even if it was picked on the map
+        // while the grid was hidden (Lasse 2026-11-08).
+        if (photosWereHidden && PhotoArea.Visibility == Visibility.Visible)
+            RevealSelectionInGrid();
+        await mapLayout;
         if (people)
             await ShowPeoplePageAsync();
     }
@@ -99,15 +124,28 @@ public sealed partial class MainWindow
     /// The Map workspace gives the map the grid's whole width; in the Library the Map button (M) still
     /// puts it beside the grid, for placing photos Geosetter-style, as wide as it was last dragged.
     /// </summary>
-    private async Task ApplyMapLayoutAsync()
+    private async Task ApplyMapLayoutAsync(bool? mapWasOpen = null, Windows.Foundation.Point? mapWasAt = null,
+                                           (Windows.Foundation.Point?, Windows.Foundation.Point?) mapControlsWere = default)
     {
         var full = _workspace == Workspace.Map;
         var open = full || MapBeside;
+        // Where the map was, if it was showing: from there it slides into its new place (side pane <-> Map page).
+        // Only a map that was on screen moves; one coming back (e.g. People, then Library) just appears in its place.
+        var wasAt = mapWasAt ?? ((mapWasOpen ?? IsMapOpen) && MapView.ActualWidth > 0 ? MapView.TransformToVisual(Root).TransformPoint(default) : (Windows.Foundation.Point?)null);
+        var controlsWere = mapWasAt is not null ? mapControlsWere : wasAt is null ? default : MapView.CaptureControls();
+        // From the Map page back to the photos the big map stays put and draws in from the left onto the pane, uncovering
+        // the photos (Lasse 2026-11-07: a small map flying across from the left looked odd).
+        MapView.ClearClip(); // a shrink cut short
+        _mapShrinking = !full && MapBeside && wasAt is not null && _mapOnPage && s_animations;
+        _mapOnPage = full || _mapShrinking;
         // Beside the grid the map sits in the info pane's column (ApplyChrome); in the Map workspace it
         // takes the photo area's place as well.
-        Grid.SetColumn(MapView, full ? 2 : 4);
+        if (!_mapShrinking)
+        {
+            Grid.SetColumn(MapView, full ? 2 : 4);
+            Grid.SetColumnSpan(MapView, full ? 3 : 1);
+        }
         MapView.CanPlacePhotos = !full;
-        Grid.SetColumnSpan(MapView, full ? 3 : 1);
         if (full)
             PhotoArea.Visibility = Visibility.Collapsed;
         else if (_workspace != Workspace.People)
@@ -117,10 +155,127 @@ public sealed partial class MainWindow
         // The selection bar sits over the grid; in the Map workspace there is no grid to sit on.
         _selectionBarAllowed = !full && _workspace != Workspace.Albums;
         ShowSelectionBar(PhotoGrid.SelectedItems.Count > 0);
+        if (_mapShrinking)
+            ShrinkMapOntoPane(controlsWere);
+        else if (wasAt is { } from && IsMapOpen)
+            SlideMapFrom(from, controlsWere);
         if (!open)
             return;
         await MapView.StartAsync();
-        RefreshMap(fit: true);
+        // While shrinking, the selection is fitted once the map has its new size (ShrinkMapOntoPane).
+        RefreshMap(fit: !_mapShrinking);
+    }
+
+    /// <summary>
+    /// The map glides from where it was to where it is now, so going from the map beside the photos to the Map page
+    /// reads as the pane opening up rather than a jump.
+    /// </summary>
+    private void SlideMapFrom(Windows.Foundation.Point from, (Windows.Foundation.Point?, Windows.Foundation.Point?) controlsWere)
+    {
+        if (!s_animations)
+            return;
+        // The page keeps the corner both places share (bottom right) still while the map takes its new size.
+        MapView.AnchorNextResize();
+        Root.UpdateLayout();
+        var to = MapView.TransformToVisual(Root).TransformPoint(default);
+        var dx = (float)(from.X - to.X);
+        var dy = (float)(from.Y - to.Y);
+        if (Math.Abs(dx) < 1 && Math.Abs(dy) < 1)
+            return;
+        // Onto the Map page the map keeps its bottom right corner and its left and top edges sweep open over the photos
+        // and the filter bar, the reverse of ShrinkMapOntoPane; its controls glide to their new places.
+        if (dx > 0 && dy >= 0)
+        {
+            MapView.ClipInsets(dx, dy, 0, 0, () => DispatcherQueue.TryEnqueue(() =>
+            {
+                MapView.ClearClip();
+                MapView.Settle(); // the move always ends with the selected photos in sight
+            }));
+            Root.UpdateLayout();
+            MapView.MorphControlsFrom(controlsWere);
+            return;
+        }
+        MapView.TranslationTransition = null;
+        MapView.Translation = new System.Numerics.Vector3(dx, dy, 0);
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            MapView.TranslationTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(PhotoGallery.App.Controls.MapPanel.MorphMs) };
+            MapView.Translation = System.Numerics.Vector3.Zero;
+        });
+        SettleMapAfterMove();
+    }
+
+    // Once a move has had time to end (the map at its final size): the selected photos back in sight if they are not.
+    private void SettleMapAfterMove()
+    {
+        if (_mapSettleTimer is null)
+        {
+            _mapSettleTimer = DispatcherQueue.CreateTimer();
+            _mapSettleTimer.Interval = TimeSpan.FromMilliseconds(PhotoGallery.App.Controls.MapPanel.MorphMs + 100);
+            _mapSettleTimer.IsRepeating = false;
+            _mapSettleTimer.Tick += (_, _) =>
+            {
+                if (IsMapOpen)
+                    MapView.Settle();
+            };
+        }
+        _mapSettleTimer.Stop();
+        _mapSettleTimer.Start();
+    }
+
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _mapSettleTimer;
+
+    // While the big map draws back onto the side pane it keeps the Map page's place (ApplyChrome leaves its column alone).
+    private bool _mapShrinking;
+
+    // The map sits in the Map page's place (columns 2 to 4). ShowWorkspace runs ApplyChrome before ApplyMapLayoutAsync,
+    // so ApplyChrome leaves the map there until ApplyMapLayoutAsync has decided whether it shrinks onto the pane.
+    private bool _mapOnPage;
+
+    /// <summary>
+    /// The big map's left edge slides over to the side pane, uncovering the photos beneath; then the map takes the
+    /// pane's place for real and fits the selection there.
+    /// </summary>
+    private void ShrinkMapOntoPane((Windows.Foundation.Point?, Windows.Foundation.Point?) controlsWere)
+    {
+        // The pane's width depends on the photos' width, which was nothing while the Map page hid them: lay out once with
+        // the photos back, so the edge slides to the pane's real width and nothing is resized again afterwards
+        // (Lasse 2026-11-07: the map shrank a little too far, then the pane widened).
+        Root.UpdateLayout();
+        ApplyChrome(animate: false);
+        // The big map keeps the Map page's place and reaches up over the filter bar, where its top was, so nothing jumps;
+        // its left and top edges then slide to where the pane's map begins.
+        Grid.SetRow(MapView, 1);
+        Grid.SetRowSpan(MapView, 3);
+        Root.UpdateLayout();
+        var pane = MapSplitter.TransformToVisual(Root).TransformPoint(default);
+        var map = MapView.TransformToVisual(Root).TransformPoint(default);
+        var left = (float)Math.Max(0, pane.X - map.X);
+        var top = (float)Math.Max(0, pane.Y - map.Y);
+        void Done()
+        {
+            if (!_mapShrinking)
+                return;
+            _mapShrinking = false;
+            _mapOnPage = false;
+            // The page keeps the bottom right corner (all that is still showing) where it is as the map takes the pane's size.
+            MapView.AnchorNextResize();
+            MapView.ClearClip();
+            ApplyChrome();
+            if (IsMapOpen)
+            {
+                RefreshMap(fit: true);
+                SettleMapAfterMove();
+            }
+        }
+        if (left < 1 && top < 1)
+        {
+            Done();
+            return;
+        }
+        MapView.ClipInsets(0, 0, left, top, () => DispatcherQueue.TryEnqueue(Done));
+        Root.UpdateLayout();
+        MapView.MorphControlsFrom(controlsWere);
     }
 
     // ---- People workspace ----
@@ -129,17 +284,29 @@ public sealed partial class MainWindow
     {
         var version = ++_peoplePageVersion;
         var people = ViewModel.PeopleInViewOrder;
-        foreach (var person in people.Where(p => !_latestFaces.ContainsKey(p.Tag)))
-            _latestFaces[person.Tag] = await ViewModel.GetLatestFaceAsync(person.Tag);
-        if (version != _peoplePageVersion)
-            return; // A newer refresh started while the faces were loading.
-
-        PeopleCards.Children.Clear();
-        // Not while the people are still loading (U-9); the page is shown again once they are.
+        // While the library is still loading, a hint in the middle says so (U-9) instead of an empty page;
+        // the page is shown again once it has loaded.
+        var loading = people.Count == 0 && !ViewModel.HasLoaded;
+        PeopleLoading.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
+        PeopleLoadingRing.IsActive = loading;
         PeopleEmptyHint.Visibility = people.Count == 0 && ViewModel.HasLoaded ? Visibility.Visible : Visibility.Collapsed;
+
+        // The cards come at once and the faces fill in one after another, in the page's order: a face not
+        // found here (e.g. tagged in Windows Live Photo Gallery) is cut from its photo, which takes a moment.
+        PeopleCards.Children.Clear();
+        var waiting = new List<(Ellipse Face, string Name)>();
         foreach (var person in people)
-            PeopleCards.Children.Add(PersonCard(person));
+            PeopleCards.Children.Add(PersonCard(person, waiting));
         FilterPeopleCards();
+        foreach (var (face, name) in waiting)
+        {
+            if (!_latestFaces.TryGetValue(name, out var thumbnail))
+                _latestFaces[name] = thumbnail = await ViewModel.GetLatestFaceAsync(name);
+            if (version != _peoplePageVersion)
+                return; // A newer refresh took over.
+            if (thumbnail is not null)
+                LoadFaceFill(face, thumbnail);
+        }
     }
 
     // ---- The search box: photos in the Library, people on the People page, albums, places on the Map page ----
@@ -274,7 +441,8 @@ public sealed partial class MainWindow
         PeopleNoMatch.Visibility = none ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private Button PersonCard(TagFilterViewModel person)
+    /// <param name="waiting">Takes the faces still to load, to be filled in after the cards are shown.</param>
+    private Button PersonCard(TagFilterViewModel person, List<(Ellipse Face, string Name)> waiting)
     {
         var face = new Ellipse
         {
@@ -288,7 +456,7 @@ public sealed partial class MainWindow
                 LoadFaceFill(face, thumbnail);
         }
         else
-            _ = LoadCardFaceAsync(face, person.Tag);
+            waiting.Add((face, person.Tag));
 
         var card = new StackPanel { Spacing = 6, Width = PersonFace + 24, Padding = new Thickness(0, 8, 0, 8) };
         card.Children.Add(face);
@@ -335,18 +503,10 @@ public sealed partial class MainWindow
         button.Tag = (Action)Open; // for Enter in the search box
         var rename = new MenuFlyoutItem { Text = Tr("Rename…"), Icon = new FontIcon { Glyph = "\uE8AC" } };
         rename.Click += (_, _) => _ = RenamePersonAsync(person.Tag);
-        button.ContextFlyout = new MenuFlyout { Items = { ReviewMatchesItem(person.Tag), rename } };
+        var menu = new MenuFlyout { Items = { ReviewMatchesItem(person.Tag), rename, new MenuFlyoutSeparator() } };
+        menu.Items.Add(PersonPrivateItem(person.Tag, menu));
+        button.ContextFlyout = menu;
         return button;
-    }
-
-    // The faces were forgotten while the page was being built (a person renamed or named): loaded here, so
-    // the card doesn't stay empty until the page is opened again.
-    private async Task LoadCardFaceAsync(Ellipse face, string name)
-    {
-        var thumbnail = await ViewModel.GetLatestFaceAsync(name);
-        _latestFaces[name] = thumbnail;
-        if (thumbnail is not null)
-            LoadFaceFill(face, thumbnail);
     }
 
     /// <summary>Asks for a person's new name and renames them in every photo; a name already used merges the two.</summary>

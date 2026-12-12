@@ -18,7 +18,16 @@ public sealed record TagCount(string Tag, int Count, bool IsGroup, bool IsAuto =
 public sealed partial class PhotoIndex : IDisposable
 {
     private const int SchemaVersion = 8;
-    private const string DateFormat = "yyyy-MM-ddTHH:mm:ss";
+
+    /// <summary>
+    /// The file time an index entry gets when a newer app version wants the (unchanged) file read again: the next
+    /// scan reads it and says it is bringing the photo up to date rather than calling it new or changed.
+    /// </summary>
+    public const long ReadAgainMark = 0;
+    // The fraction of a second is only written when there is one (burst shots, D-5); older rows have none. Both
+    // sort right as text, since "…:15" comes before "…:15.250".
+    private const string DateFormat = "yyyy-MM-ddTHH:mm:ss.FFF";
+    private static readonly string[] DateFormats = ["yyyy-MM-ddTHH:mm:ss.FFF", "yyyy-MM-ddTHH:mm:ss"];
 
     private readonly SqliteConnection _connection;
     private readonly Lock _lock = new();
@@ -65,6 +74,11 @@ public sealed partial class PhotoIndex : IDisposable
                 """);
         }
 
+        // Fingerprints from before the look (colours and brightness) came are taken again, with it.
+        if (Convert.ToInt64(Scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'picture_hashes';"), CultureInfo.InvariantCulture) > 0 &&
+            Convert.ToInt64(Scalar("SELECT COUNT(*) FROM pragma_table_info('picture_hashes') WHERE name = 'look';"), CultureInfo.InvariantCulture) == 0)
+            Execute("DROP TABLE picture_hashes;");
+
         Execute($"""
             PRAGMA journal_mode = WAL;
             PRAGMA foreign_keys = ON;
@@ -86,6 +100,8 @@ public sealed partial class PhotoIndex : IDisposable
                 camera TEXT COLLATE NOCASE,
                 latitude REAL,
                 longitude REAL,
+                direction REAL,
+                panorama INTEGER NOT NULL DEFAULT 0,
                 country TEXT,
                 country_code TEXT,
                 state TEXT,
@@ -132,13 +148,15 @@ public sealed partial class PhotoIndex : IDisposable
                 health INTEGER NOT NULL,
                 file_mtime INTEGER NOT NULL,
                 level INTEGER NOT NULL DEFAULT 1,
-                misnamed INTEGER NOT NULL DEFAULT 0
+                misnamed INTEGER NOT NULL DEFAULT 0,
+                preview INTEGER NOT NULL DEFAULT 0
             );
             -- Picture fingerprints for finding duplicates (F-3), for the file as it was then.
             CREATE TABLE IF NOT EXISTS picture_hashes (
                 photo_id INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
                 file_mtime INTEGER NOT NULL,
-                dhash INTEGER
+                dhash INTEGER,
+                look INTEGER
             );
             -- Groups of look-alikes the user kept all of; a new copy joining the group changes its key.
             CREATE TABLE IF NOT EXISTS kept_duplicates (group_key TEXT PRIMARY KEY);
@@ -179,6 +197,11 @@ public sealed partial class PhotoIndex : IDisposable
             CREATE TABLE IF NOT EXISTS auto_tag_queue (
                 photo_id INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE
             );
+            -- Photos the background date sync has looked at, for the file as it was then.
+            CREATE TABLE IF NOT EXISTS date_checks (
+                photo_id INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+                file_mtime INTEGER NOT NULL
+            );
             PRAGMA user_version = {SchemaVersion};
             """);
         // The brightest part of a photo, kept for the "too dark" hint since 2026-11.
@@ -192,6 +215,9 @@ public sealed partial class PhotoIndex : IDisposable
         // A damaged file's wrong name used to be hidden by its damage; those files are checked again.
         if (Convert.ToInt32(Scalar("SELECT COUNT(*) FROM pragma_table_info('file_checks') WHERE name = 'misnamed';"), CultureInfo.InvariantCulture) == 0)
             Execute($"ALTER TABLE file_checks ADD COLUMN misnamed INTEGER NOT NULL DEFAULT 0; UPDATE file_checks SET level = 0 WHERE health NOT IN (0, {(int)FileHealth.Misnamed});");
+        // What is wrong with a photo's thumbnail (PreviewHealth) came later; FileCheck.Level 4 checks every file again.
+        if (Convert.ToInt32(Scalar("SELECT COUNT(*) FROM pragma_table_info('file_checks') WHERE name = 'preview';"), CultureInfo.InvariantCulture) == 0)
+            Execute("ALTER TABLE file_checks ADD COLUMN preview INTEGER NOT NULL DEFAULT 0;");
         // Private photos (P-1) came later; their mark is read from the folders again on the next scan.
         if (Convert.ToInt32(Scalar("SELECT COUNT(*) FROM pragma_table_info('photos') WHERE name = 'private';"), CultureInfo.InvariantCulture) == 0)
             Execute("ALTER TABLE photos ADD COLUMN private INTEGER NOT NULL DEFAULT 0;");
@@ -201,6 +227,15 @@ public sealed partial class PhotoIndex : IDisposable
         // Frame rates came after videos; forgetting the videos' file times makes the next scan read them again.
         if (Convert.ToInt32(Scalar("SELECT COUNT(*) FROM pragma_table_info('photos') WHERE name = 'frame_rate';"), CultureInfo.InvariantCulture) == 0)
             Execute("ALTER TABLE photos ADD COLUMN frame_rate REAL; UPDATE photos SET file_mtime = 0 WHERE video = 1;");
+        // The photo direction (G-5) came later; geotagged photos are read again on the next scan to find it. Their
+        // files are unchanged, so what was worked out from their pictures (keyed by the file's time) still holds.
+        if (Convert.ToInt32(Scalar("SELECT COUNT(*) FROM pragma_table_info('photos') WHERE name = 'direction';"), CultureInfo.InvariantCulture) == 0)
+            Execute("ALTER TABLE photos ADD COLUMN direction REAL; UPDATE photos SET file_mtime = 0 WHERE latitude IS NOT NULL;");
+        // 360° photos (L-9) came later still. They are twice as wide as high (or wider, when only part of the sphere
+        // was taken), so only such photos are read again to find them.
+        if (Convert.ToInt32(Scalar("SELECT COUNT(*) FROM pragma_table_info('photos') WHERE name = 'panorama';"), CultureInfo.InvariantCulture) == 0)
+            Execute("ALTER TABLE photos ADD COLUMN panorama INTEGER NOT NULL DEFAULT 0; " +
+                    "UPDATE photos SET file_mtime = 0 WHERE video = 0 AND width IS NOT NULL AND height > 0 AND width >= 1.9 * height;");
     }
 
     /// <summary>Path → (size, modified time) for every indexed file under a folder, to spot changes.</summary>
@@ -236,9 +271,9 @@ public sealed partial class PhotoIndex : IDisposable
         cmd.Transaction = tx;
         cmd.CommandText = """
             INSERT INTO main.photos (path, folder, file_name, file_size, file_mtime, date_taken, date_offset_minutes, rating, flagged, caption, orientation, width, height, camera, latitude, longitude,
-                                country, country_code, state, city, sublocation, private, video, duration, frame_rate)
+                                country, country_code, state, city, sublocation, private, video, duration, frame_rate, direction, panorama)
             VALUES ($path, $folder, $name, $size, $mtime, $date, $offset, $rating, $flagged, $caption, $orientation, $width, $height, $camera, $lat, $lon,
-                    $country, $countryCode, $state, $city, $sublocation, $private, $video, $duration, $frameRate)
+                    $country, $countryCode, $state, $city, $sublocation, $private, $video, $duration, $frameRate, $direction, $panorama)
             ON CONFLICT(path) DO UPDATE SET
                 folder = excluded.folder, file_name = excluded.file_name, file_size = excluded.file_size,
                 file_mtime = excluded.file_mtime, date_taken = excluded.date_taken,
@@ -248,7 +283,8 @@ public sealed partial class PhotoIndex : IDisposable
                 latitude = excluded.latitude, longitude = excluded.longitude,
                 country = excluded.country, country_code = excluded.country_code, state = excluded.state,
                 city = excluded.city, sublocation = excluded.sublocation, private = excluded.private,
-                video = excluded.video, duration = excluded.duration, frame_rate = excluded.frame_rate
+                video = excluded.video, duration = excluded.duration, frame_rate = excluded.frame_rate,
+                direction = excluded.direction, panorama = excluded.panorama
             RETURNING id;
             """;
         cmd.Parameters.AddWithValue("$path", photo.Path);
@@ -277,6 +313,8 @@ public sealed partial class PhotoIndex : IDisposable
         cmd.Parameters.AddWithValue("$video", photo.IsVideo ? 1 : 0);
         cmd.Parameters.AddWithValue("$duration", (object?)photo.Duration ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$frameRate", (object?)photo.FrameRate ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$direction", (object?)photo.Direction ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$panorama", photo.IsPanorama ? 1 : 0);
         var id = Convert.ToInt64(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
 
         using var delete = _connection.CreateCommand();
@@ -448,6 +486,9 @@ public sealed partial class PhotoIndex : IDisposable
                 cmd.Parameters.AddWithValue("$minRating", query.MinRating);
             }
 
+            if (query.UnratedOnly)
+                where.Add("p.rating <= 0");
+
             if (query.FlaggedOnly)
                 where.Add("p.flagged = 1");
 
@@ -467,6 +508,12 @@ public sealed partial class PhotoIndex : IDisposable
             if (query.WithoutPeople)
                 where.Add("NOT EXISTS (SELECT 1 FROM photo_people pp WHERE pp.photo_id = p.id)");
 
+            if (query.WithUnnamedFaces)
+                where.Add(UnnamedFacesCondition);
+
+            if (query.NotFaceScanned)
+                where.Add("(p.video = 0 AND NOT EXISTS (SELECT 1 FROM face_scans s WHERE s.photo_id = p.id))");
+
             if (query.WithoutLocation)
                 where.Add("(p.latitude IS NULL OR p.longitude IS NULL)");
 
@@ -482,7 +529,7 @@ public sealed partial class PhotoIndex : IDisposable
                 where.Add("p.video = 1");
 
             if (query.DamagedOnly)
-                where.Add($"EXISTS (SELECT 1 FROM file_checks c WHERE c.photo_id = p.id AND c.health <> 0 AND c.file_mtime = p.file_mtime)");
+                where.Add($"EXISTS (SELECT 1 FROM file_checks c WHERE c.photo_id = p.id AND (c.health <> 0 OR c.preview <> 0) AND c.file_mtime = p.file_mtime)");
 
             if (query.QualityHintsOnly)
                 where.Add(HasQualityHintSql);
@@ -527,7 +574,7 @@ public sealed partial class PhotoIndex : IDisposable
             if (query.TakenTo is { } to)
             {
                 // A bare date means "until the end of that day".
-                var end = to.TimeOfDay == TimeSpan.Zero ? to.Date.AddDays(1).AddSeconds(-1) : to;
+                var end = to.TimeOfDay == TimeSpan.Zero ? to.Date.AddDays(1).AddMilliseconds(-1) : to;
                 where.Add("p.date_taken <= $to");
                 cmd.Parameters.AddWithValue("$to", end.ToString(DateFormat, CultureInfo.InvariantCulture));
             }
@@ -574,7 +621,7 @@ public sealed partial class PhotoIndex : IDisposable
                         FROM photo_people pp WHERE pp.photo_id = p.id) AS people,
                        p.flagged,
                        (SELECT group_concat(tag, char(31)) FROM photo_tags t WHERE t.photo_id = p.id AND t.auto = 1) AS auto_tags,
-                       p.duration, p.frame_rate
+                       p.duration, p.frame_rate, p.direction, p.panorama
                 FROM photos p
                 """);
             if (where.Count > 0)
@@ -779,7 +826,7 @@ public sealed partial class PhotoIndex : IDisposable
         }
 
         static DateTime? ParseDate(SqliteDataReader r, int i) =>
-            !r.IsDBNull(i) && DateTime.TryParseExact(r.GetString(i), DateFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
+            !r.IsDBNull(i) && DateTime.TryParseExact(r.GetString(i), DateFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
                 ? d : null;
     }
 
@@ -798,7 +845,7 @@ public sealed partial class PhotoIndex : IDisposable
             using var reader = cmd.ExecuteReader();
             while (reader.Read())
             {
-                if (!DateTime.TryParseExact(reader.GetString(1), DateFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var local))
+                if (!DateTime.TryParseExact(reader.GetString(1), DateFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var local))
                     continue;
                 TimeSpan? offset = reader.IsDBNull(2) ? null : TimeSpan.FromMinutes(reader.GetInt32(2));
                 points.Add(new Metadata.GeoTimePoint(reader.GetString(0), Metadata.LocationEstimate.ToUtc(new Metadata.DateTaken(local, offset)),
@@ -829,7 +876,7 @@ public sealed partial class PhotoIndex : IDisposable
     {
         DateTaken? date = null;
         if (!r.IsDBNull(5) &&
-            DateTime.TryParseExact(r.GetString(5), DateFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var local))
+            DateTime.TryParseExact(r.GetString(5), DateFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var local))
         {
             date = new DateTaken(local, r.IsDBNull(6) ? null : TimeSpan.FromMinutes(r.GetInt32(6)));
         }
@@ -856,6 +903,8 @@ public sealed partial class PhotoIndex : IDisposable
             AutoTags = r.IsDBNull(23) ? [] : r.GetString(23).Split('\u001f'),
             Duration = r.IsDBNull(24) ? null : r.GetDouble(24),
             FrameRate = r.IsDBNull(25) ? null : r.GetDouble(25),
+            Direction = r.FieldCount > 26 && !r.IsDBNull(26) ? r.GetDouble(26) : null,
+            IsPanorama = r.FieldCount > 27 && !r.IsDBNull(27) && r.GetInt64(27) != 0,
         };
     }
 

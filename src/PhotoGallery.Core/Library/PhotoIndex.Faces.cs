@@ -114,6 +114,13 @@ public sealed partial class PhotoIndex
     /// <summary>Every face in the library that is not ignored, to suggest names and group unnamed faces.</summary>
     public IReadOnlyList<FoundFace> GetAllFaces(bool withThumbnails = false) => QueryFaces("f.ignored = 0", withThumbnails);
 
+    /// <summary>
+    /// The faces hidden as not worth naming (strangers, posters, things that are not faces), newest found
+    /// first, to look through and bring back any hidden by mistake.
+    /// </summary>
+    public IReadOnlyList<FoundFace> GetHiddenFaces(bool withThumbnails = true) =>
+        [.. QueryFaces("f.ignored = 1", withThumbnails).OrderByDescending(f => f.Id)];
+
     /// <summary>How many faces found in the library have no name yet (ignored faces don't count).</summary>
     public int CountUnnamedFaces()
     {
@@ -123,6 +130,14 @@ public sealed partial class PhotoIndex
                 WHERE f.ignored = 0 AND f.person IS NULL;
                 """));
     }
+
+    /// <summary>
+    /// The SQL condition for photos with a face (not hidden) that has no name: the faces the info pane asks
+    /// "Who is this?" for. People named on the photo without a face of their own don't change that (Lasse,
+    /// 2026-12-08: they hid photos that still had a face to name).
+    /// </summary>
+    internal const string UnnamedFacesCondition =
+        "EXISTS (SELECT 1 FROM faces f WHERE f.photo_id = p.id AND f.ignored = 0 AND f.person IS NULL)";
 
     public FoundFace? GetFace(long id) => QueryFaces("f.id = $face", ("$face", id)).FirstOrDefault();
 
@@ -219,6 +234,39 @@ public sealed partial class PhotoIndex
     }
 
     /// <summary>
+    /// Who is named on the photos directly in <paramref name="folder"/>: on how many photos each person is,
+    /// and how many of its photos have anyone named. Helps to suggest the people of a trip or event first.
+    /// </summary>
+    public (IReadOnlyDictionary<string, int> People, int PhotosWithPeople) GetPeopleInFolder(string folder)
+    {
+        lock (_lock)
+        {
+            using var cmd = _connection.CreateCommand();
+            cmd.CommandText = """
+                SELECT p.path, pp.name FROM photo_people pp JOIN photos p ON p.id = pp.photo_id
+                WHERE p.path LIKE $prefix ESCAPE '\';
+                """;
+            var prefix = folder.TrimEnd('/', '\\');
+            cmd.Parameters.AddWithValue("$prefix", prefix.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%");
+            var people = new Dictionary<string, HashSet<string>>(StringComparer.CurrentCultureIgnoreCase);
+            var photos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                var path = reader.GetString(0);
+                if (!string.Equals(Path.GetDirectoryName(path)?.TrimEnd('/', '\\'), prefix, StringComparison.OrdinalIgnoreCase))
+                    continue; // a subfolder, or a folder whose name only starts the same
+                var name = reader.GetString(1).Trim();
+                if (!people.TryGetValue(name, out var on))
+                    people[name] = on = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                on.Add(path);
+                photos.Add(path);
+            }
+            return (people.ToDictionary(p => p.Key, p => p.Value.Count, StringComparer.CurrentCultureIgnoreCase), photos.Count);
+        }
+    }
+
+    /// <summary>
     /// The person's face on their most recent photo (by date taken) that marks the face, not the whole photo:
     /// the face finder's thumbnail when it has one, otherwise the box to cut the face from the photo.
     /// </summary>
@@ -296,9 +344,45 @@ public sealed partial class PhotoIndex
                 while (r.Read())
                     photos.Add(r.GetInt64(0));
             }
+            MergeDuplicateFaces(tx);
             foreach (var id in photos)
                 LinkFaces(id, ReadPeople(id, tx), tx);
             tx.Commit();
+        }
+    }
+
+    /// <summary>
+    /// Takes out faces found twice on a photo (a tighter and a looser box of one face, from scans before
+    /// 2026-12-08), keeping the one shown, named or surest, with the names said not to be either of them.
+    /// </summary>
+    private void MergeDuplicateFaces(SqliteTransaction tx)
+    {
+        var faces = new List<(long Id, long Photo, FaceBox Box, float Score, bool Named, bool Hidden, string? Rejected)>();
+        using (var cmd = _connection.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = "SELECT id, photo_id, x, y, w, h, score, person IS NOT NULL, ignored, rejected FROM faces;";
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                faces.Add((r.GetInt64(0), r.GetInt64(1), new FaceBox(r.GetDouble(2), r.GetDouble(3), r.GetDouble(4), r.GetDouble(5)),
+                           (float)r.GetDouble(6), r.GetInt64(7) != 0, r.GetInt64(8) != 0, r.IsDBNull(9) ? null : r.GetString(9)));
+            }
+        }
+
+        foreach (var photo in faces.GroupBy(f => f.Photo).Where(g => g.Count() > 1))
+        {
+            var duplicates = FaceDuplicates.Find(photo, f => f.Box, f => f.Hidden, f => f.Named, f => f.Score);
+            foreach (var keep in duplicates.GroupBy(d => d.Keep.Id))
+            {
+                var kept = keep.First().Keep;
+                var rejected = Split(kept.Rejected).Concat(keep.SelectMany(d => Split(d.Drop.Rejected)))
+                    .Distinct(StringComparer.CurrentCultureIgnoreCase).ToList();
+                if (rejected.Count > 0)
+                    Run(tx, "UPDATE faces SET rejected = $rejected WHERE id = $face;", ("$rejected", string.Join('\u001f', rejected)), ("$face", kept.Id));
+                foreach (var (drop, _) in keep)
+                    Run(tx, "DELETE FROM faces WHERE id = $face;", ("$face", drop.Id));
+            }
         }
     }
 

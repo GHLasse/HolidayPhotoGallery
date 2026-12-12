@@ -54,6 +54,9 @@ public sealed class PhotoEditServiceTests : IAsyncLifetime
         Assert.Equal(date, edited.DateTaken);
         Assert.Equal(9.9, edited.Latitude!.Value, 5);
         Assert.Equal(1, edited.Orientation); // the new pixels are upright already
+        // New pixels: the modified date is now, the date taken stays.
+        var modifyDate = (await _exifTool!.RunAsync(["-s3", "-IFD0:ModifyDate", path])).Output.Trim();
+        Assert.StartsWith(DateTime.Now.ToString("yyyy:MM:dd", System.Globalization.CultureInfo.InvariantCulture), modifyDate);
 
         // A rating given after editing survives undo and revert.
         await Metadata.WriteAsync(path, new MetadataChanges { Rating = 5 });
@@ -69,6 +72,47 @@ public sealed class PhotoEditServiceTests : IAsyncLifetime
         Assert.Equal(6, reverted.Orientation);
         Assert.False(Directory.Exists(Path.Combine(_temp.Path, EditHistory.FolderName)));
         Assert.NotEqual(first, original);
+    }
+
+    [ExifToolFact]
+    public async Task Saving_as_a_copy_leaves_the_photo_alone_and_never_overwrites()
+    {
+        var path = _temp.CopySample(".jpg");
+        await Metadata.WriteAsync(path, new MetadataChanges { Tags = ["Strand"], Rating = 4 });
+        var original = await File.ReadAllBytesAsync(path);
+
+        var first = await Editor.SaveEditAsync(path, ".jpg", 100, 80, FreshImage(".jpg"), asCopy: true);
+        var second = await Editor.SaveEditAsync(path, ".jpg", 100, 80, FreshImage(".jpg"), asCopy: true);
+
+        var name = Path.GetFileNameWithoutExtension(path);
+        Assert.Equal(name + " (edited).jpg", Path.GetFileName(first));
+        Assert.Equal(name + " (edited 2).jpg", Path.GetFileName(second));
+        Assert.Equal(original, await File.ReadAllBytesAsync(path));
+        Assert.Equal(0, EditHistory.EditCount(path));
+        var copy = await Metadata.ReadAsync(first);
+        Assert.Equal(["Strand"], copy.Tags);
+        Assert.Equal(4, copy.Rating);
+    }
+
+    [ExifToolFact]
+    public async Task Reverting_is_not_taken_for_a_change_made_on_another_pc()
+    {
+        var path = _temp.CopySample(".jpg");
+        await Metadata.WriteAsync(path, new MetadataChanges { Rating = 2 });
+        await Editor.SaveEditAsync(path, ".jpg", 100, 80, FreshImage(".jpg"));
+        await Metadata.WriteAsync(path, new MetadataChanges { Rating = 4 });
+
+        // The index has read the edited file, as the app's has.
+        var file = new FileInfo(path);
+        var basis = new IndexedPhoto { Path = path, Folder = _temp.Path, FileSize = file.Length, FileModifiedUtc = file.LastWriteTimeUtc, Rating = 4 };
+        var metadata = Metadata;
+        metadata.BasisFor = p => p == path ? basis : null;
+        var reported = new List<string>();
+        metadata.ChangedElsewhere += (_, clashes) => reported.Add(string.Join(",", clashes));
+        await new PhotoEditService(metadata).RevertAsync(path);
+
+        Assert.Empty(reported);
+        Assert.Equal(4, (await metadata.ReadAsync(path)).Rating);
     }
 
     [ExifToolFact]

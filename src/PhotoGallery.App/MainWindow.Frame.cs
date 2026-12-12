@@ -55,8 +55,9 @@ public sealed partial class MainWindow
         _syncingWorkspace = false;
 
         NavSplitter.Attach(NavColumn, paneBefore: true, min: 180, max: 520, MainViewModel.DefaultNavPaneWidth, _ => SavePaneWidths());
-        InfoSplitter.Attach(InfoColumn, paneBefore: false, min: 260, max: 600, MainViewModel.DefaultInfoPaneWidth, _ => SavePaneWidths());
-        MapSplitter.Attach(InfoColumn, paneBefore: false, min: 280, max: 1600, MainViewModel.DefaultMapPaneWidth, ViewModel.SaveMapPaneWidth);
+        // Details, map and Edit share one width, so switching between them doesn't jump (Lasse, 2026-11-06).
+        InfoSplitter.Attach(InfoColumn, paneBefore: false, min: 260, max: 900, MainViewModel.DefaultInfoPaneWidth, _ => SavePaneWidths());
+        MapSplitter.Attach(InfoColumn, paneBefore: false, min: 260, max: 900, MainViewModel.DefaultInfoPaneWidth, _ => SavePaneWidths());
         _navFolded = ViewModel.NavPaneFolded;
         ApplyChrome(animate: false);
 
@@ -64,6 +65,13 @@ public sealed partial class MainWindow
         NavPane.SizeChanged += (_, _) => LimitNavTrees();
         WatchNavTrees();
         Root.PreviewKeyDown += Root_PreviewKeyDown;
+        Root.PreviewKeyUp += (_, e) => HandlePanKey(e, down: false);
+        // Space let go in another window must not leave the brush moving the photo.
+        Activated += (_, e) =>
+        {
+            if (e.WindowActivationState == WindowActivationState.Deactivated)
+                ViewerCanvas.PanKeyHeld = false;
+        };
 
         // The classic Windows Live Photo Gallery shortcuts: Ctrl+, and Ctrl+. (no XAML name for these keys).
         // Hidden: WinUI would otherwise make a tooltip naming the keys, and it has no name for , and . (it crashed).
@@ -73,6 +81,7 @@ public sealed partial class MainWindow
         AddTabAccelerators();
         SetUpFilterFolding();
         SetUpViewerMotion();
+        SetUpEditPane();
         WatchForCards();
     }
 
@@ -107,10 +116,10 @@ public sealed partial class MainWindow
     // A folded pane's width is the strip's, not the one to keep.
     private void SavePaneWidths() => ViewModel.SavePaneWidths(
         _navFolded || NavPane.Visibility != Visibility.Visible ? ViewModel.NavPaneWidth : NavColumn.Width.Value,
-        InfoPane.Visibility != Visibility.Visible ? ViewModel.InfoPaneWidth : InfoColumn.Width.Value);
+        RightSide() is RightPane.Info or RightPane.Map or RightPane.Edit ? InfoColumn.Width.Value : ViewModel.InfoPaneWidth);
 
-    /// <summary>What the right-hand column shows: nothing, the strip of icons, the details or the map.</summary>
-    private enum RightPane { None, Rail, Info, Map }
+    /// <summary>What the right-hand column shows: nothing, the strip of icons, the details, the map or the Edit pane.</summary>
+    private enum RightPane { None, Rail, Info, Map, Edit }
 
     // The details and the map share the right-hand column, and fold to a strip of icons like the left pane.
     // The details come with a selection and go with it (the strip stays); I shows them anyway until it changes.
@@ -119,17 +128,39 @@ public sealed partial class MainWindow
     private RightPane RightSide()
     {
         if (IsViewerOpen)
-            return _viewerFolded ? RightPane.Rail : ViewerMapBeside ? RightPane.Map : RightPane.Info;
+            return _viewerFolded ? RightPane.Rail : ShownPane(_viewerPane) switch
+            {
+                SidePane.Map => RightPane.Map,
+                SidePane.Edit => RightPane.Edit,
+                _ => RightPane.Info,
+            };
         if (_panesHidden || _chromeHidden || _workspace is not (Workspace.Library or Workspace.Map))
             return RightPane.None;
         if (_workspace == Workspace.Map)
-            return _infoForced == true ? RightPane.Info : RightPane.None;
+            return _infoForced == true && PaneUsable(SidePane.Info) ? RightPane.Info : RightPane.None;
         if (_sideFolded)
             return RightPane.Rail;
         if (_sidePane == SidePane.Map)
             return RightPane.Map;
-        return _infoForced ?? PhotoGrid.SelectedItems.Count > 0 ? RightPane.Info : RightPane.Rail;
+        // With nothing selected there are no details to show (Lasse 2026-11-07), so the pane folds to its strip.
+        return PaneUsable(SidePane.Info) ? RightPane.Info : RightPane.Rail;
     }
+
+    /// <summary>
+    /// Whether the pane can show anything useful now (Lasse 2026-11-07: only offer what can be chosen). Beside the
+    /// grid the details and Edit need a selected photo; beside the viewer there is always a photo, but a video
+    /// can't be edited, and on the Map page the map is already there.
+    /// </summary>
+    private bool PaneUsable(SidePane pane) => pane switch
+    {
+        SidePane.Info => IsViewerOpen || PhotoGrid.SelectedItems.Count > 0,
+        SidePane.Map => !(IsViewerOpen && _workspace == Workspace.Map),
+        _ => IsViewerOpen ? !_viewerShowsVideo : PhotoGrid.SelectedItems.OfType<PhotoItemViewModel>().FirstOrDefault() is { IsVideo: false },
+    };
+
+    // The pane the viewer shows: its choice, or the details while that choice can't be used (a video while editing,
+    // the map on the Map page). The choice is kept, so the next photo opens in Edit again.
+    private SidePane ShownPane(SidePane chosen) => PaneUsable(chosen) ? chosen : SidePane.Info;
 
     private bool MapBeside => _workspace == Workspace.Library && _sidePane == SidePane.Map && !_sideFolded;
 
@@ -159,11 +190,16 @@ public sealed partial class MainWindow
             SettingsButton.Width = nav ? double.NaN : 36;
         }
         var navGoes = !nav && !rail;
-        if (!navGoes)
+        // Folding, the pane slides out first and the strip comes after it (AnimateColumn).
+        var navFolds = rail && NavPane.Visibility == Visibility.Visible && animate && s_animations;
+        if (navFolds)
+            NavRail.Visibility = Visibility.Visible;
+        else if (!navGoes)
             ShowNav();
         NavSplitter.Visibility = nav ? Visibility.Visible : Visibility.Collapsed;
         AnimateColumn(NavColumn, nav ? ViewModel.NavPaneWidth : rail ? RailWidth : 0, animate, fromLeft: true,
-                      done: navGoes ? () => { if (_panesHidden || _chromeHidden) ShowNav(); } : null,
+                      done: navGoes || navFolds ? () => { if (_panesHidden || _chromeHidden || _navFolded) ShowNav(); } : null,
+                      incoming: nav ? [NavPane, SettingsButton] : rail ? [NavRail, SettingsButton] : [],
                       content: [NavPane, NavRail, SettingsButton]);
 
         // The map beside the photos and the details share the right-hand column: one or the other, or the strip.
@@ -172,30 +208,85 @@ public sealed partial class MainWindow
         var info = side == RightPane.Info;
         var map = side == RightPane.Map;
         var sideRail = side == RightPane.Rail;
+        var edit = side == RightPane.Edit;
         PlaceInfoBesideViewer(viewer && side != RightPane.None);
-        InfoSplitter.Visibility = info ? Visibility.Visible : Visibility.Collapsed;
+        InfoSplitter.Visibility = info || edit ? Visibility.Visible : Visibility.Collapsed;
         MapSplitter.Visibility = map ? Visibility.Visible : Visibility.Collapsed;
+        var width = map || info || edit ? Math.Min(ViewModel.InfoPaneWidth, Math.Max(260, (PhotoArea.ActualWidth + InfoColumn.ActualWidth) * 0.7))
+                  : sideRail ? RailWidth : 0;
+        // Folding or closing, the pane and its switch slide out first and go once they have (AnimateColumn's done).
+        var rightWas = InfoColumn.Width.IsAbsolute ? InfoColumn.Width.Value : InfoColumn.ActualWidth;
+        var rightShrinks = animate && s_animations && width < rightWas - 1;
         if (info)
             InfoPane.Visibility = Visibility.Visible;
-        else if (map || sideRail)
+        else if (map || edit || (sideRail && !rightShrinks))
             InfoPane.Visibility = Visibility.Collapsed;
+        if (edit)
+            EditPane.Visibility = Visibility.Visible;
+        else if (info || map || (sideRail && !rightShrinks))
+            EditPane.Visibility = Visibility.Collapsed;
         SideRail.Visibility = sideRail ? Visibility.Visible : Visibility.Collapsed;
         // The switch sits above the pane; over the whole-library map there is nothing to switch to.
-        var header = (info || map) && (viewer || !full);
-        SidePaneHeader.Visibility = header ? Visibility.Visible : Visibility.Collapsed;
-        InfoPane.Margin = new Thickness(0, header ? SidePaneHeader.Height : 0, 0, 0);
-        MapView.Margin = new Thickness(0, map ? SidePaneHeader.Height : 0, 12, 12);
+        var header = (info || map || edit) && (viewer || !full);
+        // The switch goes with the pane.
+        if (header || !rightShrinks)
+        {
+            SidePaneHeader.Visibility = header ? Visibility.Visible : Visibility.Collapsed;
+            InfoPane.Margin = new Thickness(0, header ? SidePaneHeader.Height : 0, 0, 0);
+            EditPane.Margin = InfoPane.Margin;
+        }
+        // Beside the grid or the photo the map fills the pane right up to its edges (Lasse 2026-11-07): under the
+        // splitter on the left and under the switch at the top, which floats over it on cards like the map's own controls.
+        // (The Map page's map reaches the window's edges too.)
+        // The map beside the photos slides in and out with its pane, like the details do.
+        var mapBesideMoves = !full && !_mapOnPage && !_mapShrinking && animate && s_animations;
+        var mapGoes = mapBesideMoves && rightShrinks && !map && MapView.Visibility == Visibility.Visible;
+        var mapComes = mapBesideMoves && map && MapView.Visibility != Visibility.Visible && width > rightWas + 1;
+        if (!full && !_mapOnPage && !mapGoes)
+        {
+            Grid.SetColumn(MapView, map ? 3 : 4);
+            Grid.SetColumnSpan(MapView, map ? 2 : 1);
+        }
+        else if (full && !_mapOnPage)
+        {
+            // On its way to the Map page: the pane's column closes at once below, which would squeeze the side map to
+            // nothing; it takes the page's place straight away and glides there from where it was (ApplyMapLayoutAsync).
+            Grid.SetColumn(MapView, 2);
+            Grid.SetColumnSpan(MapView, 3);
+        }
+        MapView.TopInset = map && header ? SidePaneHeader.Height : 0;
+        var overMap = map && header;
+        SideSwitchCard.Visibility = overMap ? Visibility.Visible : Visibility.Collapsed;
+        FoldCard.Visibility = SideSwitchCard.Visibility;
+        FoldSideButton.CornerRadius = new CornerRadius(overMap ? 18 : 4);
         // Under the viewer the whole-library map would lie over the pane beside it, so it waits till the viewer closes.
-        MapView.Visibility = map || (full && !viewer) ? Visibility.Visible : Visibility.Collapsed;
+        if (_mapBesideSlid && !mapGoes)
+        {
+            // A slide that was turned round: back in place.
+            PutMapBesideBack();
+        }
+        if (mapGoes)
+            SlideMapBeside((float)MapView.ActualWidth);
+        else
+            MapView.Visibility = map || (full && !viewer) ? Visibility.Visible : Visibility.Collapsed;
+        if (mapComes)
+            SlideMapBeside(0, from: (float)width);
         SyncSideSwitch();
-        var width = map ? Math.Min(ViewModel.MapPaneWidth, Math.Max(280, (PhotoArea.ActualWidth + InfoColumn.ActualWidth) * 0.7))
-                  : info ? ViewModel.InfoPaneWidth : sideRail ? RailWidth : 0;
-        AnimateColumn(InfoColumn, width, animate, done: () =>
+        AnimateColumn(InfoColumn, width, animate, lifted: mapGoes ? () => LiftOut(MapView, left: false) : null, done: () =>
         {
             // Collapsed only once it has slid out, so its content doesn't vanish mid-slide.
-            if (RightSide() != RightPane.Info)
+            var now = RightSide();
+            if (now != RightPane.Info)
                 InfoPane.Visibility = Visibility.Collapsed;
-        }, content: [InfoPane, SidePaneHeader, SideRail]);
+            if (now != RightPane.Edit)
+                EditPane.Visibility = Visibility.Collapsed;
+            if (now is RightPane.Rail or RightPane.None)
+                SidePaneHeader.Visibility = Visibility.Collapsed;
+            if (mapGoes && now != RightPane.Map)
+                PutMapBesideAway();
+        },
+        incoming: info ? [InfoPane, SidePaneHeader] : edit ? [EditPane, SidePaneHeader] : map ? [SidePaneHeader] : sideRail ? [SideRail] : [],
+        content: [InfoPane, EditPane, SidePaneHeader, SideRail]);
         // The filters work on the grid; the People page and the whole-library map have none.
         TopBar.Visibility = _chromeHidden || viewer || _workspace is Workspace.People or Workspace.Map ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -233,6 +324,9 @@ public sealed partial class MainWindow
 
     private void Root_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        _lastKeyWasTab = e.Key == VirtualKey.Tab;
+        if (HandlePanKey(e, down: true))
+            return;
         if (CompareLayer.Visibility == Visibility.Visible)
         {
             CompareLayer.PreviewKey(e, WasdArrow(e.Key));
@@ -497,6 +591,8 @@ public sealed partial class MainWindow
             else
                 ApplyChrome();
         }
+        else
+            SyncSideSwitch(); // a video selected instead of a photo can't be edited
         SelectionCountText.Text = Tr("{0} selected", count);
         _ = ShowRepairAsync();
         ShowSelectionBar(has);
@@ -709,12 +805,15 @@ public sealed partial class MainWindow
             _infoForced = null;
             ApplyChrome();
         }
-        else
+        else if (PaneUsable(SidePane.Info))
             _ = SetSidePaneAsync(SidePane.Info);
     }
 
-    /// <summary>The two things the right-hand pane can show, as chosen with the switch above it.</summary>
-    private enum SidePane { Info, Map }
+    /// <summary>
+    /// The things the right-hand pane can show, as chosen with the switch above it. Edit belongs to the viewer:
+    /// chosen beside the grid, it opens the selected photo (MainWindow.EditPane.cs).
+    /// </summary>
+    private enum SidePane { Info, Map, Edit }
 
     // The details come and go with the selection; the map stays. Folded, the pane is a strip of icons.
     private SidePane _sidePane = SidePane.Info;
@@ -728,6 +827,10 @@ public sealed partial class MainWindow
     private void SideRailInfo_Click(object sender, RoutedEventArgs e) => ShowRightPane(SidePane.Info);
 
     private void SideRailMap_Click(object sender, RoutedEventArgs e) => ShowRightPane(SidePane.Map);
+
+    private void SideEdit_Click(object sender, RoutedEventArgs e) => ShowRightPane(SidePane.Edit);
+
+    private void SideRailEdit_Click(object sender, RoutedEventArgs e) => ShowRightPane(SidePane.Edit);
 
     private void UnfoldSidePane_Click(object sender, RoutedEventArgs e) =>
         ShowRightPane(IsViewerOpen ? _viewerPane : _sidePane);
@@ -746,7 +849,19 @@ public sealed partial class MainWindow
 
     private void ShowRightPane(SidePane pane)
     {
-        if (IsViewerOpen)
+        // A click that lands just as the selection empties, before the switch has caught up (the pane waits for
+        // a possible double-click), does nothing rather than open an empty pane.
+        if (!PaneUsable(pane))
+        {
+            SyncSideSwitch();
+            return;
+        }
+        if (pane == SidePane.Edit && !IsViewerOpen)
+        {
+            EditSelectedPhoto();
+            SyncSideSwitch();
+        }
+        else if (IsViewerOpen)
             _ = SetViewerPaneAsync(pane);
         else
             _ = SetSidePaneAsync(pane);
@@ -766,16 +881,40 @@ public sealed partial class MainWindow
     }
 
     // The thumb slides under the chosen icon, which turns the colour of text on the accent.
+    // Only the panes that can be used now have an icon, on the switch and on the folded strip; the switch
+    // narrows to them.
     private void SyncSideSwitch()
     {
-        var map = (IsViewerOpen ? _viewerPane : _sidePane) == SidePane.Map;
-        SideSwitchThumb.Translation = new System.Numerics.Vector3(map ? (float)SideMapButton.Width : 0, 0, 0);
-        SideInfoIconOn.Opacity = map ? 0 : 1;
-        SideInfoIconOff.Opacity = map ? 1 : 0;
-        SideMapIconOn.Opacity = map ? 1 : 0;
-        SideMapIconOff.Opacity = map ? 0 : 1;
-        // Beside the viewer over the whole-library map, the map is already there.
-        SideMapButton.IsEnabled = SideRailMapButton.IsEnabled = !(IsViewerOpen && _workspace == Workspace.Map);
+        var pane = IsViewerOpen ? ShownPane(_viewerPane) : _sidePane;
+        var buttons = new (SidePane Pane, FrameworkElement Switch, FrameworkElement Rail)[]
+        {
+            (SidePane.Info, SideInfoButton, SideRailInfoButton),
+            (SidePane.Map, SideMapButton, SideRailMapButton),
+            (SidePane.Edit, SideEditButton, SideRailEditButton),
+        };
+        var slot = 0;
+        var thumbSlot = -1;
+        foreach (var (each, onSwitch, onRail) in buttons)
+        {
+            var usable = PaneUsable(each);
+            onSwitch.Visibility = onRail.Visibility = usable ? Visibility.Visible : Visibility.Collapsed;
+            if (!usable)
+                continue;
+            if (each == pane)
+                thumbSlot = slot;
+            slot++;
+        }
+        SideSwitch.Width = SideMapButton.Width * slot + 6;
+        SideSwitchThumb.Visibility = thumbSlot < 0 ? Visibility.Collapsed : Visibility.Visible;
+        SideSwitchThumb.Translation = new System.Numerics.Vector3((float)SideMapButton.Width * Math.Max(thumbSlot, 0), 0, 0);
+        // Unfolding beside the grid brings back the pane last chosen, so it shows only while that one can be used.
+        SideRailUnfoldButton.Visibility = IsViewerOpen || PaneUsable(_sidePane) ? Visibility.Visible : Visibility.Collapsed;
+        SideInfoIconOn.Opacity = pane == SidePane.Info ? 1 : 0;
+        SideInfoIconOff.Opacity = pane == SidePane.Info ? 0 : 1;
+        SideMapIconOn.Opacity = pane == SidePane.Map ? 1 : 0;
+        SideMapIconOff.Opacity = pane == SidePane.Map ? 0 : 1;
+        SideEditIconOn.Opacity = pane == SidePane.Edit ? 1 : 0;
+        SideEditIconOff.Opacity = pane == SidePane.Edit ? 0 : 1;
     }
 
     // ---- Motion ----
@@ -809,10 +948,18 @@ public sealed partial class MainWindow
     {
         if (!s_animations)
             return;
-        element.ScaleTransition ??= new Vector3Transition { Duration = TimeSpan.FromMilliseconds(167) };
-        element.TranslationTransition ??= new Vector3Transition { Duration = TimeSpan.FromMilliseconds(167) };
-        element.CenterPoint = new Vector3((float)element.ActualWidth / 2, (float)element.ActualHeight / 2, 0);
-        element.Scale = up ? new Vector3(1.03f, 1.03f, 1) : Vector3.One;
-        element.Translation = up ? new Vector3(0, -2, 0) : Vector3.Zero;
+        try
+        {
+            element.ScaleTransition ??= new Vector3Transition { Duration = TimeSpan.FromMilliseconds(167) };
+            element.TranslationTransition ??= new Vector3Transition { Duration = TimeSpan.FromMilliseconds(167) };
+            element.CenterPoint = new Vector3((float)element.ActualWidth / 2, (float)element.ActualHeight / 2, 0);
+            element.Scale = up ? new Vector3(1.03f, 1.03f, 1) : Vector3.One;
+            element.Translation = up ? new Vector3(0, -2, 0) : Vector3.Zero;
+        }
+        catch (Exception e)
+        {
+            // WinUI refuses these while something else moves the tile (e.g. it glides with a pane): it just doesn't rise.
+            App.Trace($"tile lift skipped: {e.Message}");
+        }
     }
 }

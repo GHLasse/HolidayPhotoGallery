@@ -34,6 +34,8 @@ public sealed partial class MainWindow
         return
         [
             new(Tr("Import from a device…"), "\uE8B5", () => Do(Import_Click), "Ctrl+I", Tr("Import photos from a phone, camera or SD card")),
+            new(Tr("Import from a website…"), "\uE774", () => _ = WebImportAsync(),
+                Tip: Tr("Goes online: download photos from a web gallery you may use, such as your own")),
             new(Tr("Add a folder…"), "\uE8F4", () => Do(AddFolder_Click), Tip: Tr("Add a folder to the library")),
             new(Tr("Look for changes"), "\uE72C", () => Do(Rescan_Click), "F5", Tr("Look for new, changed and deleted photos")),
             null,
@@ -45,11 +47,13 @@ public sealed partial class MainWindow
                 Tip: Tr("Find the people in your photos on this PC and name them")),
             new(unnamed > 0 ? Tr("Name the people found… ({0:N0} faces without a name)", unnamed) : Tr("Name the people found…"),
                 "\uE77B", () => Do(NamePeople_Click)),
+            new(Tr("Hidden faces…"), "\uED1A", () => _ = ShowHiddenFacesAsync(),
+                Tip: Tr("Look through the faces hidden from naming and bring back any hidden by mistake")),
             new(damaged > 0 ? Tr("Show damaged files ({0:N0})", damaged) : Tr("Show damaged files"), "\uE90F", ShowDamagedFiles,
                 Tip: Tr("Show only the photos whose file is damaged, to repair them"), Enabled: damaged > 0),
             new(Tr("Manage tags…"), "\uE8EC", () => _ = ShowSettingsAsync(tab: Tr("Tags")),
                 Tip: Tr("Rename, merge or remove tags in all your photos at once")),
-            new(Tr("GPS tracks…"), "\uE81D", () => _ = ShowTracksAsync(),
+            new(Tr("GPS tracks…"), "\uE81D", () => _ = ShowSettingsAsync(tab: Tr("GPS tracks")),
                 Tip: Tr("Add tracks from your phone, watch or GPS logger to place photos without a location")),
             new(Tr("Write all place names in {0}…", ViewModel.PlaceLanguageName), "\uE774", () => _ = WritePlaceNamesAsync(),
                 Tip: Tr("For photos tagged in different languages: write every country, region and city name in one language")),

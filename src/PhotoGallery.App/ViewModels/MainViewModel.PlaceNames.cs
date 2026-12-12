@@ -27,6 +27,7 @@ public sealed partial class MainViewModel
         _placesInBackground = true;
         var failed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var named = 0;
+        var done = 0;
         try
         {
             App.Trace($"Place names in the background: {await Task.Run(_index.CountLocatedWithoutPlace)} photo(s) with a position and no place");
@@ -41,9 +42,9 @@ public sealed partial class MainViewModel
                 var n = 0;
                 foreach (var (path, position) in todo)
                 {
-                    ShowBackground("places", Tr("Adding place names: {0:N0} to go", Math.Max(1, waiting - failed.Count - n++)));
-                    while (IsBusy || HasPendingSaves)
-                        await Task.Delay(2000);
+                    ShowBackground("places", ProgressLabel.Of(Tr("Adding place names"), JobProgress.FromLeft(done++, waiting - failed.Count - n++)));
+                    // Waits while the user is busy; the turn isn't held, as this mostly waits for the internet (BackgroundTurnAsync).
+                    (await BackgroundTurnAsync()).Dispose();
                     if (!_settings.AddPlaceNamesAutomatically)
                         return;
                     _geocoder ??= new ReverseGeocoder(PlaceNameLanguageCode);
@@ -70,7 +71,7 @@ public sealed partial class MainViewModel
                     }
                     try
                     {
-                        await _metadata.WriteAsync(path, new MetadataChanges { Place = place });
+                        await _metadata.WriteAsync(path, new MetadataChanges { Place = place, Altitude = await AltitudeToAddAsync(path, position) });
                         var updated = await _indexer.RefreshFileAsync(path);
                         if (updated is not null && Photos.FirstOrDefault(p => string.Equals(p.Path, path, StringComparison.OrdinalIgnoreCase)) is { } item)
                             item.Photo = updated;
@@ -92,6 +93,30 @@ public sealed partial class MainViewModel
             _placesInBackground = false;
             if (named > 0)
                 UpdatePlaces(await Task.Run(_index.GetPlaceCounts)); // the Places tree
+        }
+    }
+
+    private ElevationLookup? _elevation;
+
+    /// <summary>
+    /// The ground's height for a photo that has none of its own, looked up with its place names (G-5); null when
+    /// it has one (from the camera or a track), it is a video, or the lookup doesn't work. Never stops the place names.
+    /// </summary>
+    private async Task<double?> AltitudeToAddAsync(string path, GeoPosition position)
+    {
+        if (_metadata is null || PhotoGallery.Core.SupportedFormats.IsVideo(path))
+            return null;
+        try
+        {
+            if (await Task.Run(() => _metadata.HasAltitudeAsync(path)))
+                return null;
+            _elevation ??= new ElevationLookup();
+            return await _elevation.LookUpAsync(position);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or ExifToolException or System.Text.Json.JsonException or InvalidOperationException)
+        {
+            App.Trace($"Height for {path} not looked up: {ex.Message}");
+            return null;
         }
     }
 
@@ -169,7 +194,7 @@ public sealed partial class MainViewModel
             }
 
             var progress = new Progress<(int Done, int Total)>(p =>
-                StatusText = Tr("Looking up place {0:N0} of {1:N0}…", p.Done, p.Total));
+                StatusText = ProgressLabel.Of(Tr("Looking up places"), p.Done, p.Total));
             Dictionary<string, PlaceName> plan;
             try
             {
@@ -186,7 +211,7 @@ public sealed partial class MainViewModel
             {
                 if (_stopRequested)
                     break; // what is done stays done
-                StatusText = Tr("Writing place names into {0:N0} of {1:N0} photos…", ++i, plan.Count);
+                StatusText = ProgressLabel.Of(Tr("Writing place names"), ++i, plan.Count);
                 try
                 {
                     await _metadata.WriteAsync(path, new MetadataChanges { Place = place });
@@ -195,7 +220,7 @@ public sealed partial class MainViewModel
                 }
                 catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
                 {
-                    failures.Add($"{Path.GetFileName(path)}: {ex.Message}");
+                    failures.Add(FailureLine(Path.GetFileName(path), ex));
                 }
             }
         }
@@ -236,7 +261,7 @@ public sealed partial class MainViewModel
             for (var i = 0; i < changed.Count; i++)
             {
                 var (path, before, after) = changed[i];
-                StatusText = Tr("Putting the place names back in {0:N0} of {1:N0} photos…", i + 1, changed.Count);
+                StatusText = ProgressLabel.Of(Tr("Putting the place names back"), i + 1, changed.Count);
                 try
                 {
                     if ((await _metadata.ReadAsync(path)).Place != after)
@@ -246,7 +271,7 @@ public sealed partial class MainViewModel
                 }
                 catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
                 {
-                    failures.Add($"{Path.GetFileName(path)}: {ex.Message}");
+                    failures.Add(FailureLine(Path.GetFileName(path), ex));
                 }
             }
         }

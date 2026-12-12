@@ -17,14 +17,70 @@ namespace PhotoGallery.App.Imaging;
 /// </summary>
 public static class ImageLoader
 {
+    // Windows' thumbnail cache answers from another process, and while the PC is short of memory it can stop
+    // answering altogether. Without a limit, a few such calls held every thumbnail loader for good, and no tile
+    // showed a picture again even after the memory was back; with it, the call is given up and tried again later.
+    private static readonly TimeSpan ShellTimeout = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan DecodeTimeout = TimeSpan.FromSeconds(60);
+
     /// <summary>
     /// The thumbnail Windows Explorer would show. Fast, because Windows caches it and can use the
-    /// small preview embedded in most camera files.
+    /// small preview embedded in most camera files. When Windows can't make one it gives the file-type icon
+    /// instead; that is fine for a program's icon or a video without a codec, but not for a photo (see
+    /// <see cref="LoadPhotoThumbnailAsync"/>).
     /// </summary>
     public static async Task<ImageSource?> LoadShellThumbnailAsync(string path, uint size)
     {
-        var bitmap = await Task.Run(() => ReadShellThumbnailAsync(path, size));
+        var bitmap = await Task.Run(() => ReadShellThumbnailAsync(path, size, iconOk: true)).WaitAsync(ShellTimeout);
         return bitmap is null ? null : await ToImageSourceAsync(bitmap);
+    }
+
+    /// <summary>A photo's thumbnail for the grid, and whether Windows had none of its own (only the file-type icon).</summary>
+    public sealed record PhotoThumbnail(ImageSource Image, bool NoWindowsThumbnail);
+
+    /// <summary>
+    /// A photo's thumbnail for the grid: Windows' cached one, unless its shape shows it is turned the wrong way
+    /// (landscape for a portrait photo or the other way round), then the file itself is decoded. Windows can hold
+    /// a thumbnail from before a rotation, and a photo turned by another program can carry an embedded preview
+    /// that was never turned with it. When Windows has no thumbnail (it gives only the file-type icon), the file is
+    /// decoded too, and <see cref="PhotoThumbnail.NoWindowsThumbnail"/> says so, for Repair.
+    /// </summary>
+    /// <param name="width">The photo's stored width from the index, before its orientation.</param>
+    /// <param name="height">The photo's stored height from the index, before its orientation.</param>
+    public static async Task<PhotoThumbnail> LoadPhotoThumbnailAsync(string path, uint size, int? width, int? height, int orientation)
+    {
+        var (bitmap, none) = await Task.Run(async () =>
+        {
+            var shell = await ReadShellThumbnailAsync(path, size).WaitAsync(ShellTimeout);
+            if (shell is not null && (!PhotoGallery.Core.SupportedFormats.CanRotateLosslessly(path) ||
+                !PhotoGallery.Core.Metadata.Orientation.PreviewLooksTurned(shell.PixelWidth, shell.PixelHeight, width, height, orientation)))
+                return (shell, false);
+            shell?.Dispose();
+            return (await DecodeBitmapAsync(path, size), shell is null);
+        }).WaitAsync(ShellTimeout + DecodeTimeout);
+        return new PhotoThumbnail(await ToImageSourceAsync(bitmap), none);
+    }
+
+    /// <summary>
+    /// A thumbnail of a file that may be a photo or a video, e.g. an album cover: for a photo Windows has no thumbnail
+    /// of, the file is decoded instead of showing the file-type icon.
+    /// </summary>
+    public static async Task<ImageSource?> LoadAnyThumbnailAsync(string path, uint size) =>
+        PhotoGallery.Core.SupportedFormats.IsVideo(path)
+            ? await LoadShellThumbnailAsync(path, size)
+            : (await LoadPhotoThumbnailAsync(path, size, null, null, 1)).Image;
+
+    /// <summary>
+    /// Whether Windows has a real thumbnail of the file (not only its file-type icon). With <paramref name="renew"/>,
+    /// Windows is made to make it afresh from the file first, instead of answering from its thumbnail cache.
+    /// </summary>
+    public static async Task<bool> HasWindowsThumbnailAsync(string path, bool renew)
+    {
+        if (renew)
+            await Native.ThumbnailCache.RenewAsync(path, PhotoGallery.App.ViewModels.PhotoItemViewModel.ThumbnailSize).WaitAsync(ShellTimeout);
+        using var bitmap = await Task.Run(() => ReadShellThumbnailAsync(path, PhotoGallery.App.ViewModels.PhotoItemViewModel.ThumbnailSize))
+            .WaitAsync(ShellTimeout);
+        return bitmap is not null;
     }
 
     /// <summary>The same thumbnail as a JPEG file's bytes, e.g. for the map's web page; null when Windows has none.</summary>
@@ -41,7 +97,7 @@ public static class ImageLoader
         stream.Seek(0);
         await stream.AsStreamForRead().ReadExactlyAsync(bytes);
         return (byte[]?)bytes;
-    });
+    }).WaitAsync(ShellTimeout);
 
     /// <summary>The thumbnail Windows shows, as pixels; for a video it is a frame from it.</summary>
     public static Task<DecodedImage> ShellThumbnailPixelsAsync(string path, uint size) => Task.Run(async () =>
@@ -51,7 +107,7 @@ public static class ImageLoader
         var pixels = new byte[straight.PixelWidth * straight.PixelHeight * 4];
         straight.CopyToBuffer(pixels.AsBuffer());
         return new DecodedImage(pixels, straight.PixelWidth, straight.PixelHeight);
-    });
+    }).WaitAsync(ShellTimeout);
 
     /// <summary>
     /// Like <see cref="ShellThumbnailPixelsAsync"/>, but from the shared pool: dispose it when done.
@@ -61,13 +117,15 @@ public static class ImageLoader
         using var bitmap = await ReadShellThumbnailAsync(path, size) ?? throw new IOException($"Windows has no thumbnail of {Path.GetFileName(path)}.");
         using var straight = SoftwareBitmap.Convert(bitmap, BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight);
         return Pooled(straight);
-    });
+    }).WaitAsync(ShellTimeout);
 
-    private static async Task<SoftwareBitmap?> ReadShellThumbnailAsync(string path, uint size)
+    // Null when Windows has no thumbnail. Then it gives the file-type icon instead, which is only wanted with
+    // iconOk: as a photo's picture it showed in the grid, and was looked at by duplicates and tagging.
+    private static async Task<SoftwareBitmap?> ReadShellThumbnailAsync(string path, uint size, bool iconOk = false)
     {
         var file = await StorageFile.GetFileFromPathAsync(path);
         using var thumbnail = await file.GetThumbnailAsync(ThumbnailMode.SingleItem, size, ThumbnailOptions.ResizeThumbnail);
-        if (thumbnail is null)
+        if (thumbnail is null || thumbnail.Type == ThumbnailType.Icon && !iconOk)
             return null;
 
         // Decoded here, completely, before the stream is closed. A BitmapImage given the stream would
@@ -82,15 +140,18 @@ public static class ImageLoader
     /// right after a rotation, when Windows' thumbnail cache may still hold the old picture.
     /// </summary>
     public static async Task<ImageSource> DecodeAsync(string path, uint maxSize) =>
-        await ToImageSourceAsync(await Task.Run(() => DecodeBitmapAsync(path, maxSize)));
+        await ToImageSourceAsync(await Task.Run(() => DecodeBitmapAsync(path, maxSize)).WaitAsync(DecodeTimeout));
 
     /// <summary>
     /// The photo's upright pixels as 8-bit BGRA with straight alpha, for editing; <paramref name="maxSize"/>
-    /// limits the longer side (uint.MaxValue gives full size). Runs on a background thread.
+    /// limits the longer side (uint.MaxValue gives full size). Runs on a background thread. With
+    /// <paramref name="keepColours"/> the pixels stay in the photo's own colour space (e.g. Display P3) instead of being
+    /// converted to sRGB, for saving an edit that keeps the colour profile (E-16).
     /// </summary>
-    public static Task<DecodedImage> DecodePixelsAsync(string path, uint maxSize) => Task.Run(async () =>
+    public static Task<DecodedImage> DecodePixelsAsync(string path, uint maxSize, bool keepColours = false) => Task.Run(async () =>
     {
-        using var bitmap = await DecodeBitmapAsync(path, maxSize, BitmapAlphaMode.Straight);
+        using var bitmap = await DecodeBitmapAsync(path, maxSize, BitmapAlphaMode.Straight,
+                                                   keepColours ? ColorManagementMode.DoNotColorManage : ColorManagementMode.ColorManageToSRgb);
         var pixels = new byte[bitmap.PixelWidth * bitmap.PixelHeight * 4];
         bitmap.CopyToBuffer(pixels.AsBuffer());
         return new DecodedImage(pixels, bitmap.PixelWidth, bitmap.PixelHeight);
@@ -146,6 +207,28 @@ public static class ImageLoader
         return await ToImageSourceAsync(bitmap);
     }
 
+    /// <summary>Shows an encoded photo made small (at most <paramref name="maxSize"/> on its long side), upright; call on the UI thread.</summary>
+    public static async Task<ImageSource> FromEncodedAsync(byte[] encoded, uint maxSize)
+    {
+        var bitmap = await Task.Run(async () =>
+        {
+            using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+            await stream.WriteAsync(encoded.AsBuffer());
+            stream.Seek(0);
+            var decoder = await BitmapDecoder.CreateAsync(stream);
+            var scale = Math.Min(1.0, (double)maxSize / Math.Max(decoder.PixelWidth, decoder.PixelHeight));
+            var transform = new BitmapTransform
+            {
+                ScaledWidth = Math.Max(1, (uint)Math.Round(decoder.PixelWidth * scale)),
+                ScaledHeight = Math.Max(1, (uint)Math.Round(decoder.PixelHeight * scale)),
+                InterpolationMode = BitmapInterpolationMode.Fant,
+            };
+            return await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, transform,
+                ExifOrientationMode.RespectExifOrientation, ColorManagementMode.ColorManageToSRgb);
+        }).WaitAsync(DecodeTimeout);
+        return await ToImageSourceAsync(bitmap);
+    }
+
     /// <summary>Shows decoded (possibly edited) pixels; call on the UI thread.</summary>
     public static async Task<ImageSource> ToImageSourceAsync(DecodedImage image)
     {
@@ -157,7 +240,8 @@ public static class ImageLoader
         return await ToImageSourceAsync(bitmap);
     }
 
-    private static async Task<SoftwareBitmap> DecodeBitmapAsync(string path, uint maxSize, BitmapAlphaMode alpha = BitmapAlphaMode.Premultiplied)
+    private static async Task<SoftwareBitmap> DecodeBitmapAsync(string path, uint maxSize, BitmapAlphaMode alpha = BitmapAlphaMode.Premultiplied,
+                                                                ColorManagementMode colours = ColorManagementMode.ColorManageToSRgb)
     {
         var file = await StorageFile.GetFileFromPathAsync(path);
         using var stream = await file.OpenReadAsync();
@@ -180,7 +264,7 @@ public static class ImageLoader
             alpha,
             transform,
             ExifOrientationMode.RespectExifOrientation,
-            ColorManagementMode.ColorManageToSRgb);
+            colours);
     }
 
     private static async Task<ImageSource> ToImageSourceAsync(SoftwareBitmap bitmap)

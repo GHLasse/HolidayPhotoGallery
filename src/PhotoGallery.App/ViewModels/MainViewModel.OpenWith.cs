@@ -96,14 +96,9 @@ public sealed partial class MainViewModel
         if (_pendingChanges.Remove(path, out var previous))
             previous.Cancel();
         var cts = _pendingChanges[path] = new CancellationTokenSource();
-        try
-        {
-            await Task.Delay(1500, cts.Token);
-        }
-        catch (OperationCanceledException)
-        {
+        await Task.Delay(1500, cts.Token).ConfigureAwait(QuietlyOnUiThread);
+        if (cts.IsCancellationRequested)
             return;
-        }
         _pendingChanges.Remove(path);
 
         if (_indexer is null || Photos.FirstOrDefault(p => string.Equals(p.Path, path, StringComparison.OrdinalIgnoreCase)) is not { } item)

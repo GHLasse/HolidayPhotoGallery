@@ -1,5 +1,6 @@
 using PhotoGallery.Core.Editing;
 using PhotoGallery.Core.ExifTool;
+using PhotoGallery.Core.Library;
 using PhotoGallery.Core.Metadata;
 using static PhotoGallery.Core.Localization.Strings;
 
@@ -28,29 +29,15 @@ public sealed partial class MainViewModel
     /// Rejects the photos, or takes the mark off when all of them are rejected already (the X key).
     /// A reject replaces the flag; the stars stay.
     /// </summary>
-    public async Task ToggleRejectAsync(IReadOnlyList<PhotoItemViewModel> items)
+    public Task ToggleRejectAsync(IReadOnlyList<PhotoItemViewModel> items)
     {
-        if (_metadata is null || _indexer is null || items.Count == 0)
-            return;
+        if (_metadata is null || items.Count == 0)
+            return Task.CompletedTask;
         var reject = items.Any(i => !i.Photo.Rejected);
         var before = Marks(items);
-        var failures = new List<string>();
-        foreach (var item in items.Where(i => i.Photo.Rejected != reject))
-        {
-            try
-            {
-                await _metadata.WriteAsync(item.Path, new MetadataChanges { Rejected = reject });
-                if (await _indexer.RefreshFileAsync(item.Path) is { } updated)
-                    item.Photo = updated;
-            }
-            catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException)
-            {
-                failures.Add($"{item.FileName}: {ex.Message}");
-            }
-        }
-        ErrorMessage = failures.Count == 0 ? null : (reject ? Tr("Some photos could not be rejected.") : Tr("Some reject marks could not be removed.")) + " " + string.Join(" ", failures);
-        FlagsChanged?.Invoke();
+        QueueMarks(items, new MetadataChanges { Rejected = reject });
         RememberMarks(reject ? Tr("reject mark on {0}", PhotoCount(items.Count)) : Tr("removing the reject mark from {0}", PhotoCount(items.Count)), before);
+        return Task.CompletedTask;
     }
 
     /// <summary>The rejected photos among those shown now.</summary>
@@ -87,7 +74,7 @@ public sealed partial class MainViewModel
                 if (_stopRequested)
                     break; // Stop in the progress details: what is done stays done
                 var item = items[i];
-                StatusText = Tr("Moving {0:N0} of {1:N0} photos to the Recycle Bin…", i + 1, items.Count);
+                StatusText = ProgressLabel.Of(Tr("Moving photos to the Recycle Bin"), i + 1, items.Count);
                 try
                 {
                     await Task.Run(() =>
@@ -100,7 +87,7 @@ public sealed partial class MainViewModel
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException)
                 {
-                    failures.Add($"{item.FileName}: {ex.Message}");
+                    failures.Add(FailureLine(item.FileName, ex));
                 }
             }
             await Task.Run(() => _index.Remove(moved));

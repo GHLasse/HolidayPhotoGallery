@@ -19,42 +19,8 @@ public sealed partial class MainViewModel
             return;
         }
 
-        var done = new List<(IndexedPhoto Photo, string NewPath)>();
-        var failures = new List<string>();
         await WaitForSavesAsync(); // the info pane's edits are in the files first
-        IsBusy = true;
-        try
-        {
-            for (var i = 0; i < todo.Count; i++)
-            {
-                if (_stopRequested)
-                    break; // Stop in the progress details: what is done stays done
-                var photo = todo[i];
-                StatusText = copy ? Tr("Copying {0:N0} of {1:N0} photos…", i + 1, todo.Count) : Tr("Moving {0:N0} of {1:N0} photos…", i + 1, todo.Count);
-                try
-                {
-                    var newPath = await Task.Run(() =>
-                    {
-                        var target = PhotoMover.Transfer(photo.Path, folder, copy);
-                        if (copy)
-                            _index.Upsert([photo.MovedTo(target)]);
-                        else
-                            _index.Move(photo, target);
-                        return target;
-                    });
-                    done.Add((photo, newPath));
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    failures.Add($"{photo.FileName}: {ex.Message}");
-                }
-            }
-        }
-        finally
-        {
-            IsBusy = false;
-            StatusText = _countText;
-        }
+        var (done, failures) = await TransferPhotosAsync(todo, folder, copy);
 
         if (failures.Count > 0)
             ErrorMessage = Tr("{0:N0} photo(s) could not be moved or copied.", failures.Count) + " " + string.Join(" ", failures.Take(3));
@@ -68,7 +34,7 @@ public sealed partial class MainViewModel
         await AfterTransferAsync();
     }
 
-    /// <summary>A copy of each photo next to it, as IMG_1 (2).jpg, with its details (Ctrl+D).</summary>
+    /// <summary>"Make a copy" (E-5): an unedited copy of each photo next to it, as IMG_1 (copy).jpg, with its details (Ctrl+D).</summary>
     public async Task DuplicateAsync(IReadOnlyList<PhotoItemViewModel> items)
     {
         if (items.Count == 0)
@@ -89,12 +55,12 @@ public sealed partial class MainViewModel
                 var photo = item.Photo;
                 try
                 {
-                    await Task.Run(() => _index.Upsert([photo.MovedTo(PhotoMover.Transfer(photo.Path, photo.Folder, copy: true))]));
+                    await Task.Run(() => _index.Upsert([photo.MovedTo(PhotoMover.MakeCopy(photo.Path))]));
                     done++;
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    failures.Add($"{photo.FileName}: {ex.Message}");
+                    failures.Add(FailureLine(photo.FileName, ex));
                 }
             }
         }
@@ -137,7 +103,7 @@ public sealed partial class MainViewModel
             {
                 if (_stopRequested)
                     break; // Stop in the progress details: what is done stays done
-                StatusText = Tr("Copying {0:N0} of {1:N0} photos…", i + 1, todo.Count);
+                StatusText = ProgressLabel.Of(Tr("Copying photos"), i + 1, todo.Count);
                 try
                 {
                     var target = await Task.Run(() => PhotoMover.Transfer(todo[i], folder, copy: true));
@@ -146,7 +112,7 @@ public sealed partial class MainViewModel
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ExifToolException)
                 {
-                    failures.Add($"{Path.GetFileName(todo[i])}: {ex.Message}");
+                    failures.Add(FailureLine(Path.GetFileName(todo[i]), ex));
                 }
             }
         }
@@ -160,6 +126,52 @@ public sealed partial class MainViewModel
         if (done > 0)
             Inform(Tr("Copied {0} to {1}.", PhotoCount(done), folderName));
         await AfterTransferAsync();
+    }
+
+    /// <summary>
+    /// Moves or copies the photos one by one in the background, with progress in the status line; Stop leaves
+    /// what is done. The caller has checked <see cref="IsBusy"/> and waited for saves.
+    /// </summary>
+    private async Task<(List<(IndexedPhoto Photo, string NewPath)> Done, List<string> Failures)> TransferPhotosAsync(
+        IReadOnlyList<IndexedPhoto> todo, string folder, bool copy)
+    {
+        var done = new List<(IndexedPhoto Photo, string NewPath)>();
+        var failures = new List<string>();
+        IsBusy = true;
+        try
+        {
+            for (var i = 0; i < todo.Count; i++)
+            {
+                if (_stopRequested)
+                    break; // Stop in the progress details: what is done stays done
+                var photo = todo[i];
+                StatusText = copy ? ProgressLabel.Of(Tr("Copying photos"), i + 1, todo.Count) : ProgressLabel.Of(Tr("Moving photos"), i + 1, todo.Count);
+                try
+                {
+                    var newPath = await Task.Run(() =>
+                    {
+                        var target = PhotoMover.Transfer(photo.Path, folder, copy);
+                        if (copy)
+                            _index.Upsert([photo.MovedTo(target)]);
+                        else
+                            _index.Move(photo, target);
+                        return target;
+                    });
+                    done.Add((photo, newPath));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    failures.Add(FailureLine(photo.FileName, ex));
+                }
+            }
+        }
+        finally
+        {
+            IsBusy = false;
+            StatusText = _countText;
+        }
+
+        return (done, failures);
     }
 
     private async Task MoveBackAsync(IReadOnlyList<(IndexedPhoto Photo, string NewPath)> moved)
