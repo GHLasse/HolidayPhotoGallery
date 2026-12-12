@@ -18,6 +18,14 @@
             <Image x:Name="BeforePicture" Stretch="Fill" Visibility="Collapsed" IsHitTestVisible="False" />
             <!-- A fine grid to line the horizon up with while straightening (E-14), built in code. -->
             <Grid x:Name="FineGrid" IsHitTestVisible="False" Visibility="Collapsed" />
+            <!-- An applied crop (Apply in the crop card, test 3.7): the part that Save cuts away is all but hidden, so the
+                 crop can be seen while other edits are made. The photo keeps its place and size. -->
+            <Canvas x:Name="KeptMask" IsHitTestVisible="False" Visibility="Collapsed" Opacity="0.88">
+                <Rectangle x:Name="KeptTop" Fill="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
+                <Rectangle x:Name="KeptBottom" Fill="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
+                <Rectangle x:Name="KeptLeft" Fill="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
+                <Rectangle x:Name="KeptRight" Fill="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
+            </Canvas>
             <Canvas x:Name="Overlay" Visibility="Collapsed" Background="Transparent"
                     PointerPressed="Overlay_PointerPressed" PointerMoved="Overlay_PointerMoved"
                     PointerReleased="Overlay_PointerReleased" PointerCaptureLost="Overlay_PointerCaptureLost">

@@ -543,6 +543,7 @@ public sealed partial class MainWindow
     /// </summary>
     private async void RenderPreview()
     {
+        SyncKeptCrop();
         if (_rendering)
         {
             _renderAgain = true;
@@ -594,6 +595,13 @@ public sealed partial class MainWindow
         {
             _rendering = false;
         }
+    }
+
+    /// <summary>An applied crop shows on the photo, except in the Before and split views, which show the photo as it was.</summary>
+    private void SyncKeptCrop()
+    {
+        if (ViewerCanvas is not null)
+            ViewerCanvas.KeptCrop = EditBeforeButton?.IsChecked == true || ViewerCanvas.IsSplit ? null : _appliedCrop;
     }
 
     private static DecodedImage Smaller(DecodedImage image)
