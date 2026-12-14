@@ -143,7 +143,7 @@ function buildRoute() {
 // ---- The map ---------------------------------------------------------------------------------------------------
 // Colours: the app passes its theme (?theme=<json> or prepare()); these are the standalone defaults.
 const DEFAULT_THEME = { ocean: "#195BA3", land: "#24BFA9", edge: "#0B2538", arc: "#FF6B4A", bead: "#FFD166", pinFrom: "#FF6B4A", pinTo: "#22B8A8",
-                        fin: "#1ba89c", ribbon: "#FFD166", space0: "#0d1b33", space1: "#050b17", acc: "#FF6B4A" };
+                        fin: "#24BFA9", ribbon: "#FFD166", bright: "#FFF4E6", space0: "#195BA3", space1: "#195BA3", acc: "#FF6B4A" };
 let TH = { ...DEFAULT_THEME };
 try { Object.assign(TH, JSON.parse(q.get("theme") || "{}")); } catch { /* the defaults stay */ }
 let OCEAN = TH.ocean, LAND = TH.land, EDGE = TH.edge, ARC = TH.arc, BEAD = TH.bead;
@@ -162,7 +162,7 @@ const map = new maplibregl.Map({
   style: {
     version: 8,
     projection: { type: "globe" },
-    sky: { "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 0, 1, 5, 1, 7, 0] },
+    sky: { "atmosphere-blend": 0 },
     sources: {},
     // MapLibre owns the camera, the globe's disc and the atmosphere; the continents are drawn by the three.js layer below
     // (its own texture), because MapLibre's tile fill leaves wedges and rings of the wrong colour near the poles, and a
@@ -176,10 +176,10 @@ const scene = new THREE.Scene(), camera = new THREE.Camera();
 const sun = new THREE.DirectionalLight(0xffffff, 2.2);
 scene.add(sun, new THREE.AmbientLight(0xffffff, 1.1));
 
-let finMaterial = null, ribbonMaterial = null;
+let finMaterial = null, ribbonMaterial = null, planeMaterial = null;
 const plane = new THREE.Group();
 (function buildPlane() {   // Lasse's sample plane (white body, teal tail, yellow ribbon), nose along +Z, in units of 1/5 earth radius
-  const white = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  const white = planeMaterial = new THREE.MeshLambertMaterial({ color: TH.bright });
   const teal = finMaterial = new THREE.MeshLambertMaterial({ color: TH.fin });
   const body = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.042, 0.34, 18), white); body.rotation.x = Math.PI / 2; plane.add(body);
   const nose = new THREE.Mesh(new THREE.SphereGeometry(0.045, 18, 18), white); nose.scale.set(1, 0.9, 1.8); nose.position.z = 0.17; plane.add(nose);
@@ -204,12 +204,7 @@ function drawEarthTexture(data) {
   const w = 4096, h = 2048, c = document.createElement("canvas"); c.width = w; c.height = h;
   const g = c.getContext("2d");
   const X = lon => (lon + 180) / 360 * w, Y = lat => (90 - lat) / 180 * h;
-  const ocean = g.createLinearGradient(0, 0, 0, h);
-  ocean.addColorStop(0, mixHex(OCEAN, "#000000", .18)); ocean.addColorStop(.5, OCEAN); ocean.addColorStop(1, mixHex(OCEAN, "#000000", .3));
-  g.fillStyle = ocean; g.fillRect(0, 0, w, h);
-  g.strokeStyle = "rgba(255,255,255,.09)"; g.lineWidth = 2;   // graticule every 20 degrees
-  for (let lon = -180; lon <= 180; lon += 20) { g.beginPath(); g.moveTo(X(lon), 0); g.lineTo(X(lon), h); g.stroke(); }
-  for (let lat = -80; lat <= 80; lat += 20) { g.beginPath(); g.moveTo(0, Y(lat)); g.lineTo(w, Y(lat)); g.stroke(); }
+  g.fillStyle = OCEAN; g.fillRect(0, 0, w, h);
   // A ring that crosses the date line (Chukotka, Fiji) is made continuous (longitude past 180) and drawn three times,
   // one world to the left and to the right too, so nothing streaks across the whole map.
   const unwrap = r => { let k = 0; return r.map(([lon, lat], i) => { if (i && lon - r[i - 1][0] > 180) k -= 360; else if (i && lon - r[i - 1][0] < -180) k += 360; return [lon + k, lat]; }); };
@@ -218,12 +213,8 @@ function drawEarthTexture(data) {
   for (const f of data.features) {
     if (f.properties.kind !== "land") continue;
     for (const poly of f.geometry.type === "Polygon" ? [f.geometry.coordinates] : f.geometry.coordinates)
-      for (const dx of [-w, 0, w]) { path(poly, dx); g.fill("evenodd"); }
+      for (const dx of [-w, 0, w]) { path(poly, dx); g.fill("evenodd"); g.strokeStyle = LAND; g.lineWidth = 2; g.stroke(); }
   }
-  g.strokeStyle = EDGE; g.globalAlpha = .5; g.lineWidth = 1.6;
-  for (const f of data.features) if (f.properties.kind === "border") for (const line of f.geometry.coordinates) for (const dx of [-w, 0, w]) { path([line], dx); g.stroke(); }
-  g.globalAlpha = 1; g.lineWidth = 3.4;
-  for (const f of data.features) if (f.properties.kind === "coast") for (const line of f.geometry.coordinates) for (const dx of [-w, 0, w]) { path([line], dx); g.stroke(); }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; tex.generateMipmaps = true;
   return tex;
@@ -233,7 +224,7 @@ function buildEarth(data) {
   const cols = 180, rows = 90, pos = [], uv = [], idx = [];
   for (let j = 0; j <= rows; j++) for (let i = 0; i <= cols; i++) {
     const lon = -180 + 360 * i / cols, lat = 90 - 180 * j / rows;
-    const p = toSphere(lat, lon, 0.0004); pos.push(p.x, p.y, p.z); uv.push(i / cols, 1 - j / rows);
+    const p = toSphere(lat, lon, 0.004); pos.push(p.x, p.y, p.z); uv.push(i / cols, 1 - j / rows);
   }
   for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) { const a = j * (cols + 1) + i, b = a + cols + 1; idx.push(a, b, a + 1, a + 1, b, b + 1); }
   const geo = new THREE.BufferGeometry();
@@ -407,10 +398,7 @@ let redrawSpace = () => {};
   const c = document.getElementById("space"), ctx = c.getContext("2d");
   const draw = () => {
     c.width = innerWidth; c.height = innerHeight;
-    const g = ctx.createRadialGradient(c.width / 2, c.height * .4, 0, c.width / 2, c.height * .4, Math.max(c.width, c.height) * .7);
-    g.addColorStop(0, TH.space0); g.addColorStop(1, TH.space1); ctx.fillStyle = g; ctx.fillRect(0, 0, c.width, c.height);
-    let s = 7; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
-    for (let i = 0; i < 260; i++) { ctx.fillStyle = `rgba(255,255,255,${0.15 + rnd() * 0.6})`; ctx.beginPath(); ctx.arc(rnd() * c.width, rnd() * c.height, rnd() * 1.2 + 0.2, 0, 7); ctx.fill(); }
+    ctx.fillStyle = TH.space0; ctx.fillRect(0, 0, c.width, c.height);
   };
   draw(); addEventListener("resize", draw);
   redrawSpace = draw;
@@ -432,6 +420,7 @@ function applyTheme(th) {
   OCEAN = TH.ocean; LAND = TH.land; EDGE = TH.edge; ARC = TH.arc; BEAD = TH.bead;
   document.documentElement.style.setProperty("--acc", TH.acc); document.body.style.setProperty("--acc", TH.acc);
   if (finMaterial) finMaterial.color.set(TH.fin);
+  if (planeMaterial) planeMaterial.color.set(TH.bright);
   if (ribbonMaterial) ribbonMaterial.color.set(TH.ribbon);
   if (map.getLayer("ocean")) map.setPaintProperty("ocean", "background-color", OCEAN);
   redrawSpace();

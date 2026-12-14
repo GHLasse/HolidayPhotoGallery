@@ -85,4 +85,18 @@ public class ColorPaletteTests
         Assert.Equal(Rgb.White, Rgb.Parse("#0F4C81").Lighten(1));
         Assert.Equal(21, Rgb.Contrast(Rgb.Black, Rgb.White), 1);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Globe_has_a_dark_sea_and_a_bright_plane_for_every_palette(bool dark)
+    {
+        foreach (var palette in ColorPalette.All.Where(p => p.Color is not null))
+        {
+            var g = palette.Globe(dark);
+            Assert.True(Rgb.Contrast(g.Sea, g.Land) >= 1.5, palette.Key);
+            Assert.True(Rgb.Contrast(g.Sea, g.Bright) >= 4.5, palette.Key);
+        }
+        Assert.Equal("#FF7A3D", ColorPalette.Find("holiday").Globe(dark).Land.ToString());
+    }
 }
