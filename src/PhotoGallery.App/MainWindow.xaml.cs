@@ -2209,6 +2209,13 @@ public sealed partial class MainWindow : Window
         for (var minStars = 2; minStars <= 5; minStars++)
             slideRating.Items.Add(minStars == 5 ? Tr("5 stars only") : Tr("{0} stars or more", minStars));
         slideRating.SelectedIndex = ViewModel.SlideshowMinRating;
+        var slideLightTable = new ToggleSwitch
+        {
+            Header = Tr("Light table moves"),
+            OnContent = Tr("On"),
+            OffContent = Tr("Off"),
+            IsOn = ViewModel.SlideshowLightTable,
+        };
         // Discover (DS-1): the fewest stars a highlight needs.
         var discoverRating = new ComboBox { Header = Tr("Highlights need"), MinWidth = 320 };
         discoverRating.Items.Add(Tr("1 star or more"));
@@ -2228,6 +2235,13 @@ public sealed partial class MainWindow : Window
                 new TextBlock { Text = Tr("Slideshow"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] },
                 slideSeconds,
                 slideRating,
+                slideLightTable,
+                new TextBlock
+                {
+                    Text = Tr("Photos lift onto a light table and glide to the next one, and now and then the camera flies over an open album to a new day. With Windows animations off, photos just fade."),
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
+                },
                 new TextBlock
                 {
                     Text = Tr("Videos play to their end. Rejected photos are never shown, and similar shots only once."),
@@ -2614,7 +2628,7 @@ public sealed partial class MainWindow : Window
         if (defaultSort.SelectedIndex >= 0)
             ViewModel.SaveDefaultSort(defaultSort.SelectedIndex);
         ViewModel.SaveAutoAdvance(autoAdvance.IsOn);
-        ViewModel.SaveSlideshow(MainViewModel.SlideshowSecondChoices[Math.Max(0, slideSeconds.SelectedIndex)], Math.Max(0, slideRating.SelectedIndex));
+        ViewModel.SaveSlideshow(MainViewModel.SlideshowSecondChoices[Math.Max(0, slideSeconds.SelectedIndex)], Math.Max(0, slideRating.SelectedIndex), slideLightTable.IsOn);
         ViewModel.SaveDiscoverMinRating(Math.Max(0, discoverRating.SelectedIndex) + 1);
         ViewModel.SaveDiscoverPlayCount(SlideSampler.CountChoices[Math.Max(0, discoverCount.SelectedIndex)]);
         if (_workspace == Workspace.Discover)

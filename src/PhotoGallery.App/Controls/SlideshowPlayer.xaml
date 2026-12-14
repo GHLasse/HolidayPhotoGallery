@@ -9,6 +9,8 @@
 
     <!-- Full screen slideshow (AL-3): two layers take turns, the next slide fading in over the one before. -->
     <Grid x:Name="Stage" Background="Black">
+        <!-- Draws the ambient moves (light table, page turn); behind the pictures until a move runs (Canvas.ZIndex 0 -> 5). -->
+        <WebView2 x:Name="AmbientWeb" Canvas.ZIndex="0" IsHitTestVisible="False" DefaultBackgroundColor="Black" />
         <Grid x:Name="LayerA" Opacity="0">
             <Image x:Name="ImageA" Stretch="Uniform" />
             <MediaPlayerElement x:Name="VideoA" Stretch="Uniform" AutoPlay="False" AreTransportControlsEnabled="False" Visibility="Collapsed" />

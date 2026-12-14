@@ -38,6 +38,7 @@ public sealed partial class MainWindow
         ("SCUNet by Kai Zhang et al. (ETH Zürich)", Tr("Reduce noise in the Edit pane, in the ONNX version by Heliosoph"), "Apache 2.0", "https://github.com/cszn/SCUNet"),
         ("NAFNet by Liangyu Chen et al. (Megvii)", Tr("Remove blur in the Edit pane, in the ONNX version from OpenCV Zoo"), "MIT", "https://github.com/megvii-research/NAFNet"),
         ("Leaflet, MapLibre GL JS", Tr("The map"), "BSD 2-Clause, BSD 3-Clause", "https://leafletjs.com"),
+        ("three.js, Natural Earth", Tr("The plane travel animation: the plane and the continents"), "MIT, public domain", "https://threejs.org"),
         ("OpenStreetMap", Tr("Map data, © OpenStreetMap contributors"), "ODbL", "https://www.openstreetmap.org/copyright"),
         ("OpenFreeMap", Tr("Map tiles"), "MIT, ODbL", "https://openfreemap.org"),
         ("Sentinel-2 cloudless by EOX IT Services GmbH", Tr("Satellite pictures (contains modified Copernicus Sentinel data)"), "CC BY-NC-SA 4.0", "https://s2maps.eu"),

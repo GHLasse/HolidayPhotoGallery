@@ -90,6 +90,9 @@ public sealed class LibrarySettings
     /// <summary>How many seconds each photo is shown in a slideshow (AL-3); videos play to their end.</summary>
     public int SlideshowSeconds { get; set; } = Slideshow.SlideshowSession.DefaultSeconds;
 
+    /// <summary>Slideshows move from photo to photo on a light table, with an occasional page-turn flight (DS-2), instead of fading.</summary>
+    public bool SlideshowLightTable { get; set; } = true;
+
     /// <summary>A slideshow shows only photos with at least this many stars (0: all).</summary>
     public int SlideshowMinRating { get; set; }
 

@@ -98,5 +98,5 @@ public sealed partial class MainViewModel
 
     /// <summary>The slides of a shelf, in the order shown; the highlights already follow the slideshow's rules.</summary>
     public static IReadOnlyList<Slide> SlidesOf(IEnumerable<IndexedPhoto> photos) =>
-        SlidePlaylist.Build(photos.Select(p => new SlideCandidate(p.Path, p.IsVideo, p.Rating, p.Rejected)));
+        SlidePlaylist.Build(photos.Select(p => new SlideCandidate(p.Path, p.IsVideo, p.Rating, p.Rejected, Taken: p.DateTaken?.Local)));
 }

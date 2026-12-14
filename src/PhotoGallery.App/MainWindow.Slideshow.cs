@@ -54,7 +54,7 @@ public sealed partial class MainWindow
         if (AppWindow.Presenter.Kind != AppWindowPresenterKind.FullScreen)
             AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
         Native.KeepScreenOn.Set(true);
-        SlideshowLayer.Play(slides, ViewModel.SlideshowPhotoTime, s_animations, startAt);
+        SlideshowLayer.Play(slides, ViewModel.SlideshowPhotoTime, s_animations, startAt, ViewModel.SlideshowLightTable);
     }
 
     private void Slideshow_Ended(string? lastPath)

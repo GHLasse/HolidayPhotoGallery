@@ -4,10 +4,12 @@ namespace PhotoGallery.Core.Slideshow;
 /// <param name="StackKey">The similar-shot stack the photo is in (any key the caller likes), or null.</param>
 /// <param name="IsStackBest">Whether it is its stack's cover (the sharpest or the one picked).</param>
 public sealed record SlideCandidate(string Path, bool IsVideo, int Rating = 0, bool Rejected = false,
-                                    bool IsPrivate = false, string? StackKey = null, bool IsStackBest = false);
+                                    bool IsPrivate = false, string? StackKey = null, bool IsStackBest = false,
+                                    DateTime? Taken = null);
 
 /// <summary>One slide of a slideshow: a photo shown for the time per photo, or a video played to its end.</summary>
-public sealed record Slide(string Path, bool IsVideo);
+/// <param name="Taken">When it was taken (local time), if known: the ambient transitions use it to tell a new day.</param>
+public sealed record Slide(string Path, bool IsVideo, DateTime? Taken = null);
 
 /// <summary>
 /// Which photos a slideshow shows (AL-3), from an album, the current filter or the selection. The same rules hold
@@ -43,7 +45,7 @@ public static class SlidePlaylist
             if (c.StackKey is { } key && !ReferenceEquals(stackShownBy[key], c))
                 continue;
             if (seen.Add(c.Path))
-                slides.Add(new Slide(c.Path, c.IsVideo));
+                slides.Add(new Slide(c.Path, c.IsVideo, c.Taken));
         }
         return slides;
     }
