@@ -11,7 +11,7 @@ public sealed class MusicIndexTests : IDisposable
     /// <summary>A silent mono 8 kHz 8-bit WAV of the given length, so length and tags can be tested without real songs.</summary>
     private string Wav(string relative, int seconds, Action<ATL.Track>? tag = null)
     {
-        var path = Path.Combine(_root.Path, relative);
+        var path = Path.GetFullPath(Path.Combine(_root.Path, relative));
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var data = new byte[8000 * seconds];
         Array.Fill(data, (byte)128);
