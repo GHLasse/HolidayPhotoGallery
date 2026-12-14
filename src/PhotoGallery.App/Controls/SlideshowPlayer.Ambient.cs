@@ -83,21 +83,23 @@ public sealed partial class SlideshowPlayer
         return transition;
     }
 
-    // The light table, the washing line and face to face are drawn natively (ShowCurrentAsync takes them before this is asked); the others by a page.
-    private static bool IsAmbientMove(ISlideTransition transition) => transition is LightTableTransition or PageTurnTransition or WashingLineTransition or FaceToFaceTransition or TravelTransition or TripTransition;
+    // The light table, the washing line, face to face and the photo pile are drawn natively (ShowCurrentAsync takes them before this is asked); the others by a page.
+    private static bool IsAmbientMove(ISlideTransition transition) => transition is LightTableTransition or PageTurnTransition or WashingLineTransition or FaceToFaceTransition or PhotoPileTransition or TravelTransition or TripTransition;
 
-    /// <summary>Up to three photos (no videos) before the slide moved from and after the one moved to: the washing line hangs them too.</summary>
+    private const int NeighboursEachSide = 8;
+
+    /// <summary>Photos (no videos) before the slide moved from and after the one moved to: the washing line hangs three of each too, the photo pile lies them in the pile.</summary>
     private AmbientPlanner.Neighbours NeighboursOf(SlideshowSession session)
     {
         var slides = session.Slides;
         var before = new List<Slide>();
-        for (var i = _prevIndex - 1; i >= 0 && before.Count < WashingLineTransition.Beyond; i--)
+        for (var i = _prevIndex - 1; i >= 0 && before.Count < NeighboursEachSide; i--)
         {
             if (!slides[i].IsVideo)
                 before.Insert(0, slides[i]);
         }
         var after = new List<Slide>();
-        for (var i = session.Index + 1; i < slides.Count && after.Count < WashingLineTransition.Beyond; i++)
+        for (var i = session.Index + 1; i < slides.Count && after.Count < NeighboursEachSide; i++)
         {
             if (!slides[i].IsVideo)
                 after.Add(slides[i]);

@@ -154,9 +154,9 @@ public sealed class AmbientPlanner(LandMask? land = null, Random? random = null,
     private readonly Random _random = random ?? Random.Shared;
 
     /// <summary>The keys of the moves that mean "time has passed", picked from at random for a new day (never the same one twice in a row).</summary>
-    public static readonly IReadOnlyList<string> TimeChangePool = ["page-turn", "washing-line"];
+    public static readonly IReadOnlyList<string> TimeChangePool = ["page-turn", "washing-line", "photo-pile"];
 
-    /// <summary>The photos around the two a move is chosen for: the ones before the first and after the second, the washing line hangs them too.</summary>
+    /// <summary>The photos around the two a move is chosen for: the ones before the first and after the second, the washing line hangs them too, the photo pile lies them in the pile.</summary>
     /// <param name="Show">All the slides of the show: the face to face move takes the people around the two faces from them.</param>
     public sealed record Neighbours(IReadOnlyList<Slide> Before, IReadOnlyList<Slide> After, IReadOnlyList<Slide>? Show = null)
     {
@@ -249,7 +249,46 @@ public sealed class AmbientPlanner(LandMask? land = null, Random? random = null,
         var options = TimeChangePool.Where(key => key != _lastTimeChange).ToList();
         var key = options[_random.Next(options.Count)];
         _lastTimeChange = key;
-        return key == "washing-line" ? WashingLine(from, to, around) : new PageTurnTransition();
+        return key switch
+        {
+            "washing-line" => WashingLine(from, to, around),
+            "photo-pile" => PhotoPile(from, to, around),
+            _ => new PageTurnTransition(),
+        };
+    }
+
+    /// <summary>A year or more between two photos digs deeper into the pile.</summary>
+    public static readonly TimeSpan DeepPileGap = TimeSpan.FromDays(365);
+
+    private static PhotoPileTransition PhotoPile(Slide from, Slide to, Neighbours around)
+    {
+        // The rest of the pile: the photos skipped between the two first, then the neighbours, nearest first.
+        var fillers = (to.Skipped ?? [])
+            .Concat(Interleave(around.Before.Reverse().ToList(), around.After))
+            .Where(s => !s.IsVideo && s.Path != from.Path && s.Path != to.Path)
+            .ToList();
+        var deep = from.Taken is { } a && to.Taken is { } b && (b - a).Duration() >= DeepPileGap;
+        return new PhotoPileTransition(from, to, fillers, deep ? PhotoPileTransition.DeepDepth : PhotoPileTransition.Depth, Seed(from.Path + "|" + to.Path));
+    }
+
+    // The same two photos always give the same pile (string.GetHashCode changes from run to run).
+    private static int Seed(string text)
+    {
+        var hash = 17;
+        foreach (var c in text)
+            hash = unchecked(hash * 31 + c);
+        return hash & 0x7FFFFFFF;
+    }
+
+    private static IEnumerable<Slide> Interleave(IReadOnlyList<Slide> a, IReadOnlyList<Slide> b)
+    {
+        for (var i = 0; i < Math.Max(a.Count, b.Count); i++)
+        {
+            if (i < a.Count)
+                yield return a[i];
+            if (i < b.Count)
+                yield return b[i];
+        }
     }
 
     private static WashingLineTransition WashingLine(Slide from, Slide to, Neighbours around)
@@ -290,6 +329,6 @@ public sealed class AmbientPlanner(LandMask? land = null, Random? random = null,
     public static TimeSpan ExtraHold(ISlideTransition transition, TimeSpan photoTime)
     {
         var rest = photoTime - transition.Duration;
-        return rest >= MinRest || transition is not (LightTableTransition or PageTurnTransition or WashingLineTransition or FaceToFaceTransition or TravelTransition or TripTransition) ? TimeSpan.Zero : MinRest - rest;
+        return rest >= MinRest || transition is not (LightTableTransition or PageTurnTransition or WashingLineTransition or FaceToFaceTransition or PhotoPileTransition or TravelTransition or TripTransition) ? TimeSpan.Zero : MinRest - rest;
     }
 }
