@@ -113,7 +113,7 @@ public static class PixelTurner
         {
             try
             {
-                var set = await view.GetPropertiesAsync([name]);
+                var set = await view.GetPropertiesAsync((string[])[name]);
                 if (set.TryGetValue(name, out var value))
                     found[name] = value;
             }

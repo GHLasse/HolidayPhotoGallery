@@ -350,7 +350,7 @@ public sealed partial class MainViewModel
         var others = (StackOf(item) ?? Array.Empty<PhotoItemViewModel>())
             .Where(i => i != item && ShotMarkOf(i).Mark == ShotMark.Cover)
             .Select(i => (i, key is null ? new ShotMarkRow(ShotMark.None) : new ShotMarkRow(ShotMark.Joined, key)));
-        return ChangeStacksAsync([.. others, (item, new ShotMarkRow(ShotMark.Cover, key))]);
+        return ChangeStacksAsync(((PhotoItemViewModel, ShotMarkRow)[])[.. others, (item, new ShotMarkRow(ShotMark.Cover, key))]);
     }
 
     /// <summary>
@@ -369,16 +369,16 @@ public sealed partial class MainViewModel
 
     /// <summary>The sharpest goes on top of the photo's stack again (a stack the user made stays as it is).</summary>
     public Task ClearCoverAsync(PhotoItemViewModel item) =>
-        ChangeStacksAsync([(item, ShotMarkOf(item).Stack is { } key ? new ShotMarkRow(ShotMark.Joined, key) : new ShotMarkRow(ShotMark.None))]);
+        ChangeStacksAsync(((PhotoItemViewModel, ShotMarkRow)[])[(item, ShotMarkOf(item).Stack is { } key ? new ShotMarkRow(ShotMark.Joined, key) : new ShotMarkRow(ShotMark.None))]);
 
     /// <summary>Takes the photo out of stacks for good (the shots around it stay together).</summary>
-    public Task TakeOutOfStackAsync(PhotoItemViewModel item) => ChangeStacksAsync([(item, new ShotMarkRow(ShotMark.Out))]);
+    public Task TakeOutOfStackAsync(PhotoItemViewModel item) => ChangeStacksAsync(((PhotoItemViewModel, ShotMarkRow)[])[(item, new ShotMarkRow(ShotMark.Out))]);
 
     /// <summary>Starts a new stack with this photo: it and the ones after it form a stack of their own.</summary>
     public Task SplitStackAsync(PhotoItemViewModel item)
     {
         if (ShotMarkOf(item).Stack is null || StackOf(item) is not { } stack)
-            return ChangeStacksAsync([(item, new ShotMarkRow(ShotMark.Split))]);
+            return ChangeStacksAsync(((PhotoItemViewModel, ShotMarkRow)[])[(item, new ShotMarkRow(ShotMark.Split))]);
         var key = Guid.NewGuid().ToString("N");
         return ChangeStacksAsync(stack.Skip(stack.ToList().IndexOf(item))
             .Select(i => (i, new ShotMarkRow(ShotMarkOf(i).Mark == ShotMark.Cover ? ShotMark.Cover : ShotMark.Joined, key))).ToList());
@@ -389,7 +389,7 @@ public sealed partial class MainViewModel
         ChangeStacksAsync((StackOf(item) ?? new[] { item }).Select(i => (i, new ShotMarkRow(ShotMark.Out))).ToList());
 
     /// <summary>Takes the user's change off: the photo joins stacks again as it would by itself.</summary>
-    public Task ResetStackMarkAsync(PhotoItemViewModel item) => ChangeStacksAsync([(item, new ShotMarkRow(ShotMark.None))]);
+    public Task ResetStackMarkAsync(PhotoItemViewModel item) => ChangeStacksAsync(((PhotoItemViewModel, ShotMarkRow)[])[(item, new ShotMarkRow(ShotMark.None))]);
 
     /// <summary>
     /// Makes one stack of the photos, with every photo of the stacks they top (so two stacks become one). The

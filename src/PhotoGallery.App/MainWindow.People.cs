@@ -75,7 +75,7 @@ public sealed partial class MainWindow
             ViewModel.Offer(ViewModel.FindPeopleAutomatically
                                 ? Tr("{0:N0} photo(s) here haven't been looked at for faces yet, so their faces don't show up here.", todo.Count)
                                 : Tr("{0:N0} photo(s) here haven't been looked at for faces yet.", todo.Count),
-                            [new NoticeAction(Tr("Find people"), async () =>
+                            (NoticeAction[])[new NoticeAction(Tr("Find people"), async () =>
                             {
                                 if (WaitsForBusyWork())
                                     return;
@@ -156,7 +156,7 @@ public sealed partial class MainWindow
         // already on one of the faces is not listed again: a second box of the same person (one program's tight box,
         // another's loose one) would show their face twice (Lasse, 2026-12-08).
         var withoutFace = item.Photo.People
-            .Where(p => !faces.Any(f => f.Person is not null && FaceLinks.PersonFor(f.Box, [p]) is not null))
+            .Where(p => !faces.Any(f => f.Person is not null && FaceLinks.PersonFor(f.Box, (PersonTag[])[p]) is not null))
             .Where(p => !faces.Any(f => string.Equals(f.Person, p.Name, StringComparison.CurrentCultureIgnoreCase)))
             .GroupBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
             .Select(g => g.First())
@@ -236,7 +236,7 @@ public sealed partial class MainWindow
             find.Click += FindPeople_Click;
             PeopleList.Children.Add(find);
         }
-        PeopleList.Children.Add(AddPersonBox([item]));
+        PeopleList.Children.Add(AddPersonBox((PhotoItemViewModel[])[item]));
 
         PeopleHint.Text = item.IsVideo && faces.Count == 0 && withoutFace.Count == 0 ? Tr("Faces are only looked for in photos, not in videos.")
             : looked && faces.Count == 0 && withoutFace.Count == 0 ? Tr("No faces were found in this photo.") : "";
@@ -264,7 +264,7 @@ public sealed partial class MainWindow
         }
         else if (suggestion is not null)
         {
-            var yes = IconButton("", Tr("Yes, this is {0}", suggestion.Name), async () => await ViewModel.NameFacesAsync([face], suggestion.Name));
+            var yes = IconButton("", Tr("Yes, this is {0}", suggestion.Name), async () => await ViewModel.NameFacesAsync((FoundFace[])[face], suggestion.Name));
             var no = IconButton("", Tr("No, this is not {0}", suggestion.Name), async () =>
             {
                 _typingFaces.Add(face.Id);
@@ -294,7 +294,7 @@ public sealed partial class MainWindow
             {
                 FocusPhoto();
                 _typingFaces.Remove(face.Id);
-                await ViewModel.NameFacesAsync([face], name);
+                await ViewModel.NameFacesAsync((FoundFace[])[face], name);
             }, likely);
             content = nameBox;
             action = HideFaceButton(face);
@@ -312,7 +312,7 @@ public sealed partial class MainWindow
         button.Click += async (_, _) =>
         {
             FocusPhoto();
-            await ViewModel.IgnoreFacesAsync([face]);
+            await ViewModel.IgnoreFacesAsync((FoundFace[])[face]);
         };
         var menu = new MenuFlyout();
         menu.Items.Add(FaceMenuItem(Tr("Hide this face and similar ones…"), async () => await HideSimilarFacesAsync(face)));
@@ -330,7 +330,7 @@ public sealed partial class MainWindow
             _focusNameBoxOf = face.Id;
             return RefreshPeoplePanelAsync();
         }));
-        menu.Items.Add(FaceMenuItem(Tr("Not someone to name: hide this face"), async () => await ViewModel.IgnoreFacesAsync([face])));
+        menu.Items.Add(FaceMenuItem(Tr("Not someone to name: hide this face"), async () => await ViewModel.IgnoreFacesAsync((FoundFace[])[face])));
         menu.Items.Add(FaceMenuItem(Tr("Hide this face and similar ones…"), async () => await HideSimilarFacesAsync(face)));
         var button = new Button { Content = new FontIcon { Glyph = "", FontSize = 12 }, Padding = new Thickness(8, 6, 8, 6), Flyout = menu };
         var tip = Tr("Someone else, or hide this face");
@@ -484,7 +484,7 @@ public sealed partial class MainWindow
         var similar = await ViewModel.FindSimilarUnnamedFacesAsync(face);
         if (similar.Count == 0)
         {
-            await ViewModel.IgnoreFacesAsync([face]);
+            await ViewModel.IgnoreFacesAsync((FoundFace[])[face]);
             ViewModel.Inform(Tr("No other unnamed face looks like this one. This face is hidden."));
             return;
         }
@@ -501,7 +501,7 @@ public sealed partial class MainWindow
                 named.Add(f.Id);
                 grid.Children.Remove(choice.Element);
                 toggles.RemoveAll(t => t.Face.Id == f.Id);
-                _ = ViewModel.NameFacesAsync([f], name);
+                _ = ViewModel.NameFacesAsync((FoundFace[])[f], name);
             }, hidden: null, nameText: Tr("Tag as someone…"));
             grid.Children.Add(choice.Element);
             toggles.Add((choice, f));
@@ -1132,11 +1132,11 @@ public sealed partial class MainWindow
                 ToolTipService.SetToolTip(choice.Element, PhotoToolTip(face.Path));
                 choice.Element.ContextFlyout = FaceChoiceMenu(face, choice.Element, name =>
                 {
-                    _ = ViewModel.NameFacesAsync([face], name);
+                    _ = ViewModel.NameFacesAsync((FoundFace[])[face], name);
                     TakeOut(face);
                 }, () =>
                 {
-                    _ = ViewModel.IgnoreFacesAsync([face]);
+                    _ = ViewModel.IgnoreFacesAsync((FoundFace[])[face]);
                     TakeOut(face);
                 });
                 faces.Children.Add(choice.Element);
@@ -1157,8 +1157,8 @@ public sealed partial class MainWindow
             problem.Text = "";
         }
 
-        IReadOnlyList<FoundFace> Chosen() => [.. toggles.Where(t => t.Choice.IsChosen).Select(t => t.Face)];
-        IReadOnlyList<FoundFace> LeftOut() => [.. toggles.Where(t => !t.Choice.IsChosen).Select(t => t.Face)];
+        IReadOnlyList<FoundFace> Chosen() => (FoundFace[])[.. toggles.Where(t => t.Choice.IsChosen).Select(t => t.Face)];
+        IReadOnlyList<FoundFace> LeftOut() => (FoundFace[])[.. toggles.Where(t => !t.Choice.IsChosen).Select(t => t.Face)];
 
         // A face named as someone else or hidden from its right-click menu leaves the page and the group,
         // so the next page starts with the face that came after this page (Lasse, 2026-11-26).
@@ -1169,7 +1169,7 @@ public sealed partial class MainWindow
                 return;
             faces.Children.Remove(toggles[at].Choice.Element);
             toggles.RemoveAt(at);
-            groups[index] = groups[index].With([.. groups[index].Faces.Where(f => f.Id != face.Id)]);
+            groups[index] = groups[index].With((FoundFace[])[.. groups[index].Faces.Where(f => f.Id != face.Id)]);
             problem.Text = "";
             if (toggles.Count == 0)
                 Next();
@@ -1259,7 +1259,7 @@ public sealed partial class MainWindow
                 Next();
                 return;
             }
-            _ = ViewModel.RejectNameAsync([.. chosen, .. groups[index].Faces.Skip(start + toggles.Count)], name);
+            _ = ViewModel.RejectNameAsync((FoundFace[])[.. chosen, .. groups[index].Faces.Skip(start + toggles.Count)], name);
             notNames.Add(name);
             lastName = null;
             suggestion = groups[index].SuggestWithout(notNames);

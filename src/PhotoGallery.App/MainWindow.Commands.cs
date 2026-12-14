@@ -191,7 +191,7 @@ public sealed partial class MainWindow
         {
             if (ViewerItem is { } item && !IsEditing)
             {
-                await mark([item]);
+                await mark((PhotoItemViewModel[])[item]);
                 AfterMarkInViewer();
             }
             return;

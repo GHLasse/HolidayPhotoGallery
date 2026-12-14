@@ -23,6 +23,6 @@ public sealed partial class OneDriveLogo : UserControl
     {
         var cloud = new Microsoft.UI.Xaml.Shapes.Path { Data = (Geometry)XamlBindingHelper.ConvertValue(typeof(Geometry), Cloud) };
         Content = new Viewbox { Child = new Canvas { Width = 24, Height = 24, Children = { cloud } } };
-        ThemeInk.Follow(this, [cloud]);
+        ThemeInk.Follow(this, (Shape[])[cloud]);
     }
 }

@@ -195,7 +195,7 @@ public sealed partial class MainViewModel
             Warn(Tr("“{0}” has no photos to upload.", AlbumName(folder)));
             return;
         }
-        await UploadAsync(service, [(folder, photos)]);
+        await UploadAsync(service, ((string?, List<UploadPhoto>)[])[(folder, photos)]);
     }
 
     /// <summary>
@@ -204,7 +204,7 @@ public sealed partial class MainViewModel
     /// </summary>
     public Task UploadPhotosAsync(CloudService service, IReadOnlyList<PhotoItemViewModel> items, (CloudAlbumLink Link, string Name)? into = null) =>
         into is not null
-            ? UploadAsync(service, [(null, items.Select(i => new UploadPhoto(i.Path, i.Photo.Caption)).ToList())], into)
+            ? UploadAsync(service, ((string?, List<UploadPhoto>)[])[(null, items.Select(i => new UploadPhoto(i.Path, i.Photo.Caption)).ToList())], into)
             : UploadAsync(service, items
                 .GroupBy(i => FindAlbumFor(i.Path), StringComparer.OrdinalIgnoreCase)
                 .Select(g => (g.Key, g.Select(i => new UploadPhoto(i.Path, i.Photo.Caption)).ToList()))

@@ -35,7 +35,7 @@ public sealed partial class MainWindow
 
     private void OfferUpdate(AppRelease update) =>
         ViewModel.Offer(Tr("Version {0} is available.", AppUpdates.Format(update.Version)),
-        [
+        (NoticeAction[])[
             new NoticeAction(Tr("What's new"), () => ShowWhatsNewAsync(update)),
             new NoticeAction(Tr("Update now"), () => UpdateAsync(update)),
         ]);
@@ -220,7 +220,7 @@ public sealed partial class MainWindow
             ? Tr("The update to version {0} didn't install: {1} You can try again in Settings › App.", AppUpdates.Format(version), reason)
             : Tr("The update to version {0} didn't install (Setup ended with code {1}). You can try again in Settings › App.", AppUpdates.Format(version), code),
             File.Exists(log)
-                ? [new NoticeAction(Tr("Show Setup's log"), () =>
+                ? (NoticeAction[])[new NoticeAction(Tr("Show Setup's log"), () =>
                     {
                         Process.Start(new ProcessStartInfo(log) { UseShellExecute = true });
                         return Task.CompletedTask;

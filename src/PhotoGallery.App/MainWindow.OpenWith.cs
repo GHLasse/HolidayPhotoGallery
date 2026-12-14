@@ -77,7 +77,7 @@ public sealed partial class MainWindow
     private async void ViewerFavouriteApp_Click(object sender, RoutedEventArgs e)
     {
         if (FavouriteFor(sender) is { } app && await FinishEditForOtherAppAsync() && ViewerItem is { } photo)
-            await EditInAsync(app, [photo]);
+            await EditInAsync(app, (PhotoItemViewModel[])[photo]);
     }
 
     private FavouriteApp? FavouriteFor(object sender) =>

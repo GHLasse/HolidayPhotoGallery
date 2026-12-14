@@ -666,7 +666,7 @@ public sealed partial class MainWindow
             Text = Tr("Ignore quality hints for this photo"),
             Icon = new FontIcon { Glyph = "\uE7BA" },
         };
-        ignore.Click += async (_, _) => await ViewModel.IgnoreQualityHintsAsync([item]);
+        ignore.Click += async (_, _) => await ViewModel.IgnoreQualityHintsAsync((PhotoItemViewModel[])[item]);
         var menu = new MenuFlyout();
         menu.Items.Add(ignore);
         menu.ShowAt(button);
@@ -675,7 +675,7 @@ public sealed partial class MainWindow
     private async void TileFlag_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.DataContext is PhotoItemViewModel item)
-            await ViewModel.ToggleFlagAsync([item]);
+            await ViewModel.ToggleFlagAsync((PhotoItemViewModel[])[item]);
     }
 
     // A click on the one selected photo deselects it, so the info pane can go away again (Esc does too).

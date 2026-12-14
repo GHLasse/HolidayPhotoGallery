@@ -65,7 +65,7 @@ public sealed partial class MainViewModel
             return;
 
         var what = string.Join(", ", released.Select(n => n + " model")
-                                             .Concat(forgotten > 0 ? [$"{forgotten:N0} thumbnails off screen"] : []));
+                                             .Concat(forgotten > 0 ? (string[])[$"{forgotten:N0} thumbnails off screen"] : []));
         var before = MemoryUse.Now();
         ThreadPool.QueueUserWorkItem(_ =>
         {

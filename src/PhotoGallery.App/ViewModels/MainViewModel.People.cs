@@ -126,7 +126,7 @@ public sealed partial class MainViewModel
         foreach (var p in People)
             p.IsSelected = ReferenceEquals(p, person);
         _isUpdatingPeople = false;
-        SelectedPeople = [person.Tag];
+        SelectedPeople = (string[])[person.Tag];
     }
 
     public void ClearPeopleFilter()
@@ -418,10 +418,10 @@ public sealed partial class MainViewModel
     {
         var query = new PhotoQuery { Folder = SelectedFolder?.FullPath, NotFaceScanned = true };
         var photos = await Task.Run(() => _index.Search(query));
-        return [.. photos.Select(NewPhotoItem)];
+        return (PhotoItemViewModel[])[.. photos.Select(NewPhotoItem)];
     }
 
-    public Task<bool> IsFaceScannedAsync(string path) => Task.Run(() => _index.GetFaceScanned([path]).Count > 0);
+    public Task<bool> IsFaceScannedAsync(string path) => Task.Run(() => _index.GetFaceScanned((string[])[path]).Count > 0);
 
     /// <summary>
     /// Who an unnamed face probably is, from the faces already named, preferring the people tagged on the
@@ -438,7 +438,7 @@ public sealed partial class MainViewModel
     {
         var matcher = await GetMatcherAsync();
         var hints = await HintsAsync(face, taggedWithoutFace);
-        return [.. matcher.Rank(face.Embedding, face.Rejected, hints, count).Select(s => s.Name)];
+        return (string[])[.. matcher.Rank(face.Embedding, face.Rejected, hints, count).Select(s => s.Name)];
     }
 
     private async Task<SuggestionHints> HintsAsync(FoundFace face, IReadOnlyCollection<string> taggedWithoutFace)
@@ -499,7 +499,7 @@ public sealed partial class MainViewModel
     /// to search when typing who a face is. Each name box asks once, as it first gets the focus.
     /// </summary>
     public Task<IReadOnlyList<string>> AllPeopleNamesAsync() =>
-        Task.Run(() => (IReadOnlyList<string>)[.. _index.GetPeopleCounts().Select(p => p.Name)]);
+        Task.Run(() => (IReadOnlyList<string>)(string[])[.. _index.GetPeopleCounts().Select(p => p.Name)]);
 
     /// <summary>
     /// The unnamed faces of the library in groups that look like the same person, biggest group first,
@@ -581,7 +581,7 @@ public sealed partial class MainViewModel
 
     /// <summary>Takes the name off a face, in the file too.</summary>
     public Task<int> UnnameFaceAsync(FoundFace face) =>
-        ChangePeopleAsync([face], (people, f) => FaceLinks.Unname(people, f.Box),
+        ChangePeopleAsync((FoundFace[])[face], (people, f) => FaceLinks.Unname(people, f.Box),
             (n, total) => ProgressLabel.Of(Tr("Removing the name"), n, total));
 
     /// <summary>Removes a person named in the file of a photo, e.g. one tagged without a found face.</summary>
@@ -622,7 +622,7 @@ public sealed partial class MainViewModel
         List<string> failures;
         try
         {
-            (changed, failures) = await ChangePeopleInFilesAsync([.. named.Select(i => i.Path)],
+            (changed, failures) = await ChangePeopleInFilesAsync((string[])[.. named.Select(i => i.Path)],
                 (_, people) => people.Any(p => string.Equals(p.Name, name, StringComparison.CurrentCultureIgnoreCase))
                     ? people.Where(p => !string.Equals(p.Name, name, StringComparison.CurrentCultureIgnoreCase)).ToList()
                     : null,
@@ -687,7 +687,7 @@ public sealed partial class MainViewModel
         try
         {
             // The file is the source of truth, so its people are read fresh before changing them.
-            (changed, failures) = await ChangePeopleInFilesAsync([.. photos.Keys], (path, people) =>
+            (changed, failures) = await ChangePeopleInFilesAsync((string[])[.. photos.Keys], (path, people) =>
             {
                 foreach (var face in photos[path])
                     people = change(people, face);
@@ -720,10 +720,10 @@ public sealed partial class MainViewModel
         List<string> failures;
         try
         {
-            (changed, failures) = await ChangePeopleInFilesAsync([.. items.Select(i => i.Path)],
+            (changed, failures) = await ChangePeopleInFilesAsync((string[])[.. items.Select(i => i.Path)],
                 (_, people) => people.Any(p => p.Name.Equals(name, StringComparison.CurrentCultureIgnoreCase))
                     ? null
-                    : [.. people, new PersonTag(name, new FaceBox(0, 0, 1, 1))],
+                    : (PersonTag[])[.. people, new PersonTag(name, new FaceBox(0, 0, 1, 1))],
                 (n, total) => ProgressLabel.Of(Tr("Adding {0}", name), n, total));
         }
         finally
@@ -774,7 +774,7 @@ public sealed partial class MainViewModel
     }
 
     /// <summary>Brings hidden faces back, so they are grouped and suggested again.</summary>
-    public Task UnhideFacesAsync(IEnumerable<FoundFace> faces) => SetIgnoredAsync([.. faces.Select(f => f.Id)], false);
+    public Task UnhideFacesAsync(IEnumerable<FoundFace> faces) => SetIgnoredAsync((long[])[.. faces.Select(f => f.Id)], false);
 
     /// <summary>The faces hidden as not worth naming, newest found first.</summary>
     public Task<IReadOnlyList<FoundFace>> GetHiddenFacesAsync() => Task.Run(() => _index.GetHiddenFaces());

@@ -414,7 +414,7 @@ public sealed partial class MainWindow
             var selected = SelectedPhotos;
             var others = selected.Contains(item) ? await ViewModel.BrokenDetailsAmongAsync(selected) : [];
             ViewerProgress.IsActive = true;
-            await ViewModel.MendDetailsAsync([.. (others.Contains(item) ? others : [item, .. others]).Select(p => p.Path)]);
+            await ViewModel.MendDetailsAsync((string[])[.. (others.Contains(item) ? others : [item, .. others]).Select(p => p.Path)]);
             ViewerProgress.IsActive = false;
             await ShowRepairAsync();
             return;

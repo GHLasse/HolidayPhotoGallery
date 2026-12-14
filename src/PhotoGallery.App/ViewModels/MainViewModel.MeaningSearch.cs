@@ -32,7 +32,7 @@ public sealed partial class MainViewModel
 
     /// <summary>The choices for <see cref="AutomaticTagging"/>, as shown in Settings.</summary>
     public static IReadOnlyList<(string Key, string Label)> AutomaticTaggingChoices =>
-    [
+    ((string, string)[])[
         (AutoTagSettings.AutomaticNew, Tr("Only new photos")),
         (AutoTagSettings.AutomaticAll, Tr("New photos and the ones I already have")),
         (AutoTagSettings.AutomaticOff, Tr("No photos, only when I ask")),
@@ -146,7 +146,7 @@ public sealed partial class MainViewModel
                     {
                         if (await TagOneInBackgroundAsync(path))
                             tagged++;
-                        await Task.Run(() => _index.DequeueAutoTag([path], seen: true));
+                        await Task.Run(() => _index.DequeueAutoTag((string[])[path], seen: true));
                     }
                     catch (Exception ex) when (ex is ExifToolException or IOException or UnauthorizedAccessException or
                                                System.Runtime.InteropServices.COMException or ArgumentException)
@@ -155,7 +155,7 @@ public sealed partial class MainViewModel
                         // otherwise be tried first again at every start. Auto-tag in the bar can still tag it.
                         failed.Add(path);
                         App.Trace($"Tagging {path} in the background failed: {ex.Message}");
-                        await Task.Run(() => _index.DequeueAutoTag([path]));
+                        await Task.Run(() => _index.DequeueAutoTag((string[])[path]));
                     }
                 }
                 if (tagged > 0)
@@ -363,7 +363,7 @@ public sealed partial class MainViewModel
         if (!_tagger.IsLoaded)
             StatusText = Tr("Loading the tagging model…");
         using var tagger = await UseTaggerAsync();
-        var vector = (await Task.Run(() => tagger.Model.EmbedTexts([prompt])))[0];
+        var vector = (await Task.Run(() => tagger.Model.EmbedTexts((string[])[prompt])))[0];
         _lastQueryText = prompt;
         _lastQueryVector = vector;
         return vector;

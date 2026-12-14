@@ -101,7 +101,7 @@ public sealed partial class MainViewModel
             {
                 try
                 {
-                    url = (await Task.Run(() => client.FindItemsAsync([records[0].Id]))).Values.FirstOrDefault();
+                    url = (await Task.Run(() => client.FindItemsAsync((string[])[records[0].Id]))).Values.FirstOrDefault();
                 }
                 catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or GooglePhotosException or CloudSignInRequiredException)
                 {
@@ -159,7 +159,7 @@ public sealed partial class MainViewModel
                         {
                             try
                             {
-                                await Task.Run(() => client.RemoveFromAlbumAsync(album.Key, [id]));
+                                await Task.Run(() => client.RemoveFromAlbumAsync(album.Key, (string[])[id]));
                                 takenOut++;
                             }
                             catch (GooglePhotosException ex)
@@ -191,7 +191,7 @@ public sealed partial class MainViewModel
                     ? Tr("Google doesn’t let apps delete photos, so 1 photo is still in your Google Photos library. Delete it there to remove it for good.")
                     : Tr("Google doesn’t let apps delete photos, so {0:N0} photos are still in your Google Photos library. Delete them there to remove them for good.", stillThere.Count);
                 var page = stillThere.Count == 1 ? stillThere.Values.Single() : null;
-                Offer(first + " " + rest, [new NoticeAction(Tr("Open Google Photos"), () =>
+                Offer(first + " " + rest, (NoticeAction[])[new NoticeAction(Tr("Open Google Photos"), () =>
                 {
                     OpenInBrowser(WebLinks.Parse(page) ?? new Uri(GooglePhotosHome));
                     return Task.CompletedTask;

@@ -259,7 +259,7 @@ public sealed partial class MainViewModel
             await CountDuplicatesAsync();
             if (_duplicateCount > before)
                 Offer(Tr("Found {0} in the library.", DuplicatesText),
-                      [new NoticeAction(Tr("Go through them"), () => { ReviewDuplicatesRequested?.Invoke(); return Task.CompletedTask; })]);
+                      (NoticeAction[])[new NoticeAction(Tr("Go through them"), () => { ReviewDuplicatesRequested?.Invoke(); return Task.CompletedTask; })]);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

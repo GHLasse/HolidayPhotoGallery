@@ -68,14 +68,14 @@ public sealed partial class MainWindow : Window
         CompareLayer.RatingChanged += RateInCompareAsync;
         CompareLayer.EditRequested += EditFromCompare;
         CompareLayer.IsStackTop = item => item.IsBestShot && ViewModel.StackOf(item) is { Count: > 1 };
-        CompareLayer.FlagRequested += item => ViewModel.ToggleFlagAsync([item]);
-        CompareLayer.RejectRequested += item => ViewModel.ToggleRejectAsync([item]);
+        CompareLayer.FlagRequested += item => ViewModel.ToggleFlagAsync((PhotoItemViewModel[])[item]);
+        CompareLayer.RejectRequested += item => ViewModel.ToggleRejectAsync((PhotoItemViewModel[])[item]);
         CompareLayer.CloseRequested += CloseCompare;
         CompareLayer.NavigateRequested += CompareNavigate;
         CompareLayer.OpenRequested += OpenFromCompare;
         SlideshowLayer.Ended += Slideshow_Ended;
         CompareLayer.HintFor = ViewModel.QualityHintText;
-        CompareLayer.IgnoreHintRequested += item => ViewModel.IgnoreQualityHintsAsync([item]);
+        CompareLayer.IgnoreHintRequested += item => ViewModel.IgnoreQualityHintsAsync((PhotoItemViewModel[])[item]);
         CompareLayer.GroupStepRequested += step => _ = StepShotGroupAsync(step);
         CompareLayer.MenuItemsFor = StackMenuItems;
 
@@ -568,13 +568,13 @@ public sealed partial class MainWindow : Window
             else if (e.Key == VirtualKey.P)
             {
                 e.Handled = true;
-                await ViewModel.ToggleFlagAsync([item]);
+                await ViewModel.ToggleFlagAsync((PhotoItemViewModel[])[item]);
                 AfterMarkInViewer();
             }
             else if (e.Key == VirtualKey.X)
             {
                 e.Handled = true;
-                await ViewModel.ToggleRejectAsync([item]);
+                await ViewModel.ToggleRejectAsync((PhotoItemViewModel[])[item]);
                 AfterMarkInViewer();
             }
             else if (e.Key == VirtualKey.G)
@@ -1329,7 +1329,7 @@ public sealed partial class MainWindow : Window
     private void MapPhotoShown(string path)
     {
         if (Path.GetDirectoryName(path) is { } folder)
-            Reveal(folder, [path]);
+            Reveal(folder, (string[])[path]);
     }
 
     private void MapPhotoClicked(string path, bool addToSelection)
@@ -1464,7 +1464,7 @@ public sealed partial class MainWindow : Window
             return;
         var item = ViewModel.Photos[next];
         PhotoGrid.SelectedItem = item;
-        CompareLayer.Show([item]);
+        CompareLayer.Show((PhotoItemViewModel[])[item]);
     }
 
     // ---- Shift dates ----
@@ -1857,7 +1857,7 @@ public sealed partial class MainWindow : Window
         // A playing video holds its file open, so it is let go before the turn is saved, then played again.
         if (item.IsVideo)
             StopVideo();
-        await ViewModel.RotateAsync([item], clockwise);
+        await ViewModel.RotateAsync((PhotoItemViewModel[])[item], clockwise);
         await ShowViewerImageAsync();
     }
 
