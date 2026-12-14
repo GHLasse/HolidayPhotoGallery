@@ -9,10 +9,10 @@ using PhotoGallery.Core.Library;
 namespace PhotoGallery.App.Controls;
 
 /// <summary>
-/// Draws the ambient slideshow moves (DS-2: the light table and the page-turn flight) in a WebView2 that sits behind
-/// the slideshow's two picture layers and is lifted in front of them while a move runs. The page
+/// Draws the ambient slideshow moves (DS-2: the light table and the page-turn flight) in a WebView2 that sits in front
+/// of the slideshow's two picture layers, transparent and empty between moves. The page
 /// (Assets/ambient/ambient.html) is told which photos to use, shows the outgoing photo exactly as it rests on screen
-/// ("ready"), then moves when told to ("done" when it has settled on the new photo, full screen). Photos reach the page
+/// ("ready"), then moves when told to ("settled" when it has settled on the new photo, full screen). Photos reach the page
 /// as JPEG copies in a temporary folder (deleted again when the show ends); nothing goes to the network.
 /// </summary>
 internal sealed class AmbientStage(WebView2 web)
@@ -75,7 +75,7 @@ internal sealed class AmbientStage(WebView2 web)
                 case "ready":
                     _ready?.TrySetResult(true);
                     break;
-                case "done":
+                case "settled":
                     _done?.TrySetResult(true);
                     break;
                 case "error":
@@ -174,7 +174,21 @@ internal sealed class AmbientStage(WebView2 web)
     /// <summary>Stops waiting for the move now (a key was pressed during it).</summary>
     public void Stop() => _done?.TrySetResult(false);
 
-    /// <summary>Empties the page again.</summary>
+    /// <summary>The app shows the new photo itself now: the page dissolves away over it and empties.</summary>
+    public async void Finish()
+    {
+        try
+        {
+            if (IsReady)
+                await web.CoreWebView2.ExecuteScriptAsync("A.finish()");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            App.Trace("ambient finish: " + ex.Message);
+        }
+    }
+
+    /// <summary>Empties the page at once.</summary>
     public async void Clear()
     {
         try
