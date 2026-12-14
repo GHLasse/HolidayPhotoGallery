@@ -75,8 +75,8 @@ public sealed partial class MainWindow
             fin = Hex(g.Land),
             ribbon = Hex(g.Bright),
             bright = Hex(g.Bright),
-            space0 = Hex(g.Sea),
-            space1 = Hex(g.Sea),
+            space0 = "#000000",
+            space1 = "#000000",
             acc = Hex(g.Land),
         };
     }

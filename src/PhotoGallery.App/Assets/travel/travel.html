@@ -143,7 +143,7 @@ function buildRoute() {
 // ---- The map ---------------------------------------------------------------------------------------------------
 // Colours: the app passes its theme (?theme=<json> or prepare()); these are the standalone defaults.
 const DEFAULT_THEME = { ocean: "#195BA3", land: "#24BFA9", edge: "#0B2538", arc: "#FF6B4A", bead: "#FFD166", pinFrom: "#FF6B4A", pinTo: "#22B8A8",
-                        fin: "#24BFA9", ribbon: "#FFD166", bright: "#FFF4E6", space0: "#195BA3", space1: "#195BA3", acc: "#FF6B4A" };
+                        fin: "#24BFA9", ribbon: "#FFD166", bright: "#FFF4E6", space0: "#000000", space1: "#000000", acc: "#FF6B4A" };
 let TH = { ...DEFAULT_THEME };
 try { Object.assign(TH, JSON.parse(q.get("theme") || "{}")); } catch { /* the defaults stay */ }
 let OCEAN = TH.ocean, LAND = TH.land, EDGE = TH.edge, ARC = TH.arc, BEAD = TH.bead;
