@@ -61,6 +61,7 @@ public sealed partial class SlideshowPlayer
             stage?.Clear();
             stage?.DeletePhotos();
         }
+        _lineThumbs.Clear();
     }
 
     /// <summary>The move into the slide now current, or the plain dissolve between videos and after a step back.</summary>
@@ -68,13 +69,33 @@ public sealed partial class SlideshowPlayer
     {
         if (_planner is null || _prev is not { } from)
             return SlideTransitions.Between(_animations);
-        var transition = _planner.Choose(from, session.Current, session.Index > _prevIndex, _animations);
+        var transition = _planner.Choose(from, session.Current, session.Index > _prevIndex, _animations, NeighboursOf(session));
         App.Trace($"ambient choice: {transition.Key} (taken {from.Taken:yyyy-MM-dd HH:mm} -> {session.Current.Taken:yyyy-MM-dd HH:mm})");
         session.Hold(AmbientPlanner.ExtraHold(transition, session.PhotoTime));
         return transition;
     }
 
-    private static bool IsAmbientMove(ISlideTransition transition) => transition is LightTableTransition or PageTurnTransition or TravelTransition or TripTransition;
+    // The light table and the washing line are drawn natively (ShowCurrentAsync takes them before this is asked); the others by a page.
+    private static bool IsAmbientMove(ISlideTransition transition) => transition is LightTableTransition or PageTurnTransition or WashingLineTransition or TravelTransition or TripTransition;
+
+    /// <summary>Up to three photos (no videos) before the slide moved from and after the one moved to: the washing line hangs them too.</summary>
+    private AmbientPlanner.Neighbours NeighboursOf(SlideshowSession session)
+    {
+        var slides = session.Slides;
+        var before = new List<Slide>();
+        for (var i = _prevIndex - 1; i >= 0 && before.Count < WashingLineTransition.Beyond; i--)
+        {
+            if (!slides[i].IsVideo)
+                before.Insert(0, slides[i]);
+        }
+        var after = new List<Slide>();
+        for (var i = session.Index + 1; i < slides.Count && after.Count < WashingLineTransition.Beyond; i++)
+        {
+            if (!slides[i].IsVideo)
+                after.Add(slides[i]);
+        }
+        return new AmbientPlanner.Neighbours(before, after);
+    }
 
     private AmbientStage? StageFor(ISlideTransition transition) => transition switch
     {

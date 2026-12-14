@@ -4,14 +4,29 @@ namespace PhotoGallery.Core.Tests;
 
 public sealed class AmbientTransitionTests
 {
+    /// <summary>A random source that gives the numbers it was handed, one after another (0 = the first of the options).</summary>
+    private sealed class Picks(params int[] values) : Random
+    {
+        private int _next;
+
+        public override int Next(int maxValue) => Math.Min(values[_next++ % values.Length], maxValue - 1);
+    }
+
+    private static WashingLineTransition Line(int skipped = 0, int before = 2, int after = 2)
+    {
+        var prints = Enumerable.Range(0, before + 2 + skipped + after).Select(i => new Slide($"p{i}.jpg", false)).ToList();
+        return new WashingLineTransition(prints, before, before + 1 + skipped);
+    }
+
     private static Slide Day(int day) => new($"d{day}.jpg", false, new DateTime(2024, 7, day, 12, 0, 0));
 
     [Theory]
     [InlineData(typeof(LightTableTransition))]
     [InlineData(typeof(PageTurnTransition))]
+    [InlineData(typeof(WashingLineTransition))]
     public void MovesStartOnTheOutgoingPhotoAndEndExactlyFullScreen(Type type)
     {
-        var move = (ISlideTransition)Activator.CreateInstance(type)!;
+        var move = type == typeof(WashingLineTransition) ? Line() : (ISlideTransition)Activator.CreateInstance(type)!;
         var start = move.At(0);
         var end = move.At(1);
         Assert.Equal(1, start.Outgoing.Opacity);
@@ -38,11 +53,11 @@ public sealed class AmbientTransitionTests
     [Fact]
     public void PlannerUsesLightTableAndAFlightForANewDayAtMostEveryThirdMove()
     {
-        var planner = new AmbientPlanner();
+        var planner = new AmbientPlanner(random: new Picks(0));
         var keys = new List<string>();
         for (var day = 1; day < 8; day++)
             keys.Add(planner.Choose(Day(day), Day(day + 1), true, true).Key);
-        Assert.Equal(["page-turn", "light-table", "light-table", "page-turn", "light-table", "light-table", "page-turn"], keys);
+        Assert.Equal(["page-turn", "light-table", "light-table", "washing-line", "light-table", "light-table", "page-turn"], keys);
     }
 
     [Fact]
@@ -102,7 +117,7 @@ public sealed class AmbientTransitionTests
         // Places a few kilometres to a hundred apart are a short trip (a car), the same spot is no trip: a new day gets the page turn.
         Assert.False(AmbientPlanner.IsFar(amsterdam, utrecht));
         Assert.Equal("trip-car", new AmbientPlanner().Choose(amsterdam, At("Utrecht", 52.09, 5.12, 3), true, true).Key);
-        Assert.Equal("page-turn", new AmbientPlanner().Choose(amsterdam, At("Amsterdam centre", 52.371, 4.901, 3), true, true).Key);
+        Assert.Equal("page-turn", new AmbientPlanner(random: new Picks(0)).Choose(amsterdam, At("Amsterdam centre", 52.371, 4.901, 3), true, true).Key);
     }
 
     [Fact]
@@ -160,5 +175,124 @@ public sealed class AmbientTransitionTests
         var planner = new AmbientPlanner(land);
         Assert.IsType<TripTransition>(planner.Choose(At(sea), At(seaTo), true, true));
         Assert.IsType<LightTableTransition>(planner.Choose(At(drive), At(driveTo), true, true));   // two calm moves between trips
+    }
+
+    [Fact]
+    public void WashingLineLastsThreeSecondsOrLongerWhenPhotosHangBetween()
+    {
+        Assert.Equal(TimeSpan.FromSeconds(3), Line().Duration);
+        Assert.Equal(TimeSpan.FromSeconds(3.8), Line(skipped: 3).Duration);
+        Assert.False(Line().SkipsAhead);
+        Assert.True(Line(skipped: 1).SkipsAhead);
+    }
+
+    [Theory]
+    [InlineData(0, 1.5, 1.5)]
+    [InlineData(0, 0.75, 1.5)]
+    [InlineData(3, 1.5, 0.67)]
+    [InlineData(2, 2.0, 2.0)]
+    public void WashingLineEndsOnTheNextPhotoWithNothingLeftOverAndNoSwayAtEitherEnd(int skipped, double aspectA, double aspectB)
+    {
+        var move = Line(skipped);
+        var aspects = Enumerable.Repeat(1.5, move.Prints.Count).ToArray();
+        aspects[move.From] = aspectA;
+        aspects[move.To] = aspectB;
+        move.Fit(aspects, 16.0 / 9);
+        Assert.Equal(0, move.Angle(move.From, 0), 12);
+        Assert.Equal(0, move.Angle(move.To, 1), 12);
+        // Just before the end the incoming photo is as good as full screen and in place.
+        var near = move.At(0.9999).Incoming;
+        Assert.Equal(1, near.Scale, 3);
+        Assert.Equal(0, near.OffsetX, 3);
+        Assert.Equal(0, near.OffsetY, 3);
+        var startCamera = move.Camera(0);
+        Assert.Equal(move.Layout[move.From].X, startCamera.X, 12);
+        Assert.Equal(move.Layout[move.From].CentreY, startCamera.Y, 12);
+        var endCamera = move.Camera(1);
+        Assert.Equal(move.Layout[move.To].X, endCamera.X, 12);
+        Assert.Equal(move.Layout[move.To].CentreY, endCamera.Y, 12);
+        Assert.Equal(0, WashingLineTransition.Props(0), 12);
+        Assert.Equal(0, WashingLineTransition.Props(1), 12);
+    }
+
+    [Fact]
+    public void WashingLinePullsBackWithoutOvershootAndShowsThePrintAt58PercentOfTheScreen()
+    {
+        var move = Line();
+        var zoom = Enumerable.Range(0, 101).Select(i => move.Camera(i / 100.0).Zoom).ToList();
+        Assert.Equal(WashingLineTransition.OverviewZoom, zoom.Min(), 6);
+        Assert.Equal(1.0, zoom.Max(), 6); // the photo at rest is as high as the screen (3:2 on 16:9)
+        Assert.Equal(WashingLineTransition.OverviewZoom, move.Camera(0.5).Zoom, 6);
+        Assert.Equal(WashingLineTransition.SkipOverviewZoom, Line(skipped: 2).Camera(0.5).Zoom, 6);
+        // Never pulled back past the overview nor in past the fitted photo: the glide stays at the overview size.
+        Assert.All(Enumerable.Range(33, 38), i => Assert.Equal(WashingLineTransition.OverviewZoom, move.Camera(i / 100.0).Zoom, 6));
+    }
+
+    [Fact]
+    public void WashingLinePrintsHangInOrderWithAGapAndTheCameraGlidesFromOneToTheOther()
+    {
+        var move = Line(skipped: 2);
+        var x = move.Layout.Select(p => p.X).ToList();
+        Assert.Equal(x.Order().ToList(), x);
+        for (var i = 1; i < move.Layout.Count; i++)
+            Assert.Equal(WashingLineTransition.Gap, move.Layout[i].X - move.Layout[i].HalfWidth - (move.Layout[i - 1].X + move.Layout[i - 1].HalfWidth), 9);
+        var a = move.Camera(0.17);
+        var b = move.Camera(0.80);
+        Assert.Equal(move.Layout[move.From].X, a.X, 9);
+        Assert.Equal(move.Layout[move.To].X, b.X, 9);
+        // The two layers are on screen at the start (outgoing) and the end (incoming), and far apart mid-way.
+        Assert.True(move.At(0.5).Outgoing.OffsetX < move.At(0.5).Incoming.OffsetX);
+    }
+
+    [Fact]
+    public void WashingLinePlannerPicksFromThePoolAtRandomButNeverTheSameTwice()
+    {
+        // Picks: 1 = second option. First pool is both moves.
+        var planner = new AmbientPlanner(random: new Picks(1, 0, 0, 1));
+        var keys = new List<string>();
+        for (var day = 1; day < 12; day++)
+        {
+            if (planner.Choose(Day(day), Day(day + 1), true, true) is { Key: not "light-table" } move)
+                keys.Add(move.Key);
+        }
+        Assert.Equal(["washing-line", "page-turn", "washing-line"], keys.Take(3));
+        for (var i = 1; i < keys.Count; i++)
+            Assert.NotEqual(keys[i - 1], keys[i]);
+    }
+
+    [Fact]
+    public void WashingLinePlannerHangsTheSkippedPhotosAndTheNeighboursOnTheLine()
+    {
+        var planner = new AmbientPlanner(random: new Picks(1));
+        var skipped = new[] { new Slide("s1.jpg", false), new Slide("s2.jpg", false) };
+        var to = new Slide("b.jpg", false, new DateTime(2024, 7, 9), Skipped: skipped);
+        var around = new AmbientPlanner.Neighbours(
+            Enumerable.Range(0, 5).Select(i => new Slide($"before{i}.jpg", false)).ToList(),
+            Enumerable.Range(0, 5).Select(i => new Slide($"after{i}.jpg", false)).ToList());
+        var move = Assert.IsType<WashingLineTransition>(planner.Choose(Day(1), to, true, true, around));
+        Assert.Equal(["before2.jpg", "before3.jpg", "before4.jpg", "d1.jpg", "s1.jpg", "s2.jpg", "b.jpg", "after0.jpg", "after1.jpg", "after2.jpg"], move.Prints.Select(p => p.Path));
+        Assert.Equal("d1.jpg", move.Prints[move.From].Path);
+        Assert.Equal("b.jpg", move.Prints[move.To].Path);
+        Assert.True(move.SkipsAhead);
+    }
+
+    [Fact]
+    public void WashingLineGetsExtraRestTime()
+    {
+        Assert.Equal(TimeSpan.Zero, AmbientPlanner.ExtraHold(Line(), TimeSpan.FromSeconds(5.5)));
+        Assert.Equal(TimeSpan.FromMilliseconds(300), AmbientPlanner.ExtraHold(Line(skipped: 2), TimeSpan.FromSeconds(6)));
+        Assert.Equal(TimeSpan.FromMilliseconds(1300), AmbientPlanner.ExtraHold(Line(skipped: 2), TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public void SamplerKeepsAFewLeftOutPhotosOnEachSlide()
+    {
+        var all = Enumerable.Range(0, 400).Select(i => new Slide($"{i}.jpg", false)).ToList();
+        var (slides, _) = SlideSampler.Sample(all, 20, 0, new Random(1));
+        Assert.Null(slides[0].Skipped);
+        Assert.All(slides.Skip(1), s => Assert.InRange(s.Skipped!.Count, 1, SlideSampler.MaxSkippedShown));
+        var order = slides.Select(s => int.Parse(s.Path[..^4])).ToList();
+        for (var i = 1; i < slides.Count; i++)
+            Assert.All(slides[i].Skipped!, s => Assert.InRange(int.Parse(s.Path[..^4]), order[i - 1] + 1, order[i] - 1));
     }
 }
