@@ -170,6 +170,7 @@ It builds on the work of others (Settings › Info lists the same):
 | [CommunityToolkit.Mvvm](https://github.com/CommunityToolkit/dotnet) | Linking the windows to the data | MIT |
 | [Microsoft.Data.Sqlite](https://github.com/dotnet/efcore), [SQLite](https://www.sqlite.org) | The search index | MIT, public domain |
 | [SkiaSharp](https://github.com/mono/SkiaSharp), Skia, libwebp | Turning WebP pictures | MIT, BSD 3-Clause |
+| [ATL .NET](https://github.com/Zeugma440/atldotnet) (Audio Tools Library) | Reads the details of your music files | MIT |
 | [ONNX Runtime](https://onnxruntime.ai) with DirectML | Running the AI models | MIT |
 | [Microsoft.ML.Tokenizers](https://github.com/dotnet/machinelearning) | Text input for tagging | MIT |
 | [SigLIP 2](https://huggingface.co/google/siglip2-base-patch16-224) by Google ([ONNX version](https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX)) | Automatic tagging | Apache 2.0 |
