@@ -29,8 +29,10 @@ public sealed class LightTableTransition : ISlideTransition
         var outgoing = new LayerFrame(t < 0.62 ? 1 : 0, outScale, -1.18 * glide);
         // The incoming print waits to the right at print size, slides in, then grows to full screen.
         var inScale = PrintScale + (1 - PrintScale) * settle;
+        // Until then it waits unseen at its starting place right of the screen (not hidden at the centre: the GPU animation's
+        // straight lines between the sampled frames would then slide it across the screen as it appears).
         var incoming = t < 0.32
-            ? LayerFrame.Hidden
+            ? new LayerFrame(0, PrintScale, 1.18)
             : new LayerFrame(1, inScale, 1.18 * (1 - glide) * (1 - settle));
         return new TransitionFrame(outgoing, incoming);
     }
