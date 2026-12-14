@@ -61,6 +61,11 @@
                 </Button>
                 <TextBlock x:Name="CountText" VerticalAlignment="Center" Margin="8,0" MinWidth="64" TextAlignment="Center"
                            Foreground="White" />
+                <Button x:Name="MuteButton" IsTabStop="False" Click="Mute_Click" Background="Transparent" BorderThickness="0" Visibility="Collapsed"
+                        ToolTipService.ToolTip="{local:Loc Text='Mute or play the music (M)'}"
+                        AutomationProperties.Name="{local:Loc Text='Mute or play the music'}">
+                    <FontIcon x:Name="MuteIcon" Glyph="&#xE767;" FontSize="16" />
+                </Button>
                 <Button x:Name="CloseButton" IsTabStop="False" Click="Close_Click" Background="Transparent" BorderThickness="0"
                         ToolTipService.ToolTip="{local:Loc Text='End the slideshow (Esc)'}"
                         AutomationProperties.Name="{local:Loc Text='End the slideshow'}">

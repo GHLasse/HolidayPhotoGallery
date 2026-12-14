@@ -192,9 +192,26 @@ It builds on the work of others (Settings › Info lists the same):
 | [Nominatim](https://nominatim.org) | Place names and positions | GPL 2.0 (service), ODbL (data) |
 | [Open-Meteo](https://open-meteo.com) | The ground’s height for a position | CC BY 4.0 |
 | [Unicode CLDR](https://cldr.unicode.org) | Country names in many languages | Unicode License v3 |
+| [FreePD](https://freepd.com) composers, [Musopen](https://musopen.org) | Built-in slideshow music in the public domain (list below) | CC0 1.0, public domain |
+| [Google Lyria](https://aistudio.google.com) | Built-in slideshow music made with an AI music model (list below) | Generated with Google AI Studio |
 | [Inno Setup](https://jrsoftware.org/isinfo.php) by Jordan Russell | The installer | Inno Setup License |
 
 The AI models are downloaded from their makers on first use and are not part of this repository.
+
+### Slideshow music
+
+The slideshow plays built-in songs (`src/PhotoGallery.App/Assets/music/`, described in `tracks.json`), chosen from where the photos were taken and their tags. They are 26 instrumental songs generated with Google's Lyria 3.5 in Google AI Studio (AI-generated, with an inaudible SynthID watermark; the generated songs may be used commercially) and these public-domain songs (shortened or converted to 128 kbps MP3):
+
+| Song | By | Licence |
+|---|---|---|
+| Wisdom in the Sun, Adding the Sun, Infinite Wonder | Kevin MacLeod, via [FreePD](https://freepd.com) | CC0 1.0 |
+| River Meditation | Jason Shaw, via FreePD | CC0 1.0 |
+| Pond | Rafael Krux, via FreePD | CC0 1.0 |
+| Champ de tournesol | Komiku, via FreePD | CC0 1.0 |
+| Trip Up North | Bryan Teoh, via FreePD | CC0 1.0 |
+| Piano Concerto No. 2, II. Adagio sostenuto (first five minutes) | Sergei Rachmaninoff, recording from [Musopen](https://musopen.org) on Wikimedia Commons | Public domain |
+
+Two more FreePD songs (Heroic Adventure by Rafael Krux, Night in Venice by Kevin MacLeod) are listed in `tracks.json` as `pending` and are neither shipped nor played until the choice is confirmed. Settings › Info lists the same.
 
 ## Licence
 

@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
 using PhotoGallery.App.ViewModels;
+using PhotoGallery.Core.Music;
 using PhotoGallery.Core.Updates;
 using static PhotoGallery.Core.Localization.Strings;
 
@@ -47,6 +48,8 @@ public sealed partial class MainWindow
         ("Nominatim", Tr("Place names for a position, and positions for a place name"), "GPL 2.0, ODbL", "https://nominatim.org"),
         ("Open-Meteo", Tr("The ground’s height for a position"), "CC BY 4.0", "https://open-meteo.com"),
         ("Unicode CLDR", Tr("Country names in many languages"), "Unicode License v3", "https://cldr.unicode.org"),
+        ("FreePD composers, Musopen", Tr("Built-in slideshow music in the public domain (details under Music below)"), "CC0 1.0, public domain", "https://freepd.com"),
+        ("Google Lyria", Tr("Built-in slideshow music made with an AI music model (details under Music below)"), "Generated with Google AI Studio", "https://aistudio.google.com"),
         ("Inno Setup by Jordan Russell", Tr("The installer"), "Inno Setup License", "https://jrsoftware.org/isinfo.php"),
     ];
 
@@ -123,6 +126,37 @@ public sealed partial class MainWindow
                     new HyperlinkButton { Content = title, NavigateUri = new Uri(url), Padding = new Thickness(0) },
                     new TextBlock { Text = use, TextWrapping = TextWrapping.Wrap },
                     new TextBlock { Text = Tr("Licence: {0}", licence), Foreground = secondary, TextWrapping = TextWrapping.Wrap },
+                },
+            });
+        }
+        page.Children.Add(new TextBlock { Text = Tr("Music"), Style = heading, Margin = new Thickness(0, 12, 0, 0) });
+        page.Children.Add(new TextBlock
+        {
+            Text = Tr("The slideshow’s built-in music: songs made with Google’s Lyria music model (AI-generated, with an inaudible watermark) and public-domain songs."),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        var songs = ViewModel.MusicSource.Tracks.Where(t => t.IsBuiltIn).ToList();
+        var lyriaCount = songs.Count(t => t.Source == MusicSources.Lyria && !t.Pending && ViewModel.MusicSource.PathOf(t) is not null);
+        page.Children.Add(new TextBlock
+        {
+            Text = Tr("{0} songs generated with Google Lyria, free to use in this app.", lyriaCount),
+            Foreground = secondary,
+            TextWrapping = TextWrapping.Wrap,
+        });
+        foreach (var song in songs.Where(t => t.Source == MusicSources.PublicDomain))
+        {
+            page.Children.Add(new StackPanel
+            {
+                Spacing = 0,
+                Children =
+                {
+                    new TextBlock { Text = $"{song.Title}, {song.Composer}", TextWrapping = TextWrapping.Wrap },
+                    new TextBlock
+                    {
+                        Text = song.Pending ? Tr("Not played: the licence is still being checked.") : Tr("Licence: {0}", song.Licence),
+                        Foreground = secondary,
+                        TextWrapping = TextWrapping.Wrap,
+                    },
                 },
             });
         }

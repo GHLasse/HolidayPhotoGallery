@@ -2216,6 +2216,15 @@ public sealed partial class MainWindow : Window
             OffContent = Tr("Off"),
             IsOn = ViewModel.SlideshowLightTable,
         };
+        // Slideshow music: on or off, how loud, and one song or chosen from the photos.
+        var slideMusic = new ToggleSwitch { Header = Tr("Music"), OnContent = Tr("On"), OffContent = Tr("Off"), IsOn = ViewModel.SlideshowMusic };
+        var musicVolume = new Slider { Header = Tr("Music volume"), Minimum = 10, Maximum = 100, StepFrequency = 5, MinWidth = 320, Value = Math.Clamp(ViewModel.SlideshowMusicVolume, 10, 100) };
+        var musicSongs = ViewModel.PlayableSongs;
+        var musicSong = new ComboBox { Header = Tr("Song"), MinWidth = 320 };
+        musicSong.Items.Add(Tr("Chosen from the photos"));
+        foreach (var song in musicSongs)
+            musicSong.Items.Add($"{song.Theme}: {song.Title}");
+        musicSong.SelectedIndex = Math.Max(0, musicSongs.ToList().FindIndex(t => t.Id == ViewModel.SlideshowMusicTrack) + 1);
         // Discover (DS-1): the fewest stars a highlight needs.
         var discoverRating = new ComboBox { Header = Tr("Highlights need"), MinWidth = 320 };
         discoverRating.Items.Add(Tr("1 star or more"));
@@ -2236,6 +2245,15 @@ public sealed partial class MainWindow : Window
                 slideSeconds,
                 slideRating,
                 slideLightTable,
+                slideMusic,
+                musicSong,
+                musicVolume,
+                new TextBlock
+                {
+                    Text = Tr("The music is chosen from where the photos were taken and their tags: a wedding, a party, snow, a beach, or the country you travelled in. Pick a song to play it every time. Videos play with their own sound, and the music waits."),
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
+                },
                 new TextBlock
                 {
                     Text = Tr("Photos lift onto a light table and glide to the next one. Now and then the camera flies over an open album to a new day, or a plane flies to the next place when two photos were taken far apart. With Windows animations off, photos just fade."),
@@ -2630,6 +2648,7 @@ public sealed partial class MainWindow : Window
             ViewModel.SaveDefaultSort(defaultSort.SelectedIndex);
         ViewModel.SaveAutoAdvance(autoAdvance.IsOn);
         ViewModel.SaveSlideshow(MainViewModel.SlideshowSecondChoices[Math.Max(0, slideSeconds.SelectedIndex)], Math.Max(0, slideRating.SelectedIndex), slideLightTable.IsOn);
+        ViewModel.SaveSlideshowMusic(slideMusic.IsOn, (int)musicVolume.Value, musicSong.SelectedIndex > 0 && musicSong.SelectedIndex <= musicSongs.Count ? musicSongs[musicSong.SelectedIndex - 1].Id : null);
         ViewModel.SaveDiscoverMinRating(Math.Max(0, discoverRating.SelectedIndex) + 1);
         ViewModel.SaveDiscoverPlayCount(SlideSampler.CountChoices[Math.Max(0, discoverCount.SelectedIndex)]);
         if (_workspace == Workspace.Discover)

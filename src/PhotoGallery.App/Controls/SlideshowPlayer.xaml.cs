@@ -95,7 +95,8 @@ public sealed partial class SlideshowPlayer : UserControl
     /// Starts a show of <paramref name="slides"/>; the window should already be full screen.
     /// <paramref name="animations"/> is Windows' "Animation effects": off, slides change without fading.
     /// </summary>
-    public void Play(IReadOnlyList<Slide> slides, TimeSpan photoTime, bool animations, int startAt = 0, bool ambient = false)
+    public void Play(IReadOnlyList<Slide> slides, TimeSpan photoTime, bool animations, int startAt = 0, bool ambient = false,
+                     SlideshowMusic? music = null)
     {
         if (slides.Count == 0)
             return;
@@ -103,6 +104,7 @@ public sealed partial class SlideshowPlayer : UserControl
         _session = new SlideshowSession(slides, photoTime, startAt);
         _animations = animations;
         StartAmbient(ambient, animations, slides);
+        StartMusic(music, slides[Math.Clamp(startAt, 0, slides.Count - 1)].IsVideo);
         ControlBar.OpacityTransition = animations ? new ScalarTransition { Duration = TimeSpan.FromMilliseconds(250) } : null;
         UpdatePauseButton();
         Visibility = Visibility.Visible;
@@ -134,6 +136,7 @@ public sealed partial class SlideshowPlayer : UserControl
         {
             case SlideStep.Moved:
                 UpdateCount();
+                _music?.SetDucked(_session?.Current.IsVideo ?? false);
                 _ = ShowCurrentAsync(_session is { } moved ? ChooseTransition(moved) : SlideTransitions.Between(_animations));
                 break;
             case SlideStep.Finished:
@@ -422,6 +425,8 @@ public sealed partial class SlideshowPlayer : UserControl
         var last = _session?.Current.Path;
         _ticker.Stop();
         ShowBar(false);
+        _music?.Release(); // fades out while the picture does
+        _music = null;
         var closing = SlideTransitions.Closing(_animations);
         if (_front is { } front && closing.Duration > TimeSpan.Zero)
         {
@@ -441,6 +446,9 @@ public sealed partial class SlideshowPlayer : UserControl
     {
         FinishTransition();
         StopAmbient();
+        _music?.Release();
+        _music = null;
+        MuteButton.Visibility = Visibility.Collapsed;
         _ticker.Stop();
         _barHider.Stop();
         ClearLayer(_a);
@@ -475,6 +483,7 @@ public sealed partial class SlideshowPlayer : UserControl
         if (_session is not { } session)
             return;
         session.TogglePause();
+        _music?.SetPaused(session.IsPaused);
         if (_front is { } front && session.Current.IsVideo && front.Player.Source is not null)
         {
             if (session.IsPaused)
@@ -543,12 +552,45 @@ public sealed partial class SlideshowPlayer : UserControl
 
     private void Close_Click(object sender, RoutedEventArgs e) => End();
 
+    // ---- Music ----
+
+    private SlideshowMusic? _music;
+
+    private void StartMusic(SlideshowMusic? music, bool firstIsVideo)
+    {
+        _music = music;
+        MuteButton.Visibility = music is null ? Visibility.Collapsed : Visibility.Visible;
+        if (music is null)
+            return;
+        music.MutedChanged += UpdateMuteButton;
+        music.SetDucked(firstIsVideo);
+        UpdateMuteButton();
+        music.Start();
+    }
+
+    private void UpdateMuteButton()
+    {
+        var muted = _music?.IsMuted ?? false;
+        MuteIcon.Glyph = muted ? "\uE74F" : "\uE767";
+        AutomationProperties.SetName(MuteButton, muted ? Tr("Play the music") : Tr("Mute the music"));
+    }
+
+    private void ToggleMute()
+    {
+        if (_music is null)
+            return;
+        _music.ToggleMuted();
+        ShowBar(true);
+    }
+
+    private void Mute_Click(object sender, RoutedEventArgs e) => ToggleMute();
+
     // ---- Keys ----
 
     private static readonly VirtualKey[] Keys =
     [
         VirtualKey.Escape, VirtualKey.Space, VirtualKey.K, VirtualKey.Left, VirtualKey.Right, VirtualKey.PageUp,
-        VirtualKey.PageDown, VirtualKey.A, VirtualKey.D, VirtualKey.Up, VirtualKey.Down,
+        VirtualKey.PageDown, VirtualKey.A, VirtualKey.D, VirtualKey.Up, VirtualKey.Down, VirtualKey.M,
     ];
 
     private void AddKeyAccelerators()
@@ -596,6 +638,9 @@ public sealed partial class SlideshowPlayer : UserControl
         {
             case VirtualKey.Escape:
                 End();
+                break;
+            case VirtualKey.M:
+                ToggleMute();
                 break;
             case VirtualKey.Space or VirtualKey.K:
                 TogglePause();
