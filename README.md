@@ -183,6 +183,7 @@ It builds on the work of others (Settings › Info lists the same):
 | [RestoreFormer++](https://github.com/wzhouxiff/RestoreFormerPlusPlus) by Zhouxia Wang et al. ([ONNX version from FaceFusion](https://github.com/facefusion/facefusion-assets)) | Drawing faces again after Scale up, when chosen in Settings | Apache 2.0 |
 | [NAFNet](https://github.com/megvii-research/NAFNet) by Liangyu Chen et al., Megvii ([ONNX version from OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/main/models/deblurring_nafnet)) | Sharpen with AI (remove blur) in the Edit pane | MIT |
 | [Leaflet](https://leafletjs.com), [MapLibre GL JS](https://maplibre.org) | The map | BSD 2-Clause, BSD 3-Clause |
+| [three.js](https://threejs.org), [Natural Earth](https://www.naturalearthdata.com) | The plane travel animation: the plane and the continents | MIT, public domain |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) | Map data, © OpenStreetMap contributors | ODbL |
 | [OpenFreeMap](https://openfreemap.org) | Map tiles | MIT, ODbL |
 | [Sentinel-2 cloudless](https://s2maps.eu) by EOX IT Services GmbH | Satellite pictures (contains modified Copernicus Sentinel data) | CC BY-NC-SA 4.0 |

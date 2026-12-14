@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Travel animation</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="maplibre-gl.css">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #050b17; font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; color: #fff; user-select: none; }
+  /* Space: a deep blue sky with a few fixed stars (drawn by the page, no picture files). */
+  #space { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #map { position: absolute; inset: 0; background: transparent; }
+  .maplibregl-canvas { outline: none; }
+  .maplibregl-ctrl-bottom-left, .maplibregl-ctrl-bottom-right { display: none; }
+
+  .city { transform: translate(0, -6px); pointer-events: none; text-align: center; white-space: nowrap; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
+  .city b { display: block; font-size: 15px; font-weight: 600; letter-spacing: .02em; }
+  .city i { display: block; font-style: normal; font-size: 11px; opacity: .75; font-variant-numeric: tabular-nums; }
+  .city.hide { opacity: 0; }
+  .city { transition: opacity .3s; }
+
+  #stage { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px;
+           padding: 8px 16px; border-radius: 999px; background: rgba(8, 18, 36, .55); backdrop-filter: blur(14px); border: 1px solid rgba(255,255,255,.12); }
+  #stage .dot { width: 9px; height: 9px; border-radius: 50%; background: #FF6B4A; transition: background .4s; }
+  #stage b { font-size: 13px; letter-spacing: .08em; text-transform: uppercase; }
+  #stage span { font-size: 12px; opacity: .7; }
+
+  #bar { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); width: min(640px, calc(100% - 40px));
+         display: flex; align-items: center; gap: 12px; padding: 8px 14px; border-radius: 14px;
+         background: rgba(8, 18, 36, .55); backdrop-filter: blur(14px); border: 1px solid rgba(255,255,255,.12); }
+  #bar button { all: unset; cursor: pointer; width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets"; font-size: 15px; }
+  #bar button:hover { background: rgba(255,255,255,.14); }
+  #bar button:focus-visible { outline: 2px solid #fff; }
+  #bar input { flex: 1; accent-color: #FF6B4A; height: 24px; }
+  #time { font-size: 12px; font-variant-numeric: tabular-nums; opacity: .8; min-width: 72px; text-align: right; }
+  body.bare #bar, body.bare #stage { display: none; }
+</style>
+</head>
+<body>
+<canvas id="space"></canvas>
+<div id="map"></div>
+<div id="stage"><div class="dot"></div><b id="stageName"></b><span id="stageSub"></span></div>
+<div id="bar">
+  <button id="play" title="Play / pause (Space)" aria-label="Play / pause">&#xE768;</button>
+  <input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Position">
+  <span id="time">0:00 / 0:00</span>
+  <button id="replay" title="Replay" aria-label="Replay">&#xE72C;</button>
+</div>
+
+<script type="module">
+// Plane travel animation, proof of concept step 1 (map-travel-animations research, 2026-12-12).
+//   A MapLibre GL JS globe draws the earth (flat land, borders, graticule: all from land.json, no tiles and no network);
+//   a three.js custom layer draws the plane, the raised flight arc and the pins in the globe's own space.
+//   Everything is a pure function of the time t (0..1): setTime(t) always gives the same picture, so a live player, a
+//   scrubber and a frame-by-frame video export can share it. The app later plans the legs (see the "leg" below).
+//
+//   Query:   ?from=lat,lon,Name&to=lat,lon,Name   (default Amsterdam to Shanghai)
+//            &dur=16 (seconds)  &t=0.5 (start there, paused)  &autoplay=0  &bare=1 (no buttons, for export)
+//            &lang=de  (the page's few texts)
+//   To the app (window.chrome.webview.postMessage):  {type:"ready"}, {type:"time", t}, {type:"ended"}
+//   From the app:  window.travel.setTime(t), play(), pause(), setLeg({from:{lat,lon,name}, to:{...}, seconds})
+import * as THREE from "./three.module.min.js";
+import * as maplibregl from "./maplibre-gl.mjs";
+
+const q = new URLSearchParams(location.search);
+const host = window.chrome && window.chrome.webview;
+const send = m => host && host.postMessage(m);
+const RAD = Math.PI / 180, EARTH = 6371008.8;
+
+const TEXTS = {
+  en: { depart: "Departure", flight: "In flight", arrive: "Arrival", play: "Play", pause: "Pause" },
+  de: { depart: "Abflug", flight: "Im Flug", arrive: "Ankunft", play: "Abspielen", pause: "Pause" },
+  es: { depart: "Salida", flight: "En vuelo", arrive: "Llegada", play: "Reproducir", pause: "Pausa" },
+  ar: { depart: "الإقلاع", flight: "في الجو", arrive: "الوصول", play: "تشغيل", pause: "إيقاف مؤقت" },
+  zh: { depart: "出发", flight: "飞行中", arrive: "抵达", play: "播放", pause: "暂停" },
+};
+const tx = TEXTS[(q.get("lang") || "en").split("-")[0]] || TEXTS.en;
+
+// ---- The leg: where from, where to, how long -------------------------------------------------------------------
+// Later the app's Core plans this (whole bars of the music, take-off and landing on downbeats); the page only
+// follows it. Phases are fractions of the whole time.
+const PHASE = { holdStart: 0.10, landing: 0.90 };   // on the ground until 10 %, flying until 90 %, then on the ground
+function parsePlace(text, fallback) {
+  const p = (text || "").split(",");
+  if (p.length >= 3 && isFinite(+p[0]) && isFinite(+p[1])) return { lat: +p[0], lon: +p[1], name: p.slice(2).join(",") };
+  return fallback;
+}
+const leg = {
+  from: parsePlace(q.get("from"), { lat: 52.3676, lon: 4.9041, name: "Amsterdam" }),
+  to: parsePlace(q.get("to"), { lat: 31.2304, lon: 121.4737, name: "Shanghai" }),
+  seconds: Math.max(4, +q.get("dur") || 16),
+};
+
+// ---- Maths on the sphere ---------------------------------------------------------------------------------------
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, x) => a + (b - a) * x;
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+const easeInOutCubic = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+const easeOutBack = x => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
+
+// A point on the unit sphere (radius 1 = the earth's surface), lifted by alt (in earth radii): the globe space of MapLibre.
+function toSphere(lat, lon, alt = 0) {
+  const r = 1 + alt, c = Math.cos(lat * RAD);
+  return new THREE.Vector3(r * c * Math.sin(lon * RAD), r * Math.sin(lat * RAD), r * c * Math.cos(lon * RAD));
+}
+const toLatLon = v => { const n = v.clone().normalize(); return { lat: Math.asin(n.y) / RAD, lon: Math.atan2(n.x, n.z) / RAD }; };
+
+let route = null;   // {a, b, angle, points[], curve}
+const PEAK = 0.17;  // the highest point of the arc, in earth radii (about 1,100 km: far more than a real plane, to be seen)
+const altAt = u => 0.006 + Math.sin(Math.PI * u) * PEAK;
+function buildRoute() {
+  const a = toSphere(leg.from.lat, leg.from.lon), b = toSphere(leg.to.lat, leg.to.lon);
+  const angle = a.angleTo(b);
+  const pointAt = u => {   // great circle (slerp) with an arc of altitude on top
+    const s = Math.sin(angle);
+    const p = s < 1e-6 ? a.clone() : a.clone().multiplyScalar(Math.sin((1 - u) * angle) / s).add(b.clone().multiplyScalar(Math.sin(u * angle) / s));
+    return p.normalize().multiplyScalar(1 + altAt(u));
+  };
+  const points = []; for (let i = 0; i <= 200; i++) points.push(pointAt(i / 200));
+  route = { a, b, angle, pointAt, curve: new THREE.CatmullRomCurve3(points) };
+}
+
+// ---- The map ---------------------------------------------------------------------------------------------------
+const OCEAN = "#195BA3", LAND = "#24BFA9", EDGE = "#0B2538", ARC = "#FF6B4A", BEAD = "#FFD166";
+maplibregl.setWorkerUrl(new URL("./maplibre-gl-worker.mjs", import.meta.url).href);
+const map = new maplibregl.Map({
+  container: "map",
+  interactive: false,
+  attributionControl: false,
+  fadeDuration: 0,
+  maxPitch: 80,
+  canvasContextAttributes: { antialias: true },
+  center: [leg.from.lon, leg.from.lat], zoom: 3, pitch: 0, bearing: 0,
+  style: {
+    version: 8,
+    projection: { type: "globe" },
+    sky: { "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 0, 1, 5, 1, 7, 0] },
+    sources: {},
+    // MapLibre owns the camera, the globe's disc and the atmosphere; the continents are drawn by the three.js layer below
+    // (its own texture), because MapLibre's tile fill leaves wedges and rings of the wrong colour near the poles, and a
+    // texture needs no tiles, no network and no waiting for tiles to load before a video frame is taken.
+    layers: [{ id: "ocean", type: "background", paint: { "background-color": OCEAN } }],
+  },
+});
+
+// ---- The three.js layer: arc, beads, pins, plane --------------------------------------------------------------
+const scene = new THREE.Scene(), camera = new THREE.Camera();
+const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+scene.add(sun, new THREE.AmbientLight(0xffffff, 1.1));
+
+const plane = new THREE.Group();
+(function buildPlane() {   // Lasse's sample plane (white body, teal tail, yellow ribbon), nose along +Z, in units of 1/5 earth radius
+  const white = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  const teal = new THREE.MeshLambertMaterial({ color: 0x1ba89c });
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.042, 0.34, 18), white); body.rotation.x = Math.PI / 2; plane.add(body);
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.045, 18, 18), white); nose.scale.set(1, 0.9, 1.8); nose.position.z = 0.17; plane.add(nose);
+  const tail = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.14, 18), white); tail.rotation.x = -Math.PI / 2; tail.position.z = -0.24; plane.add(tail);
+  const wing = new THREE.Shape();
+  wing.moveTo(0, 0.07); wing.lineTo(0.32, -0.09); wing.lineTo(0.32, -0.14); wing.lineTo(0, -0.03); wing.lineTo(-0.32, -0.14); wing.lineTo(-0.32, -0.09); wing.closePath();
+  const wingGeo = new THREE.ExtrudeGeometry(wing, { depth: 0.012, bevelEnabled: false }); wingGeo.rotateX(Math.PI / 2);
+  const wings = new THREE.Mesh(wingGeo, white); wings.position.y = -0.005; plane.add(wings);
+  const stab = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.01, 0.07), white); stab.position.set(0, 0, -0.27); plane.add(stab);
+  const fin = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.11, 0.08), teal); fin.position.set(0, 0.06, -0.26); fin.rotation.x = -0.35; plane.add(fin);
+  const ribbon = new THREE.Mesh(new THREE.ConeGeometry(0.012, 0.5, 8, 1, true), new THREE.MeshBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0.7, side: THREE.DoubleSide }));
+  ribbon.rotation.x = -Math.PI / 2; ribbon.position.z = -0.52; plane.add(ribbon);
+})();
+plane.matrixAutoUpdate = false;
+scene.add(plane);
+
+
+// ---- The earth: one texture drawn from land.json ----------------------------------------------------------------
+function drawEarthTexture(data) {
+  const w = 4096, h = 2048, c = document.createElement("canvas"); c.width = w; c.height = h;
+  const g = c.getContext("2d");
+  const X = lon => (lon + 180) / 360 * w, Y = lat => (90 - lat) / 180 * h;
+  const ocean = g.createLinearGradient(0, 0, 0, h);
+  ocean.addColorStop(0, "#124680"); ocean.addColorStop(.5, "#195BA3"); ocean.addColorStop(1, "#0F3C6E");
+  g.fillStyle = ocean; g.fillRect(0, 0, w, h);
+  g.strokeStyle = "rgba(255,255,255,.09)"; g.lineWidth = 2;   // graticule every 20 degrees
+  for (let lon = -180; lon <= 180; lon += 20) { g.beginPath(); g.moveTo(X(lon), 0); g.lineTo(X(lon), h); g.stroke(); }
+  for (let lat = -80; lat <= 80; lat += 20) { g.beginPath(); g.moveTo(0, Y(lat)); g.lineTo(w, Y(lat)); g.stroke(); }
+  // A ring that crosses the date line (Chukotka, Fiji) is made continuous (longitude past 180) and drawn three times,
+  // one world to the left and to the right too, so nothing streaks across the whole map.
+  const unwrap = r => { let k = 0; return r.map(([lon, lat], i) => { if (i && lon - r[i - 1][0] > 180) k -= 360; else if (i && lon - r[i - 1][0] < -180) k += 360; return [lon + k, lat]; }); };
+  const path = (rings, dx) => { g.beginPath(); for (const r0 of rings) unwrap(r0).forEach(([lon, lat], i) => i ? g.lineTo(X(lon) + dx, Y(lat)) : g.moveTo(X(lon) + dx, Y(lat))); };
+  g.fillStyle = LAND; g.lineJoin = "round";
+  for (const f of data.features) {
+    if (f.properties.kind !== "land") continue;
+    for (const poly of f.geometry.type === "Polygon" ? [f.geometry.coordinates] : f.geometry.coordinates)
+      for (const dx of [-w, 0, w]) { path(poly, dx); g.fill("evenodd"); }
+  }
+  g.strokeStyle = EDGE; g.globalAlpha = .5; g.lineWidth = 1.6;
+  for (const f of data.features) if (f.properties.kind === "border") for (const line of f.geometry.coordinates) for (const dx of [-w, 0, w]) { path([line], dx); g.stroke(); }
+  g.globalAlpha = 1; g.lineWidth = 3.4;
+  for (const f of data.features) if (f.properties.kind === "coast") for (const line of f.geometry.coordinates) for (const dx of [-w, 0, w]) { path([line], dx); g.stroke(); }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; tex.generateMipmaps = true;
+  return tex;
+}
+let earth = null;
+function buildEarth(data) {
+  const cols = 180, rows = 90, pos = [], uv = [], idx = [];
+  for (let j = 0; j <= rows; j++) for (let i = 0; i <= cols; i++) {
+    const lon = -180 + 360 * i / cols, lat = 90 - 180 * j / rows;
+    const p = toSphere(lat, lon, 0.0004); pos.push(p.x, p.y, p.z); uv.push(i / cols, 1 - j / rows);
+  }
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) { const a = j * (cols + 1) + i, b = a + cols + 1; idx.push(a, b, a + 1, a + 1, b, b + 1); }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); geo.setIndex(idx);
+  earth = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: drawEarthTexture(data), side: THREE.FrontSide }));
+  scene.add(earth);
+}
+
+let arcMesh = null, beads = [], pins = [];
+const PLANE_SCALE = 1 / 5 * 0.55;   // a plane 0.34 long becomes ~0.04 earth radii (about 240 km): to be seen from space
+function buildLayerObjects() {
+  if (arcMesh) { scene.remove(arcMesh); arcMesh.geometry.dispose(); }
+  beads.forEach(b => scene.remove(b)); pins.forEach(p => scene.remove(p));
+  beads = []; pins = [];
+  arcMesh = new THREE.Mesh(new THREE.TubeGeometry(route.curve, 200, 0.0042, 8, false), new THREE.MeshBasicMaterial({ color: ARC }));
+  scene.add(arcMesh);
+  const beadGeo = new THREE.SphereGeometry(0.0062, 10, 10), beadMat = new THREE.MeshBasicMaterial({ color: BEAD });
+  for (let i = 4; i < 200; i += 6) {
+    const m = new THREE.Mesh(beadGeo, beadMat); m.position.copy(route.curve.getPointAt(i / 200)); m.userData.u = i / 200; scene.add(m); beads.push(m);
+  }
+  for (const [place, kind] of [[leg.from, "from"], [leg.to, "to"]]) {   // a pin on the ground: dot + ring, coral at the start, teal at the end
+    const g = new THREE.Group();
+    const col = kind === "from" ? 0xff6b4a : 0x22b8a8;
+    g.add(new THREE.Mesh(new THREE.SphereGeometry(0.009, 14, 14), new THREE.MeshBasicMaterial({ color: col })));
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.016, 0.02, 40), new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, transparent: true, opacity: 0.9 }));
+    ring.rotation.x = Math.PI / 2; g.add(ring);
+    const pos = toSphere(place.lat, place.lon, 0.001), up = pos.clone().normalize();
+    const east = new THREE.Vector3(0, 1, 0).cross(up).normalize(), north = up.clone().cross(east);
+    g.matrixAutoUpdate = false; g.matrix.makeBasis(east, up, north).setPosition(pos);
+    g.userData.kind = kind; scene.add(g); pins.push(g);
+  }
+}
+
+const layer = {
+  id: "travel3d", type: "custom", renderingMode: "3d",
+  onAdd(m, gl) {
+    this.renderer = new THREE.WebGLRenderer({ canvas: m.getCanvas(), context: gl, antialias: true });
+    this.renderer.autoClear = false;
+  },
+  render(gl, args) {
+    // The globe's own space is the unit sphere: mainMatrix takes it to the screen (see MapLibre's three.js globe example).
+    camera.projectionMatrix.fromArray(args.defaultProjectionData.mainMatrix);
+    this.renderer.resetState();
+    this.renderer.render(scene, camera);
+  },
+};
+
+// ---- The picture at time t -------------------------------------------------------------------------------------
+const STAGES = ["depart", "flight", "arrive"];
+let t = 0, lastBearing = 0;
+const cityEls = {};
+
+function stateAt(time) {
+  const raw = clamp((time - PHASE.holdStart) / (PHASE.landing - PHASE.holdStart));
+  const u = easeInOutCubic(raw);
+  const breath = Math.pow(Math.sin(Math.PI * u), 1.1);   // 0 on the ground, 1 mid flight: how far the camera pulls back
+  return { raw, u, breath };
+}
+
+function render(time) {
+  t = clamp(time);
+  const { raw, u, breath } = stateAt(t);
+  const pos = route.curve.getPointAt(u), ahead = route.curve.getPointAt(clamp(u + 0.004)), behind = route.curve.getPointAt(clamp(u - 0.004));
+
+  // Plane: up from the globe's centre, nose along the path, a little pitch and bank like a real turn.
+  const up = pos.clone().normalize(), fwd = ahead.clone().sub(behind).normalize();
+  fwd.sub(up.clone().multiplyScalar(fwd.dot(up))).normalize();
+  const right = up.clone().cross(fwd).normalize();
+  const pitch = Math.cos(u * Math.PI) * 0.14, bank = Math.sin(u * Math.PI) * 0.24;
+  const camZoom = lerp(3.4, 1.55, breath);
+  const grow = lerp(0.01, 1, easeOutBack(smooth(0.0, 0.14, raw))), shrink = lerp(1, 0.01, smooth(0.9, 1.0, raw));
+  // The plane keeps about the same size on the screen whatever the zoom (half as big for each zoom step in).
+  const size = PLANE_SCALE * grow * shrink * Math.pow(2, 1.55 - camZoom);
+  plane.visible = raw > 0.0005 && raw < 0.9995;
+  const m = new THREE.Matrix4().makeBasis(right, up, fwd).setPosition(pos);
+  m.multiply(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(-pitch, 0, -bank, "XYZ")))
+   .multiply(new THREE.Matrix4().makeScale(size, size, size));
+  plane.matrix.copy(m);
+  sun.position.copy(up.clone().multiplyScalar(0.9).add(right.clone().multiplyScalar(0.35)).sub(fwd.clone().multiplyScalar(0.2)).add(pos));
+  sun.target.position.copy(pos);
+
+  // Arc grows with the plane; beads appear as it passes them; pins pulse gently.
+  const total = arcMesh.geometry.index.count;
+  arcMesh.geometry.setDrawRange(0, Math.floor(u * total / 3) * 3);
+  arcMesh.visible = u > 0.002;
+  beads.forEach(b => { b.visible = b.userData.u <= u - 0.004; });
+  pins.forEach(p => { const k = p.userData.kind; const s = k === "from" ? 1 : smooth(0.8, 0.95, raw); p.visible = s > 0.01; p.scale.setScalar(Math.max(0.001, s)); });
+
+  // Camera: on the ground it looks at the city from a nearer, tilted view; in flight it pulls back and follows the
+  // plane; it comes in again over the destination. The map's bearing follows the heading, smoothed by position only
+  // (a function of t, never of the previous frame, so a scrubber and an export give the same picture).
+  const ground = toLatLon(pos), a = toLatLon(behind), b = toLatLon(ahead);
+  const heading = Math.atan2(Math.sin((b.lon - a.lon) * RAD) * Math.cos(b.lat * RAD),
+                             Math.cos(a.lat * RAD) * Math.sin(b.lat * RAD) - Math.sin(a.lat * RAD) * Math.cos(b.lat * RAD) * Math.cos((b.lon - a.lon) * RAD)) / RAD;
+  const lookAhead = toLatLon(route.curve.getPointAt(clamp(u + 0.02 * breath)));
+  map.jumpTo({
+    center: [lookAhead.lon, lookAhead.lat],
+    zoom: camZoom,
+    pitch: lerp(8, 38, smooth(0, 0.5, breath)),
+    bearing: lerp(0, heading, smooth(0.05, 0.6, breath)),
+  });
+  map.triggerRepaint();
+
+  // Texts and the city names (HTML labels: no font files needed).
+  const stage = t < PHASE.holdStart ? 0 : t < PHASE.landing ? 1 : 2;
+  const name = document.getElementById("stageName"), sub = document.getElementById("stageSub");
+  name.textContent = tx[STAGES[stage]];
+  sub.textContent = stage === 0 ? leg.from.name : stage === 1 ? `${leg.from.name} → ${leg.to.name}` : leg.to.name;
+  document.querySelector("#stage .dot").style.background = ["#FF6B4A", "#FFD166", "#22B8A8"][stage];
+  cityEls.from.classList.toggle("hide", raw > 0.2);
+  cityEls.to.classList.toggle("hide", raw < 0.8);
+  const sec = t * leg.seconds, f = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+  document.getElementById("time").textContent = `${f(sec)} / ${f(leg.seconds)}`;
+  document.getElementById("scrub").value = Math.round(t * 1000);
+}
+
+function addCityLabels() {
+  for (const [place, kind] of [[leg.from, "from"], [leg.to, "to"]]) {
+    const holder = document.createElement("div"), el = document.createElement("div");   // MapLibre sets the holder's opacity itself (far side of the globe)
+    holder.append(el);
+    el.className = "city";
+    const lat = `${Math.abs(place.lat).toFixed(2)}° ${place.lat >= 0 ? "N" : "S"}, ${Math.abs(place.lon).toFixed(2)}° ${place.lon >= 0 ? "E" : "W"}`;
+    const b = document.createElement("b"); b.textContent = place.name;
+    const i = document.createElement("i"); i.textContent = lat;
+    el.append(b, i);
+    new maplibregl.Marker({ element: holder, anchor: "bottom", offset: [0, -30] }).setLngLat([place.lon, place.lat]).addTo(map);
+    cityEls[kind] = el;
+  }
+}
+
+// ---- Time: live playback, scrubbing, frame stepping ------------------------------------------------------------
+let playing = false, startedAt = 0, startedT = 0, ended = false;
+function tick(now) {
+  if (playing) {
+    const next = startedT + (now - startedAt) / 1000 / leg.seconds;
+    if (next >= 1) { render(1); playing = false; ended = true; syncPlay(); send({ type: "ended" }); }
+    else render(next);
+    send({ type: "time", t });
+  }
+  requestAnimationFrame(tick);
+}
+function play() { if (t >= 1) t = 0; playing = true; ended = false; startedAt = performance.now(); startedT = t; syncPlay(); }
+function pause() { playing = false; syncPlay(); }
+function syncPlay() { const b = document.getElementById("play"); b.textContent = playing ? "" : ""; b.title = b.ariaLabel = playing ? tx.pause : tx.play; }
+function setLeg(l) {
+  Object.assign(leg, l); buildRoute(); buildLayerObjects(); render(t);
+}
+window.travel = {
+  setTime: v => { playing = false; syncPlay(); render(v); },
+  play, pause, setLeg,
+  get time() { return t; }, get seconds() { return leg.seconds; },
+};
+
+if (q.get("bare") === "1") document.body.classList.add("bare");
+document.getElementById("play").onclick = () => playing ? pause() : play();
+document.getElementById("replay").onclick = () => { render(0); play(); };
+document.getElementById("scrub").oninput = e => { playing = false; syncPlay(); render(e.target.value / 1000); };
+addEventListener("keydown", e => { if (e.key === " ") { e.preventDefault(); playing ? pause() : play(); } });
+
+// Stars: a few fixed dots on the background canvas.
+(function stars() {
+  const c = document.getElementById("space"), ctx = c.getContext("2d");
+  const draw = () => {
+    c.width = innerWidth; c.height = innerHeight;
+    const g = ctx.createRadialGradient(c.width / 2, c.height * .4, 0, c.width / 2, c.height * .4, Math.max(c.width, c.height) * .7);
+    g.addColorStop(0, "#0d1b33"); g.addColorStop(1, "#050b17"); ctx.fillStyle = g; ctx.fillRect(0, 0, c.width, c.height);
+    let s = 7; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+    for (let i = 0; i < 260; i++) { ctx.fillStyle = `rgba(255,255,255,${0.15 + rnd() * 0.6})`; ctx.beginPath(); ctx.arc(rnd() * c.width, rnd() * c.height, rnd() * 1.2 + 0.2, 0, 7); ctx.fill(); }
+  };
+  draw(); addEventListener("resize", draw);
+})();
+
+buildRoute();
+const landData = fetch("land.json").then(r => r.json());
+map.on("load", async () => {
+  buildEarth(await landData);
+  buildLayerObjects();
+  map.addLayer(layer);
+  addCityLabels();
+  const start = clamp(+q.get("t") || 0);
+  render(start);
+  syncPlay();
+  requestAnimationFrame(tick);
+  window.travelReady = true;
+  send({ type: "ready" });
+  if (!(+q.get("t") > 0) && q.get("autoplay") !== "0") setTimeout(play, 600);
+});
+map.on("error", e => send({ type: "error", message: String(e && e.error && e.error.message || e) }));
+</script>
+</body>
+</html>
