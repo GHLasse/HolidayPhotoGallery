@@ -1,48 +1,58 @@
 namespace PhotoGallery.Core.Music;
 
-/// <summary>Where a song comes from.</summary>
-public static class MusicSources
+/// <summary>Why a music file isn't offered for slideshows. Anything but <see cref="None"/> keeps it out of the choice.</summary>
+public enum MusicSkip
 {
-    /// <summary>Shipped with the app (generated with Lyria, or public domain).</summary>
-    public const string Lyria = "lyria", PublicDomain = "public-domain";
-
-    /// <summary>A song from the user's own music folder (the folder scan plugs in here).</summary>
-    public const string Folder = "folder";
+    /// <summary>A song that can be played.</summary>
+    None = 0,
+    /// <summary>Shorter than a minute: a jingle, a ringtone or a sound effect.</summary>
+    TooShort = 1,
+    /// <summary>Longer than twelve minutes: a podcast, an audiobook or a DJ mix.</summary>
+    TooLong = 2,
+    /// <summary>Its genre says speech: podcast, audiobook, spoken word, comedy and the like.</summary>
+    SpeechGenre = 3,
+    /// <summary>It lies in a folder named like a podcast or audiobook folder.</summary>
+    SpeechFolder = 4,
+    /// <summary>Rated one star: the owner doesn't want it.</summary>
+    OneStar = 5,
+    /// <summary>Copy protected (e.g. an old iTunes .m4p): the app can't play it.</summary>
+    Protected = 6,
+    /// <summary>Its details couldn't be read (damaged, locked, not really audio).</summary>
+    Unreadable = 7,
 }
 
-/// <summary>Special uses of a song; a song without a role is a plain "scenery" or regional one.</summary>
-public static class MusicRoles
+/// <summary>
+/// One music file as the music index knows it, from its tags. Files stay the source of truth: this is only a
+/// cache, read again when the file's size or date changes.
+/// </summary>
+public sealed record MusicTrack(
+    string Path,
+    string Root,
+    long FileSize,
+    long FileModifiedTicks,
+    string Title,
+    string Artist,
+    string Album,
+    string Genre,
+    int? Year,
+    int Seconds,
+    int Rating,
+    int? Bpm,
+    MusicSkip Skip)
 {
-    public const string Wedding = "wedding", Kids = "kids", Winter = "winter", Action = "action", Party = "party",
-                        City = "city", Remembering = "remembering", Fallback = "fallback", OldPhotos = "old-photos",
-                        Finale = "finale";
-
-    /// <summary>Roles a song gets chosen for by the photos' tags alone, before any place is looked at.</summary>
-    public static readonly IReadOnlySet<string> Occasions = new HashSet<string>
-    {
-        Wedding, Kids, Winter, Action, Remembering,
-    };
+    /// <summary>Whether slideshows may use it.</summary>
+    public bool IsUsable => Skip == MusicSkip.None;
 }
 
-/// <summary>One song the slideshow can play.</summary>
-/// <param name="Id">A stable name, e.g. "lyria-01".</param>
-/// <param name="File">The file, relative to the folder the song list sits in (null: not delivered yet).</param>
-/// <param name="Countries">Two-letter ISO codes of the countries whose trips it suits.</param>
-/// <param name="Tags">Photo tags (English and German) that point to it.</param>
-/// <param name="Pending">Its licence is not confirmed yet: it is listed in the credits but never played.</param>
-public sealed record MusicTrack(string Id, string Source, string? File, string Theme, string Title, string Composer,
-                                string Licence, double DurationSec, IReadOnlyList<string> Mood,
-                                IReadOnlyList<string> Countries, IReadOnlyList<string> Tags, string? Role,
-                                bool Pending = false)
-{
-    public bool IsBuiltIn => Source != MusicSources.Folder;
-}
-
-/// <summary>Where the slideshow gets its songs: the built-in ones, and later the user's own music folder.</summary>
+/// <summary>
+/// Where slideshow music comes from: the tracks built into the app, or the songs in the user's own music
+/// folders. Both give the same kind of track, so the player and the choice by mood don't care which it is.
+/// </summary>
 public interface IMusicSource
 {
-    IReadOnlyList<MusicTrack> Tracks { get; }
+    /// <summary>A short name for lists, e.g. "Built-in" or "Your music".</summary>
+    string Name { get; }
 
-    /// <summary>The full path of a song's file, or null when the file isn't there.</summary>
-    string? PathOf(MusicTrack track);
+    /// <summary>The tracks that can be played now.</summary>
+    IReadOnlyList<MusicTrack> GetTracks();
 }

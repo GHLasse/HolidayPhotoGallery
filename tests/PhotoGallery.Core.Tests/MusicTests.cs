@@ -5,10 +5,10 @@ namespace PhotoGallery.Core.Tests;
 
 public sealed class MusicTests
 {
-    private static MusicTrack Track(string id, string? role = null, string[]? countries = null, string[]? tags = null, bool pending = false) =>
+    private static Song Track(string id, string? role = null, string[]? countries = null, string[]? tags = null, bool pending = false) =>
         new(id, MusicSources.Lyria, id + ".mp3", id, id, "x", "x", 180, [], countries ?? [], tags ?? [], role, pending);
 
-    private static readonly MusicTrack[] Songs =
+    private static readonly Song[] Songs =
     [
         Track("japan", countries: ["JP"], tags: ["temple", "garden"]),
         Track("india", countries: ["IN"]),
@@ -107,7 +107,7 @@ public sealed class MusicTests
     [Fact]
     public void FallbackRotatesWithTheSeedButIsStable()
     {
-        MusicTrack[] two = [Track("a", MusicRoles.Fallback), Track("b", MusicRoles.Fallback)];
+        Song[] two = [Track("a", MusicRoles.Fallback), Track("b", MusicRoles.Fallback)];
         var slides = new[] { S() };
         string First(int seed) => MusicChooser.Choose(slides, two, _ => true, null, seed).First!.Id;
         Assert.Equal(First(3), First(3));

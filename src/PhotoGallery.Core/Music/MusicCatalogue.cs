@@ -6,19 +6,19 @@ namespace PhotoGallery.Core.Music;
 /// The built-in songs, read from <c>tracks.json</c> in the app's music folder. Songs whose file hasn't arrived
 /// (null or missing) are in the list but have no path, so they are never chosen.
 /// </summary>
-public sealed class MusicCatalogue : IMusicSource
+public sealed class MusicCatalogue : ISongSource
 {
     private readonly string _folder;
 
-    public MusicCatalogue(string folder, IReadOnlyList<MusicTrack> tracks)
+    public MusicCatalogue(string folder, IReadOnlyList<Song> tracks)
     {
         _folder = folder;
         Tracks = tracks;
     }
 
-    public IReadOnlyList<MusicTrack> Tracks { get; }
+    public IReadOnlyList<Song> Tracks { get; }
 
-    public string? PathOf(MusicTrack track)
+    public string? PathOf(Song track)
     {
         if (track.File is not { Length: > 0 } file)
             return null;
@@ -40,13 +40,13 @@ public sealed class MusicCatalogue : IMusicSource
         }
     }
 
-    public static IReadOnlyList<MusicTrack> Parse(string json)
+    public static IReadOnlyList<Song> Parse(string json)
     {
         using var doc = JsonDocument.Parse(json);
-        var list = new List<MusicTrack>();
+        var list = new List<Song>();
         foreach (var t in doc.RootElement.GetProperty("tracks").EnumerateArray())
         {
-            list.Add(new MusicTrack(
+            list.Add(new Song(
                 Str(t, "id") ?? "", Str(t, "source") ?? MusicSources.Lyria, Str(t, "file"), Str(t, "theme") ?? "",
                 Str(t, "title") ?? "", Str(t, "composer") ?? "", Str(t, "licence") ?? "",
                 t.TryGetProperty("durationSec", out var d) && d.ValueKind == JsonValueKind.Number ? d.GetDouble() : 0,

@@ -49,7 +49,7 @@ public sealed partial class MainViewModel
     private bool _homeCountryKnown;
 
     /// <summary>The songs the slideshow can play (the built-in ones; the folder scan adds its own source later).</summary>
-    public IMusicSource MusicSource => s_music.Value;
+    public ISongSource MusicSource => s_music.Value;
 
     public bool SlideshowMusic => _settings.SlideshowMusic;
 
@@ -58,7 +58,7 @@ public sealed partial class MainViewModel
     public string? SlideshowMusicTrack => _settings.SlideshowMusicTrack;
 
     /// <summary>The songs that can be picked in Settings: delivered, with a confirmed licence.</summary>
-    public IReadOnlyList<MusicTrack> PlayableSongs =>
+    public IReadOnlyList<Song> PlayableSongs =>
         MusicSource.Tracks.Where(t => !t.Pending && MusicSource.PathOf(t) is not null).ToList();
 
     public void SaveSlideshowMusic(bool on, int volume, string? trackId)
@@ -95,7 +95,7 @@ public sealed partial class MainViewModel
     {
         if (!SlideshowMusic)
             return MusicPlan.None;
-        bool Available(MusicTrack t) => MusicSource.PathOf(t) is not null;
+        bool Available(Song t) => MusicSource.PathOf(t) is not null;
         if (SlideshowMusicTrack is { } id && MusicSource.Tracks.FirstOrDefault(t => t.Id == id) is { } picked && Available(picked) && !picked.Pending)
             return MusicChooser.Picked(picked, MusicSource.Tracks, Available);
         var seed = slides.Count > 0 ? StringComparer.Ordinal.GetHashCode(slides[0].Path) ^ DateTime.Now.DayOfYear : 0;

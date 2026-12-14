@@ -9,11 +9,11 @@ public enum MusicReason
 }
 
 /// <summary>The songs for a show in playing order, and why the first one was chosen.</summary>
-public sealed record MusicPlan(IReadOnlyList<MusicTrack> Tracks, MusicReason Reason)
+public sealed record MusicPlan(IReadOnlyList<Song> Tracks, MusicReason Reason)
 {
     public static MusicPlan None { get; } = new([], MusicReason.Fallback);
 
-    public MusicTrack? First => Tracks.Count > 0 ? Tracks[0] : null;
+    public Song? First => Tracks.Count > 0 ? Tracks[0] : null;
 }
 
 /// <summary>
@@ -33,7 +33,7 @@ public static class MusicChooser
 {
     public const double OccasionShare = 0.25, RegionShare = 0.40, SceneryShare = 0.20, OldPhotoYears = 20;
 
-    public static MusicPlan Choose(IReadOnlyList<Slide> slides, IEnumerable<MusicTrack> tracks, Func<MusicTrack, bool> available,
+    public static MusicPlan Choose(IReadOnlyList<Slide> slides, IEnumerable<Song> tracks, Func<Song, bool> available,
                                    string? homeCountry = null, int seed = 0, DateTime? today = null)
     {
         var pool = tracks.Where(t => !t.Pending && available(t)).ToList();
@@ -90,11 +90,11 @@ public static class MusicChooser
     }
 
     /// <summary>A show with one song the user picked: it plays first, the others follow like for an automatic show.</summary>
-    public static MusicPlan Picked(MusicTrack track, IEnumerable<MusicTrack> others, Func<MusicTrack, bool> available) =>
+    public static MusicPlan Picked(Song track, IEnumerable<Song> others, Func<Song, bool> available) =>
         new([track, .. others.Where(t => t != track && !t.Pending && available(t) && t.Role is null or MusicRoles.Fallback)], MusicReason.Picked);
 
     /// <summary>The share of the slides (0 to 1) that carry any of a song's tags.</summary>
-    public static double Share(IReadOnlyList<Slide> slides, MusicTrack track)
+    public static double Share(IReadOnlyList<Slide> slides, Song track)
     {
         if (slides.Count == 0 || track.Tags.Count == 0)
             return 0;
@@ -139,8 +139,8 @@ public static class MusicChooser
     }
 
     // The chosen group rotated by the seed, then the songs of a general kind to follow (so a long show goes on).
-    private static MusicPlan Plan(List<MusicTrack> chosen, List<MusicTrack> pool, MusicReason reason, int seed,
-                                  Dictionary<MusicTrack, double> shares)
+    private static MusicPlan Plan(List<Song> chosen, List<Song> pool, MusicReason reason, int seed,
+                                  Dictionary<Song, double> shares)
     {
         var top = shares[chosen[0]];
         // Songs about as good as the best rotate; weaker ones keep their place behind them.

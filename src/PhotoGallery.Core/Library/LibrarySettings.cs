@@ -105,6 +105,9 @@ public sealed class LibrarySettings
     /// <summary>A slideshow shows only photos with at least this many stars (0: all).</summary>
     public int SlideshowMinRating { get; set; }
 
+    /// <summary>The folders with the user's own music for slideshows. Scanned into the music index; the files are only read.</summary>
+    public List<string> MusicFolders { get; set; } = [];
+
     /// <summary>The Discover page (DS-1) shows only photos with at least this many stars as highlights (1-5).</summary>
     public int DiscoverMinRating { get; set; } = Discover.Highlights.DefaultMinRating;
 

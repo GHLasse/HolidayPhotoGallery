@@ -16,13 +16,13 @@ public sealed class SlideshowMusic : IDisposable
     private readonly MediaPlayer _player = new() { AutoPlay = false, IsLoopingEnabled = false };
     private readonly DispatcherQueueTimer _fader;
     private readonly MusicPlan _plan;
-    private readonly IMusicSource _source;
+    private readonly ISongSource _source;
     private readonly double _volume;
     private int _index = -1;
     private double _current;
     private bool _muted, _ducked, _paused, _releasing, _disposed, _animate;
 
-    public SlideshowMusic(MusicPlan plan, IMusicSource source, int volumePercent, bool animations)
+    public SlideshowMusic(MusicPlan plan, ISongSource source, int volumePercent, bool animations)
     {
         _plan = plan;
         _source = source;
@@ -42,7 +42,7 @@ public sealed class SlideshowMusic : IDisposable
     }
 
     /// <summary>The song playing now.</summary>
-    public MusicTrack? Current => _index >= 0 && _index < _plan.Tracks.Count ? _plan.Tracks[_index] : null;
+    public Song? Current => _index >= 0 && _index < _plan.Tracks.Count ? _plan.Tracks[_index] : null;
 
     public bool IsMuted => _muted;
 

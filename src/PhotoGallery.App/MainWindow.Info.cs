@@ -26,6 +26,7 @@ public sealed partial class MainWindow
         ("CommunityToolkit.Mvvm", Tr("Links the windows to the app’s data"), "MIT", "https://github.com/CommunityToolkit/dotnet"),
         ("Microsoft.Data.Sqlite, SQLite", Tr("The search index"), "MIT, public domain", "https://www.sqlite.org"),
         ("SkiaSharp, Skia, libwebp", Tr("Turning WebP pictures"), "MIT, BSD 3-Clause", "https://github.com/mono/SkiaSharp"),
+        ("ATL .NET (Audio Tools Library)", Tr("Reads the details of your music files"), "MIT", "https://github.com/Zeugma440/atldotnet"),
         ("ONNX Runtime, DirectML", Tr("Runs the AI models on this PC"), "MIT", "https://onnxruntime.ai"),
         ("Microsoft.ML.Tokenizers", Tr("Prepares the words for AI tagging"), "MIT", "https://github.com/dotnet/machinelearning"),
         ("SigLIP 2 by Google", Tr("AI tagging"), "Apache 2.0", "https://huggingface.co/google/siglip2-base-patch16-224"),
