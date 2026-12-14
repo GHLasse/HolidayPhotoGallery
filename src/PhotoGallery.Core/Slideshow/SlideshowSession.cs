@@ -80,6 +80,12 @@ public sealed class SlideshowSession
             _videoFailed = true;
     }
 
+    /// <summary>
+    /// Lets the slide on show stay <paramref name="extra"/> longer, e.g. after a long transition so the photo still
+    /// rests for a while once it has settled.
+    /// </summary>
+    public void Hold(TimeSpan extra) => _shown -= extra > TimeSpan.Zero ? extra : TimeSpan.Zero;
+
     public SlideStep Next() => IsFinished ? SlideStep.Stay : MoveTo(Index + 1);
 
     public SlideStep Back() => IsFinished ? SlideStep.Stay : MoveTo(Math.Max(0, Index - 1));

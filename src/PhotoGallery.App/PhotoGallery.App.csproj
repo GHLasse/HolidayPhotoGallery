@@ -63,6 +63,10 @@
     <None Remove="Assets\pano.html" />
     <Content Remove="Assets\pano.html" />
     <Content Include="Assets\pano.html" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The slideshow's light table and page-turn moves (DS-2). -->
+    <None Remove="Assets\ambient\**" />
+    <Content Remove="Assets\ambient\**" />
+    <Content Include="Assets\ambient\**" CopyToOutputDirectory="PreserveNewest" />
     <!-- The plane travel animation page with its own copies of MapLibre GL JS and three.js (works offline). -->
     <None Remove="Assets\travel\**" />
     <Content Remove="Assets\travel\**" />

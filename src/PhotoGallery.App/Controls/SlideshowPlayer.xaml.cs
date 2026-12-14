@@ -94,13 +94,14 @@ public sealed partial class SlideshowPlayer : UserControl
     /// Starts a show of <paramref name="slides"/>; the window should already be full screen.
     /// <paramref name="animations"/> is Windows' "Animation effects": off, slides change without fading.
     /// </summary>
-    public void Play(IReadOnlyList<Slide> slides, TimeSpan photoTime, bool animations, int startAt = 0)
+    public void Play(IReadOnlyList<Slide> slides, TimeSpan photoTime, bool animations, int startAt = 0, bool ambient = false)
     {
         if (slides.Count == 0)
             return;
         StopEverything();
         _session = new SlideshowSession(slides, photoTime, startAt);
         _animations = animations;
+        StartAmbient(ambient, animations);
         ControlBar.OpacityTransition = animations ? new ScalarTransition { Duration = TimeSpan.FromMilliseconds(250) } : null;
         UpdatePauseButton();
         Visibility = Visibility.Visible;
@@ -132,7 +133,7 @@ public sealed partial class SlideshowPlayer : UserControl
         {
             case SlideStep.Moved:
                 UpdateCount();
-                _ = ShowCurrentAsync(SlideTransitions.Between(_animations));
+                _ = ShowCurrentAsync(_session is { } moved ? ChooseTransition(moved) : SlideTransitions.Between(_animations));
                 break;
             case SlideStep.Finished:
                 _ = CloseAsync();
@@ -170,6 +171,15 @@ public sealed partial class SlideshowPlayer : UserControl
         _front = layer;
         if (slide.IsVideo && !session.IsPaused && layer.Error.Text.Length == 0)
             layer.Player.Play();
+        var from = _prev;
+        _prev = slide;
+        _prevIndex = session.Index;
+        if (IsAmbientMove(transition) && outgoing is not null && from is not null && _stage is { IsReady: true })
+        {
+            await RunAmbientAsync(transition, from, outgoing, layer, session, version);
+            DecodeAhead(session);
+            return;
+        }
         RunTransition(transition, outgoing, layer, () =>
         {
             if (outgoing is not null && !ReferenceEquals(outgoing, _front))
@@ -403,6 +413,7 @@ public sealed partial class SlideshowPlayer : UserControl
     private void StopEverything()
     {
         FinishTransition();
+        StopAmbient();
         _ticker.Stop();
         _barHider.Stop();
         ClearLayer(_a);

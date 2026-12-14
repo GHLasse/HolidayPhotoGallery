@@ -19,10 +19,14 @@ public sealed partial class MainViewModel
 
     public TimeSpan SlideshowPhotoTime => SlideshowSession.PhotoTimeOf(_settings.SlideshowSeconds);
 
-    public void SaveSlideshow(int seconds, int minRating)
+    /// <summary>Whether slideshows use the light table and page-turn moves (DS-2) instead of dissolving.</summary>
+    public bool SlideshowLightTable => _settings.SlideshowLightTable;
+
+    public void SaveSlideshow(int seconds, int minRating, bool lightTable)
     {
-        if (seconds == _settings.SlideshowSeconds && minRating == _settings.SlideshowMinRating)
+        if (seconds == _settings.SlideshowSeconds && minRating == _settings.SlideshowMinRating && lightTable == _settings.SlideshowLightTable)
             return;
+        _settings.SlideshowLightTable = lightTable;
         _settings.SlideshowSeconds = seconds;
         _settings.SlideshowMinRating = minRating;
         _settings.Save(SettingsPath);
@@ -34,6 +38,7 @@ public sealed partial class MainViewModel
     /// </summary>
     public IReadOnlyList<Slide> SlidesOf(IEnumerable<PhotoItemViewModel> items) =>
         SlidePlaylist.Build(items.Select(i => new SlideCandidate(i.Path, i.IsVideo, i.Rating, i.Photo.Rejected,
+                                                                 Taken: i.Photo.DateTaken?.Local,
                                                                  StackKey: StackOf(i) is [var first, ..] ? first.Path : null,
                                                                  IsStackBest: i.IsBestShot)),
                             SlideshowMinRating, IsPrivateMode);
@@ -64,6 +69,7 @@ public sealed partial class MainViewModel
             App.Trace($"slideshow stacks: {ex.Message}");
         }
         return SlidePlaylist.Build(items.Select(i => new SlideCandidate(i.Path, i.IsVideo, i.Rating, i.Photo.Rejected,
+                                                                        Taken: i.Photo.DateTaken?.Local,
                                                                         StackKey: stackOf.TryGetValue(i, out var s) ? s.Key : null,
                                                                         IsStackBest: stackOf.TryGetValue(i, out var b) && b.Best)),
                                    SlideshowMinRating, IsPrivateMode);
