@@ -101,7 +101,7 @@ public sealed partial class SlideshowPlayer : UserControl
         StopEverything();
         _session = new SlideshowSession(slides, photoTime, startAt);
         _animations = animations;
-        StartAmbient(ambient, animations);
+        StartAmbient(ambient, animations, slides);
         ControlBar.OpacityTransition = animations ? new ScalarTransition { Duration = TimeSpan.FromMilliseconds(250) } : null;
         UpdatePauseButton();
         Visibility = Visibility.Visible;
@@ -174,7 +174,7 @@ public sealed partial class SlideshowPlayer : UserControl
         var from = _prev;
         _prev = slide;
         _prevIndex = session.Index;
-        if (IsAmbientMove(transition) && outgoing is not null && from is not null && _stage is { IsReady: true })
+        if (IsAmbientMove(transition) && outgoing is not null && from is not null && StageFor(transition) is { IsReady: true })
         {
             await RunAmbientAsync(transition, from, outgoing, layer, session, version);
             DecodeAhead(session);

@@ -16,14 +16,14 @@ namespace PhotoGallery.App.Controls;
 public sealed partial class SlideshowPlayer
 {
     private AmbientPlanner? _planner;
-    private AmbientStage? _stage;
+    private AmbientStage? _stage, _travelStage;
     private Slide? _prev;
     private int _prevIndex;
 
     /// <summary>Longest side of the copy of the shown photos the page gets, in pixels.</summary>
     private const uint StagePhotoSize = 2560, NeighbourSize = 640;
 
-    private void StartAmbient(bool ambient, bool animations)
+    private void StartAmbient(bool ambient, bool animations, IReadOnlyList<Slide> slides)
     {
         _planner = ambient ? new AmbientPlanner() : null;
         _prev = null;
@@ -32,17 +32,24 @@ public sealed partial class SlideshowPlayer
         _stage ??= new AmbientStage(AmbientWeb);
         _stage.DeletePhotos(); // leftovers of a show that was cut short
         _ = _stage.InitAsync();
+        // The plane page is only started when the show has a journey in it (two neighbours far apart).
+        if (Enumerable.Range(1, slides.Count - 1).Any(i => AmbientPlanner.IsFar(slides[i - 1], slides[i])))
+        {
+            _travelStage ??= new AmbientStage(TravelWeb, "travel", $"travel.html?mode=slide&lang={Uri.EscapeDataString(Language)}");
+            _travelStage.DeletePhotos();
+            _ = _travelStage.InitAsync();
+        }
     }
 
     private void StopAmbient()
     {
         _planner = null;
         _prev = null;
-        if (_stage is { } stage)
+        foreach (var stage in new[] { _stage, _travelStage })
         {
-            stage.Stop();
-            stage.Clear();
-            stage.DeletePhotos();
+            stage?.Stop();
+            stage?.Clear();
+            stage?.DeletePhotos();
         }
     }
 
@@ -56,11 +63,13 @@ public sealed partial class SlideshowPlayer
         return transition;
     }
 
-    private static bool IsAmbientMove(ISlideTransition transition) => transition is LightTableTransition or PageTurnTransition;
+    private static bool IsAmbientMove(ISlideTransition transition) => transition is LightTableTransition or PageTurnTransition or TravelTransition;
+
+    private AmbientStage? StageFor(ISlideTransition transition) => transition is TravelTransition ? _travelStage : _stage;
 
     private async Task RunAmbientAsync(ISlideTransition transition, Slide from, Layer outgoing, Layer incoming, SlideshowSession session, int version)
     {
-        var stage = _stage!;
+        var stage = StageFor(transition)!;
         var handedOver = false;
         void HandOver()
         {
@@ -83,7 +92,7 @@ public sealed partial class SlideshowPlayer
             stage.Stop();
             HandOver();
         };
-        var spec = await BuildSpecAsync(transition, from, session);
+        var spec = await BuildSpecAsync(transition, from, session, stage);
         var ready = spec is not null && await stage.PrepareAsync(spec, TimeSpan.FromSeconds(5));
         if (handedOver || version != _version)
         {
@@ -104,9 +113,23 @@ public sealed partial class SlideshowPlayer
         HandOver();
     }
 
-    private async Task<string?> BuildSpecAsync(ISlideTransition transition, Slide from, SlideshowSession session)
+    private async Task<string?> BuildSpecAsync(ISlideTransition transition, Slide from, SlideshowSession session, AmbientStage stage)
     {
-        var stage = _stage!;
+        if (transition is TravelTransition travel)
+        {
+            var pair = new[] { from, session.Current };
+            var files = await Task.WhenAll(pair.Select(p => stage.PhotoUrlAsync(p.Path, Math.Min(_maxSize, StagePhotoSize))));
+            if (files[0] is null || files[1] is null)
+                return null;
+            return JsonSerializer.Serialize(new
+            {
+                seconds = travel.Duration.TotalSeconds,
+                from = new { lat = travel.From.Latitude, lon = travel.From.Longitude, name = travel.From.Name ?? "" },
+                to = new { lat = travel.To.Latitude, lon = travel.To.Longitude, name = travel.To.Name ?? "" },
+                theme = MainWindow.TravelTheme(),
+                photos = files.Select(url => new { url }),
+            });
+        }
         var flight = transition is PageTurnTransition;
         var slides = session.Slides;
         var to = session.Current;

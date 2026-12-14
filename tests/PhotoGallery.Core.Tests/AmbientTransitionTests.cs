@@ -83,4 +83,36 @@ public sealed class AmbientTransitionTests
         Assert.Equal(SlideStep.Stay, session.Tick(TimeSpan.FromSeconds(7)));
         Assert.Equal(SlideStep.Moved, session.Tick(TimeSpan.FromSeconds(1.5)));
     }
+
+    private static Slide At(string name, double lat, double lon, int day = 1) =>
+        new($"{name}.jpg", false, new DateTime(2024, 7, day, 12, 0, 0), new SlidePlace(lat, lon, name));
+
+    [Fact]
+    public void PlannerFliesAPlaneBetweenFarPlacesAndOtherwiseKeepsToTheRules()
+    {
+        var planner = new AmbientPlanner();
+        var amsterdam = At("Amsterdam", 52.37, 4.9);
+        var shanghai = At("Shanghai", 31.23, 121.47, 2);
+        var utrecht = At("Utrecht", 52.09, 5.12);
+        // Calm moves come first (two between flights), then a travel move, then calm again.
+        Assert.Equal("travel", planner.Choose(amsterdam, shanghai, true, true).Key);
+        Assert.Equal("light-table", planner.Choose(shanghai, amsterdam, true, true).Key);
+        Assert.Equal("light-table", planner.Choose(amsterdam, shanghai, true, true).Key);
+        Assert.Equal("travel", planner.Choose(shanghai, amsterdam, true, true).Key);
+        // Close places are no journey: a new day still gets the page turn.
+        Assert.False(AmbientPlanner.IsFar(amsterdam, utrecht));
+        var calm = new AmbientPlanner();
+        Assert.Equal("page-turn", calm.Choose(amsterdam, At("Utrecht", 52.09, 5.12, 3), true, true).Key);
+    }
+
+    [Fact]
+    public void TravelTakesLongerForLongerDistancesAndGetsExtraRest()
+    {
+        var hop = new TravelTransition(new SlidePlace(52.37, 4.9), new SlidePlace(50.11, 8.68));
+        var world = new TravelTransition(new SlidePlace(52.37, 4.9), new SlidePlace(31.23, 121.47));
+        Assert.Equal(TimeSpan.FromSeconds(7), hop.Duration);
+        Assert.Equal(TimeSpan.FromSeconds(10), world.Duration);
+        Assert.Equal(TimeSpan.FromMilliseconds(7500), AmbientPlanner.ExtraHold(world, TimeSpan.FromSeconds(5)));
+        Assert.Equal(new LayerFrame(1, 1, 0, 0), world.At(1).Incoming);
+    }
 }

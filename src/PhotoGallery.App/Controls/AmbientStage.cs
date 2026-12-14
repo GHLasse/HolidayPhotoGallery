@@ -15,9 +15,11 @@ namespace PhotoGallery.App.Controls;
 /// ("ready"), then moves when told to ("settled" when it has settled on the new photo, full screen). Photos reach the page
 /// as JPEG copies in a temporary folder (deleted again when the show ends); nothing goes to the network.
 /// </summary>
-internal sealed class AmbientStage(WebView2 web)
+internal sealed class AmbientStage(WebView2 web, string assetFolder = "ambient", string page = "ambient.html")
 {
-    private const string PageHost = "ambient.photogallery.local", PhotoHost = "ambient-photos.photogallery.local";
+    private const string PhotoHost = "ambient-photos.photogallery.local";
+
+    private readonly string _pageHost = assetFolder + ".photogallery.local";
 
     private static readonly string s_photoFolder = Path.Combine(LibrarySettings.DefaultDataFolder, "slideshow-cache");
 
@@ -39,7 +41,7 @@ internal sealed class AmbientStage(WebView2 web)
                                                                                   new CoreWebView2EnvironmentOptions());
             await web.EnsureCoreWebView2Async(environment);
             var core = web.CoreWebView2;
-            core.SetVirtualHostNameToFolderMapping(PageHost, Path.Combine(AppContext.BaseDirectory, "Assets", "ambient"), CoreWebView2HostResourceAccessKind.Allow);
+            core.SetVirtualHostNameToFolderMapping(_pageHost, Path.Combine(AppContext.BaseDirectory, "Assets", assetFolder), CoreWebView2HostResourceAccessKind.Allow);
             core.SetVirtualHostNameToFolderMapping(PhotoHost, s_photoFolder, CoreWebView2HostResourceAccessKind.Allow);
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
@@ -50,7 +52,7 @@ internal sealed class AmbientStage(WebView2 web)
             core.WebMessageReceived += OnMessage;
             var loaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             _ready = loaded;
-            web.Source = new Uri($"https://{PageHost}/ambient.html");
+            web.Source = new Uri($"https://{_pageHost}/{page}");
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
             timeout.Token.Register(() => loaded.TrySetResult(false));
             IsReady = await loaded.Task;
