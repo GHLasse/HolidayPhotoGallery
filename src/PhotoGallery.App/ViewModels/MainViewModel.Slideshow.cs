@@ -26,6 +26,9 @@ public sealed partial class MainViewModel
             ? new SlidePlace(g.Latitude, g.Longitude, photo.Place?.City ?? photo.Place?.State ?? photo.Place?.Country)
             : null;
 
+    /// <summary>The named faces of a photo for the face to face move: upright, the people hidden in Discover left out.</summary>
+    internal IReadOnlyList<SlideFace> FacesOf(IndexedPhoto photo) => SlideFaces.Of(photo.People, photo.Orientation, HiddenPeople);
+
     public bool SlideshowLightTable => _settings.SlideshowLightTable;
 
     public void SaveSlideshow(int seconds, int minRating, bool lightTable)
@@ -44,7 +47,7 @@ public sealed partial class MainViewModel
     /// </summary>
     public IReadOnlyList<Slide> SlidesOf(IEnumerable<PhotoItemViewModel> items) =>
         SlidePlaylist.Build(items.Select(i => new SlideCandidate(i.Path, i.IsVideo, i.Rating, i.Photo.Rejected,
-                                                                 Taken: i.Photo.DateTaken?.Local, Place: PlaceOf(i.Photo),
+                                                                 Taken: i.Photo.DateTaken?.Local, Place: PlaceOf(i.Photo), Faces: FacesOf(i.Photo),
                                                                  StackKey: StackOf(i) is [var first, ..] ? first.Path : null,
                                                                  IsStackBest: i.IsBestShot)),
                             SlideshowMinRating, IsPrivateMode);
@@ -75,7 +78,7 @@ public sealed partial class MainViewModel
             App.Trace($"slideshow stacks: {ex.Message}");
         }
         return SlidePlaylist.Build(items.Select(i => new SlideCandidate(i.Path, i.IsVideo, i.Rating, i.Photo.Rejected,
-                                                                        Taken: i.Photo.DateTaken?.Local, Place: PlaceOf(i.Photo),
+                                                                        Taken: i.Photo.DateTaken?.Local, Place: PlaceOf(i.Photo), Faces: FacesOf(i.Photo),
                                                                         StackKey: stackOf.TryGetValue(i, out var s) ? s.Key : null,
                                                                         IsStackBest: stackOf.TryGetValue(i, out var b) && b.Best)),
                                    SlideshowMinRating, IsPrivateMode);
