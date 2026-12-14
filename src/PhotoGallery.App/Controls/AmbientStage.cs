@@ -211,10 +211,14 @@ internal sealed class AmbientStage(WebView2 web, string assetFolder = "ambient",
             if (IsReady)
             {
                 var shown = _shown;
-                await web.CoreWebView2.ExecuteScriptAsync("A.finish()");
-                await Task.Delay(320); // the page dissolves away over 200 ms
+                // The page's last picture is the same as the app's now, so it stays up while the app's photo is drawn
+                // and then goes away at once (a dissolve let the half-drawn photo underneath flicker through).
+                await Task.Delay(280);
                 if (shown == _shown)
+                {
                     Hide();
+                    await web.CoreWebView2.ExecuteScriptAsync("A.reset()");
+                }
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

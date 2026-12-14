@@ -46,17 +46,14 @@ public sealed partial class MainWindow
     }
 
     /// <summary>
-    /// The palette's colours for the slideshow's light table: the table's two shades and the album cover (accent), in
-    /// the colours of the app's light or dark theme, as CSS hex colours.
+    /// The palette's three colours for the slideshow's light table: the table is the dark sea colour in two shades, the
+    /// album cover the accent, as CSS hex colours.
     /// </summary>
     internal static object AmbientTheme()
     {
-        var dark = s_themeKey == "Dark";
-        var shades = dark ? s_darkShades : s_lightShades;
+        var g = s_palette.Globe(s_themeKey == "Dark");
         static string Hex(Rgb c) => $"#{c.R:x2}{c.G:x2}{c.B:x2}";
-        return shades is null
-            ? new { t0 = dark ? "#2b2b2b" : "#f3f3f3", t1 = dark ? "#1c1c1c" : "#dcdcdc", acc = "#1f7a72" }
-            : new { t0 = Hex(shades.WindowBackground), t1 = Hex(shades.BarBackground), acc = Hex(shades.Accent) };
+        return new { t0 = Hex(g.Sea.Mix(Rgb.White, 0.06)), t1 = Hex(g.Sea.Mix(Rgb.Black, 0.35)), acc = Hex(g.Land) };
     }
 
     /// <summary>
