@@ -13,13 +13,18 @@
         <WebView2 x:Name="AmbientWeb" Canvas.ZIndex="5" IsHitTestVisible="False" IsTabStop="False" Width="1" Height="1" HorizontalAlignment="Left" VerticalAlignment="Top" />
         <!-- The plane flight between photos taken far apart (travel move), the same way. -->
         <WebView2 x:Name="TravelWeb" Canvas.ZIndex="5" IsHitTestVisible="False" IsTabStop="False" Width="1" Height="1" HorizontalAlignment="Left" VerticalAlignment="Top" />
+        <!-- The warm table of the light table move (colours set in code from the palette); invisible between moves. -->
+        <Border x:Name="TableBg" Opacity="0" IsHitTestVisible="False" />
         <Grid x:Name="LayerA" Opacity="0">
-            <Image x:Name="ImageA" Stretch="Uniform" />
+            <!-- The white print border of the light table move: as big as the picture, scaled up a little during the move. -->
+            <Rectangle x:Name="FrameA" Fill="White" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" />
+            <Image x:Name="ImageA" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
             <MediaPlayerElement x:Name="VideoA" Stretch="Uniform" AutoPlay="False" AreTransportControlsEnabled="False" Visibility="Collapsed" />
             <TextBlock x:Name="ErrorA" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="480" Foreground="White" />
         </Grid>
         <Grid x:Name="LayerB" Opacity="0">
-            <Image x:Name="ImageB" Stretch="Uniform" />
+            <Rectangle x:Name="FrameB" Fill="White" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" />
+            <Image x:Name="ImageB" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
             <MediaPlayerElement x:Name="VideoB" Stretch="Uniform" AutoPlay="False" AreTransportControlsEnabled="False" Visibility="Collapsed" />
             <TextBlock x:Name="ErrorB" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="480" Foreground="White" />
         </Grid>

@@ -35,6 +35,7 @@ public sealed partial class SlideshowPlayer : UserControl
         public Image Image { get; } = image;
         public MediaPlayerElement Video { get; } = video;
         public TextBlock Error { get; } = error;
+        public Microsoft.UI.Xaml.Shapes.Rectangle Frame { get; init; } = null!;
         public MediaPlayer Player { get; } = new() { AutoPlay = false, IsLoopingEnabled = false };
 
         /// <summary>The show version the layer was filled for; events from an older fill are ignored.</summary>
@@ -62,8 +63,8 @@ public sealed partial class SlideshowPlayer : UserControl
     public SlideshowPlayer()
     {
         InitializeComponent();
-        _a = new Layer(LayerA, ImageA, VideoA, ErrorA);
-        _b = new Layer(LayerB, ImageB, VideoB, ErrorB);
+        _a = new Layer(LayerA, ImageA, VideoA, ErrorA) { Frame = FrameA };
+        _b = new Layer(LayerB, ImageB, VideoB, ErrorB) { Frame = FrameB };
         foreach (var layer in new[] { _a, _b })
         {
             layer.Video.SetMediaPlayer(layer.Player);
@@ -174,6 +175,12 @@ public sealed partial class SlideshowPlayer : UserControl
         var from = _prev;
         _prev = slide;
         _prevIndex = session.Index;
+        if (transition is LightTableTransition && outgoing is not null)
+        {
+            await RunTableAsync(transition, outgoing, layer, version);
+            DecodeAhead(session);
+            return;
+        }
         if (IsAmbientMove(transition) && outgoing is not null && from is not null && StageFor(transition) is { IsReady: true })
         {
             await RunAmbientAsync(transition, from, outgoing, layer, session, version);
@@ -382,6 +389,8 @@ public sealed partial class SlideshowPlayer : UserControl
         var center = new Vector3((float)e.NewSize.Width / 2, (float)e.NewSize.Height / 2, 0);
         LayerA.CenterPoint = center;
         LayerB.CenterPoint = center;
+        TableBg.Width = e.NewSize.Width;
+        TableBg.Height = e.NewSize.Height;
         // Photos are decoded at the screen's size, not the camera's.
         var scale = XamlRoot?.RasterizationScale ?? 1.0;
         _maxSize = (uint)Math.Clamp(Math.Max(e.NewSize.Width, e.NewSize.Height) * scale, 800, 4096);
