@@ -55,7 +55,7 @@ public sealed partial class MainViewModel
                 var photo = item.Photo;
                 try
                 {
-                    await Task.Run(() => _index.Upsert([photo.MovedTo(PhotoMover.MakeCopy(photo.Path))]));
+                    await Task.Run(() => _index.Upsert((IndexedPhoto[])[photo.MovedTo(PhotoMover.MakeCopy(photo.Path))]));
                     done++;
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -152,7 +152,7 @@ public sealed partial class MainViewModel
                     {
                         var target = PhotoMover.Transfer(photo.Path, folder, copy);
                         if (copy)
-                            _index.Upsert([photo.MovedTo(target)]);
+                            _index.Upsert((IndexedPhoto[])[photo.MovedTo(target)]);
                         else
                             _index.Move(photo, target);
                         return target;

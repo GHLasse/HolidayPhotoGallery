@@ -225,7 +225,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 return;
             // Photos whose save failed for broken details get a Repair button on the banner that says so.
             var broken = TakeBrokenDetails();
-            Notify(value, NoticeSeverity.Error, actions: broken.Count == 0 ? null : [new NoticeAction(Tr("Repair"), () => MendDetailsAsync(broken))]);
+            Notify(value, NoticeSeverity.Error, actions: broken.Count == 0 ? null : (NoticeAction[])[new NoticeAction(Tr("Repair"), () => MendDetailsAsync(broken))]);
         }
     }
 
@@ -596,7 +596,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Folders.Add(node);
         OnPropertyChanged(nameof(HasNoFolders));
 
-        await IndexFoldersAsync([path]);
+        await IndexFoldersAsync((string[])[path]);
         SelectedFolder = node;
     }
 
@@ -972,7 +972,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             var done = 0;
             StatusText = progress(1, real.Count);
             await foreach (var group in BatchWriter.WriteAsync(_metadata, _indexer,
-                               [.. real.Select(e => (e.Item.Path, e.Changes with { SyncOtherDates = e.Changes.DateTaken is not null && _settings.KeepDatesInSync }))],
+                               ((string, MetadataChanges)[])[.. real.Select(e => (e.Item.Path, e.Changes with { SyncOtherDates = e.Changes.DateTaken is not null && _settings.KeepDatesInSync }))],
                                BatchWriter.SideBySide(_exifTool)))
             {
                 using (Editor.HoldReloads())
@@ -1155,8 +1155,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>Sets one photo's star rating straight away, as the compare view does.</summary>
     public Task SetRatingAsync(PhotoItemViewModel item, int stars)
     {
-        var before = Marks([item]);
-        QueueMarks([item], new MetadataChanges { Rating = stars });
+        var before = Marks((PhotoItemViewModel[])[item]);
+        QueueMarks((PhotoItemViewModel[])[item], new MetadataChanges { Rating = stars });
         RememberMarks(Tr("rating of {0}", item.FileName), before);
         return Task.CompletedTask;
     }
@@ -1177,7 +1177,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (_metadata is null || items.Count == 0)
             return;
-        QueueSave([.. items.Select(i => (i, changes))], null);
+        QueueSave(((PhotoItemViewModel, MetadataChanges)[])[.. items.Select(i => (i, changes))], null);
         FlagsChanged?.Invoke();
     }
 
@@ -1210,7 +1210,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
 
         var dated = items.Where(i => i.Photo.DateTaken is not null).ToList();
-        var failures = await WriteChangesAsync([.. dated.Select(item =>
+        var failures = await WriteChangesAsync(((PhotoItemViewModel, MetadataChanges)[])[.. dated.Select(item =>
         {
             var date = item.Photo.DateTaken!.Value;
             return (item, new MetadataChanges
@@ -1244,7 +1244,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         var items = placed.Select(p => p.Item).ToList();
         Dictionary<string, TrackMatch> fromTracks = removing ? [] : await TrackFactsAsync(placed);
-        var failures = await WriteChangesAsync([.. placed.Select(p =>
+        var failures = await WriteChangesAsync(((PhotoItemViewModel, MetadataChanges)[])[.. placed.Select(p =>
         {
             var changes = p.Position is { } position ? new MetadataChanges { Location = position } : new MetadataChanges { RemoveLocation = true };
             if (fromTracks.TryGetValue(p.Item.Path, out var track))
@@ -1264,7 +1264,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         // Written in the background like a rating; dragging the arrow again before it is saved joins that save.
         if (_metadata is not null)
-            QueueSave([(item, new MetadataChanges { Direction = degrees })], null);
+            QueueSave(((PhotoItemViewModel, MetadataChanges)[])[(item, new MetadataChanges { Direction = degrees })], null);
         return Task.CompletedTask;
     }
 
@@ -1495,7 +1495,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var failures = await WriteChangesAsync([.. todo.Select(x => (x.Item, new MetadataChanges { Tags = x.New!.Value.Tags, AutoTags = x.New!.Value.AutoTags }))],
+        var failures = await WriteChangesAsync(((PhotoItemViewModel, MetadataChanges)[])[.. todo.Select(x => (x.Item, new MetadataChanges { Tags = x.New!.Value.Tags, AutoTags = x.New!.Value.AutoTags }))],
             (n, total) => ProgressLabel.Of(Tr("Removing auto tags"), n, total));
         var done = todo.Count - failures.Count;
 
@@ -1593,7 +1593,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var failures = await WriteChangesAsync([.. tagged.Select(item =>
+        var failures = await WriteChangesAsync(((PhotoItemViewModel, MetadataChanges)[])[.. tagged.Select(item =>
         {
             var (tags, autoTags) = AutoTags.Replace(item.Photo.Tags, item.Photo.AutoTags, []);
             return (item, new MetadataChanges { Tags = tags, AutoTags = autoTags });
@@ -1813,7 +1813,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private async Task AfterFileReplacedAsync(PhotoItemViewModel item, string oldPath, string newPath)
     {
         if (!string.Equals(oldPath, newPath, StringComparison.OrdinalIgnoreCase))
-            await Task.Run(() => _index.Remove([oldPath]));
+            await Task.Run(() => _index.Remove((string[])[oldPath]));
         if (await _indexer!.RefreshFileAsync(newPath) is { } updated)
             item.Photo = updated;
         await ForgetPictureAsync(oldPath, newPath);

@@ -93,7 +93,7 @@ public sealed partial class MainWindow
         if (_gridScroller is not { } scroller || scroller.ViewportHeight <= 0)
             return;
         _anchorItem = null;
-        IEnumerable<PhotoItemViewModel> candidates = preferred is null ? PhotoGrid.SelectedItems.OfType<PhotoItemViewModel>().Reverse() : [preferred];
+        IEnumerable<PhotoItemViewModel> candidates = preferred is null ? PhotoGrid.SelectedItems.OfType<PhotoItemViewModel>().Reverse() : (PhotoItemViewModel[])[preferred];
         foreach (var item in candidates)
         {
             if (TopInGrid(item) is { } y && y > -ViewModel.TileSize && y < scroller.ViewportHeight)

@@ -61,7 +61,7 @@ public sealed partial class MainWindow
             button.Click += (_, _) =>
             {
                 var ignore = new MenuFlyoutItem { Text = Tr("Ignore quality hints for this photo"), Icon = new FontIcon { Glyph = "\uE7BA" } };
-                ignore.Click += async (_, _) => await ViewModel.IgnoreQualityHintsAsync([item]);
+                ignore.Click += async (_, _) => await ViewModel.IgnoreQualityHintsAsync((PhotoItemViewModel[])[item]);
                 var menu = new MenuFlyout();
                 menu.Items.Add(ignore);
                 menu.ShowAt(button);

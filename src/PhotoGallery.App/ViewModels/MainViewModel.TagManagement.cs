@@ -83,7 +83,7 @@ public sealed partial class MainViewModel
 
         var files = change.Files.ToDictionary(f => f.Path, StringComparer.OrdinalIgnoreCase);
         var skipped = 0;
-        var (restoredFiles, failures) = await RewriteFilesAsync([.. files.Keys], (path, read) =>
+        var (restoredFiles, failures) = await RewriteFilesAsync((string[])[.. files.Keys], (path, read) =>
         {
             var file = files[path];
             // A photo whose tags changed again since is left as it is.

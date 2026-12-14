@@ -80,12 +80,12 @@ public sealed partial class MainViewModel
                 if (_metadata is not null && _indexer is not null)
                 {
                     results = await BatchWriter.WriteGroupAsync(_metadata, _indexer,
-                        [.. group.Select(g => (g.Path, g.Changes with { SyncOtherDates = g.Changes.DateTaken is not null && _settings.KeepDatesInSync }))],
+                        ((string, MetadataChanges)[])[.. group.Select(g => (g.Path, g.Changes with { SyncOtherDates = g.Changes.DateTaken is not null && _settings.KeepDatesInSync }))],
                         sideBySide);
                 }
                 else
                 {
-                    results = [.. group.Select(g => new WriteResult(g.Path, null, null))];
+                    results = (WriteResult[])[.. group.Select(g => new WriteResult(g.Path, null, null))];
                 }
 
                 // Thousands of photos change here; the info pane shows them once per group, not as each one changes.

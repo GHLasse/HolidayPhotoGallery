@@ -71,7 +71,7 @@ public sealed class PrivateTests : IDisposable
 
         _index.SavePictureHashes([(hidden, 42UL)]);
         Assert.DoesNotContain(hidden, _index.GetNotPictureHashed(10));
-        Assert.Empty(_index.GetPictureHashes().Keys.Where(k => k == hidden)); // still hidden from what's shown
+        Assert.DoesNotContain(hidden, _index.GetPictureHashes().Keys); // still hidden from what's shown
     }
 
     [Fact]

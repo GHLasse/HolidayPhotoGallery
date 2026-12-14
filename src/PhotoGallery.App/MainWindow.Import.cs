@@ -32,7 +32,7 @@ public sealed partial class MainWindow
             {
                 var root = card.RootDirectory.FullName;
                 ViewModel.Offer(Tr("A memory card or camera was connected ({0}). Import its new photos?", card.Name.TrimEnd('\\')),
-                    [new NoticeAction(Tr("Import…"), () => ImportAsync(root))]);
+                    (NoticeAction[])[new NoticeAction(Tr("Import…"), () => ImportAsync(root))]);
             }
             _cardsSeen.IntersectWith(cards.Select(c => c.Name));
         };

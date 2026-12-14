@@ -89,9 +89,9 @@ public sealed partial class MainWindow
             if (stars >= 0)
                 await ViewModel.SetRatingAsync(item, stars);
             else if (key == VirtualKey.P)
-                await ViewModel.ToggleFlagAsync([item]);
+                await ViewModel.ToggleFlagAsync((global::PhotoGallery.App.ViewModels.PhotoItemViewModel[])[item]);
             else
-                await ViewModel.ToggleRejectAsync([item]);
+                await ViewModel.ToggleRejectAsync((global::PhotoGallery.App.ViewModels.PhotoItemViewModel[])[item]);
             AfterMarkInViewer();
             return;
         }

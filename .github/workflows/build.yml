@@ -42,7 +42,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Version
         id: version
         env:
@@ -55,15 +55,15 @@ jobs:
   core-tests-linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
       - name: Install ExifTool
         run: sudo apt-get update && sudo apt-get install -y libimage-exiftool-perl
       # The auto-tagging model (about 750 MB), so the tests run it on a real photo.
       - name: Cache tagging model
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/tag-model
           key: tag-model-siglip2-base-patch16-224-fp16-v1
@@ -101,7 +101,7 @@ jobs:
             61a7b147390c64585d6c3543dd6fc636906c9af3865a5548f27f31aee1d4c8e2 "$dir/tokenizer.model" | sha256sum -c
           echo "PHOTOGALLERY_TAG_MODEL=$dir" >> "$GITHUB_ENV"
       - name: Cache face models
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/face-model
           key: face-model-yunet-sface-v1
@@ -136,7 +136,7 @@ jobs:
           echo "PHOTOGALLERY_UPSCALE_MODEL=$dir" >> "$GITHUB_ENV"
       # The magic eraser's model (Big-LaMa, about 210 MB), so the tests erase with it.
       - name: Cache eraser model
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/erase-model
           key: erase-model-big-lama-c3c0c9e4
@@ -150,7 +150,7 @@ jobs:
           echo "PHOTOGALLERY_ERASE_MODEL=$dir" >> "$GITHUB_ENV"
       # The face restoration models of Scale up (GFPGAN 1.4 and RestoreFormer++, about 630 MB), so the tests restore real faces with them.
       - name: Cache face restoration model
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/face-restore-model
           key: face-restore-model-gfpgan-1.4-accc4757-restoreformer-164818b7
@@ -166,7 +166,7 @@ jobs:
           echo "PHOTOGALLERY_FACE_RESTORE_MODEL=$dir" >> "$GITHUB_ENV"
       # The noise reduction model (SCUNet, about 77 MB), so the tests take grain out with it.
       - name: Cache noise reduction model
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/denoise-model
           key: denoise-model-scunet-color-real-psnr-6d11417e
@@ -185,7 +185,7 @@ jobs:
           echo "PHOTOGALLERY_DENOISE_MODEL=$dir" >> "$GITHUB_ENV"
       # The blur removal model (NAFNet, about 92 MB) and a sharp photo to shake, so the tests take blur out with it.
       - name: Cache blur removal model
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/deblur-model
           key: deblur-model-nafnet-48b10fa5
@@ -207,8 +207,8 @@ jobs:
     env:
       APP_VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
       # ExifTool is kept in the cache and fetched again once a month, so a slow exiftool.org doesn't stop the
@@ -219,7 +219,7 @@ jobs:
         run: '"month=" + (Get-Date -Format "yyyy-MM") | Out-File -FilePath $env:GITHUB_OUTPUT -Append'
       - name: Cache ExifTool
         id: exiftool-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: tools/exiftool
           key: exiftool-win-${{ steps.exiftool-key.outputs.month }}
@@ -242,7 +242,7 @@ jobs:
           "$PWD\tools\exiftool" | Out-File -FilePath $env:GITHUB_PATH -Append
       # The tagging model here too: ONNX Runtime on Windows loads it differently than on Linux.
       - name: Cache tagging model
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/tag-model
           key: tag-model-siglip2-base-patch16-224-fp16-v1
@@ -281,7 +281,7 @@ jobs:
           Get-ChildItem $dir
           "PHOTOGALLERY_TAG_MODEL=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append
       - name: Cache face models
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/face-model
           key: face-model-yunet-sface-v1
@@ -375,7 +375,7 @@ jobs:
           }
       - name: Upload app
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: HolidayPhotoGallery-win-x64
           path: src/PhotoGallery.App/bin/x64/Release/net10.0-windows10.0.19041.0/win-x64/
@@ -420,7 +420,7 @@ jobs:
           if (Test-Path $shortcut) { throw 'Uninstall left the Start menu entry behind' }
           'Uninstalled cleanly'
       - name: Upload installer
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: HolidayPhotoGallery-Setup-x64
           path: installer-output/*.exe
@@ -434,10 +434,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
       - name: Publish release

@@ -216,8 +216,8 @@ public sealed partial class MainWindow
                 // An iris is about 0.09 of the distance between the eyes across its half; the red is never taken larger
                 // (0.6 of this circle), and there is room for the detector’s eye point to be a little off.
                 var radius = apart * 0.16 / Math.Max(pixels.Width, pixels.Height);
-                eyes.Add(new RetouchStroke(RetouchTool.RedEye, [left], radius, iris));
-                eyes.Add(new RetouchStroke(RetouchTool.RedEye, [right], radius, iris));
+                eyes.Add(new RetouchStroke(RetouchTool.RedEye, ((double, double)[])[left], radius, iris));
+                eyes.Add(new RetouchStroke(RetouchTool.RedEye, ((double, double)[])[right], radius, iris));
             }
             if (eyes.Count == 0)
             {
@@ -234,7 +234,7 @@ public sealed partial class MainWindow
                     return;
                 RetouchHint.Text = ProgressLabel.Of(Tr("Checking eyes"), k + 1, eyes.Count);
                 var eye = eyes[k];
-                if (await Task.Run(() => Retouch.Apply(picture.Pixels, picture.Width, picture.Height, [eye], null)) > 0)
+                if (await Task.Run(() => Retouch.Apply(picture.Pixels, picture.Width, picture.Height, (RetouchStroke[])[eye], null)) > 0)
                     fixedEyes.Add(eye);
             }
             if (cancel.IsCancellationRequested || !ReferenceEquals(pixels, _viewerPixels) || generation != _retouchGeneration)
@@ -301,7 +301,7 @@ public sealed partial class MainWindow
                 try
                 {
                     using var eraser = stroke.Tool == RetouchTool.Erase ? await Task.Run(() => ViewModel.UseEraser()) : null;
-                    changes = await Task.Run(() => Retouch.Apply(picture.Pixels, picture.Width, picture.Height, [stroke], eraser?.Model));
+                    changes = await Task.Run(() => Retouch.Apply(picture.Pixels, picture.Width, picture.Height, (RetouchStroke[])[stroke], eraser?.Model));
                 }
                 catch (Exception ex) when (ex is Microsoft.ML.OnnxRuntime.OnnxRuntimeException or IOException or InvalidOperationException)
                 {

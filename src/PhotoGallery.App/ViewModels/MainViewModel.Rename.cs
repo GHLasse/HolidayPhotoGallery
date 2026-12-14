@@ -54,7 +54,7 @@ public sealed partial class MainViewModel
             var back = done.Select(d => (d.Photo.MovedTo(d.NewPath), d.Photo.FileName)).ToList();
             if (undoing)
                 Offer(Tr("Gave {0} their names back.", PhotoCount(done.Count)),
-                      [new NoticeAction(Tr("Redo"), () => RenamePhotosAsync(back))]);
+                      (NoticeAction[])[new NoticeAction(Tr("Redo"), () => RenamePhotosAsync(back))]);
             else
                 Inform(Tr("Renamed {0}.", PhotoCount(done.Count)), () => RenamePhotosAsync(back, undoing: true));
         }

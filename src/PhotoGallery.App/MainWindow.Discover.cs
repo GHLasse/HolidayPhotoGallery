@@ -133,7 +133,7 @@ public sealed partial class MainWindow
         }
         _heroCaption = new TextBlock { Foreground = new SolidColorBrush(Microsoft.UI.Colors.White), TextTrimming = TextTrimming.CharacterEllipsis };
         _heroFront.Tag = _heroPhotos[0];
-        LoadInto(_heroFront, _heroPhotos[0].Path, 1024);
+        _ = LoadInto(_heroFront, _heroPhotos[0].Path, 1024);
         _heroCaption.Text = HeroCaption(_heroPhotos[0]);
 
         var all = groups.SelectMany(g => g.Photos).ToList();
@@ -355,7 +355,7 @@ public sealed partial class MainWindow
     {
         var image = new Image { Stretch = Stretch.UniformToFill };
         if (picturePath is not null)
-            LoadInto(image, picturePath, PhotoItemViewModel.ThumbnailSize);
+            _ = LoadInto(image, picturePath, PhotoItemViewModel.ThumbnailSize);
         var picture = new Border
         {
             Width = width,
@@ -442,7 +442,7 @@ public sealed partial class MainWindow
             DiscoverMenuItem(Tr("Show in its folder"), "", () =>
             {
                 var p = photo();
-                Reveal(p.Folder, [p.Path]);
+                Reveal(p.Folder, (string[])[p.Path]);
             }),
         },
     };
@@ -454,9 +454,9 @@ public sealed partial class MainWindow
         var subtitle = $"{DateSpan(trip.From, trip.To)} · {Days(trip.Days)} · {Photos(trip.Photos.Count)}";
         var menu = new MenuFlyout();
         if (trip.AlbumFolder is { } album)
-            menu.Items.Add(DiscoverMenuItem(Tr("Open the album"), "", () => Reveal(album, [trip.Cover.Path])));
+            menu.Items.Add(DiscoverMenuItem(Tr("Open the album"), "", () => Reveal(album, (string[])[trip.Cover.Path])));
         else
-            menu.Items.Add(DiscoverMenuItem(Tr("Show in its folder"), "", () => Reveal(trip.Cover.Folder, [trip.Cover.Path])));
+            menu.Items.Add(DiscoverMenuItem(Tr("Show in its folder"), "", () => Reveal(trip.Cover.Folder, (string[])[trip.Cover.Path])));
         return Card(trip.Cover.Path, name, subtitle, () => PlayShelf(trip.Photos), menu);
     }
 

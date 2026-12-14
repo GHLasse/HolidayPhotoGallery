@@ -34,7 +34,7 @@ public sealed partial class MainWindow
             var tooltip = badge.IsOnAll
                 ? (badge.IsAuto ? Tr("Show only photos tagged {0} (added by auto-tagging)", tag) : Tr("Show only photos tagged {0}", tag))
                 : Tr("{0} of the {1} selected photos have this tag. Click to add it to all of them.", badge.Count, badge.Of);
-            Action click = badge.IsOnAll ? () => ViewModel.FilterByTag(tag) : () => ViewModel.Editor.AddTags([tag]);
+            Action click = badge.IsOnAll ? () => ViewModel.FilterByTag(tag) : () => ViewModel.Editor.AddTags((string[])[tag]);
             // A tag in a tree (M-5): each level can be clicked on its own, "Animals" shows every animal.
             var levels = badge.IsOnAll && TagTree.IsPath(tag) ? TagTree.Ancestors(tag).Append(tag).ToList() : null;
             TagBadges.Children.Add(Badge(badge.Label, badge.IsAuto, outlined: !badge.IsOnAll, tooltip, click,

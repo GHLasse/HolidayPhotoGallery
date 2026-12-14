@@ -9,6 +9,8 @@ namespace PhotoGallery.App;
 /// </summary>
 public static class Busy
 {
+    internal static readonly List<WeakReference<FrameworkElement>> Gated = [];
+
     public static readonly DependencyProperty GateProperty = DependencyProperty.RegisterAttached(
         "Gate", typeof(bool), typeof(Busy), new PropertyMetadata(false, (d, e) =>
         {
@@ -20,5 +22,4 @@ public static class Busy
 
     public static void SetGate(DependencyObject element, bool value) => element.SetValue(GateProperty, value);
 
-    internal static readonly List<WeakReference<FrameworkElement>> Gated = [];
 }
