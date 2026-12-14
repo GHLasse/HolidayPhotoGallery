@@ -52,6 +52,13 @@ public sealed partial class MainWindow
         return (ToColor(g.Sea.Mix(Rgb.White, 0.06)), ToColor(g.Sea.Mix(Rgb.Black, 0.35)));
     }
 
+    /// <summary>The washing line move's colours: the pegs in the palette's accent, the dates in a light tint of the table colour.</summary>
+    internal static (Windows.UI.Color Accent, Windows.UI.Color Light) LineColours()
+    {
+        var g = s_palette.Globe(s_themeKey == "Dark");
+        return (ToColor(g.Land), ToColor(g.Sea.Mix(Rgb.White, 0.72)));
+    }
+
     /// <summary>
     /// The palette's three colours for the slideshow's light table: the table is the dark sea colour in two shades, the
     /// album cover the accent, as CSS hex colours.

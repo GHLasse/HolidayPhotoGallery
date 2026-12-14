@@ -135,7 +135,7 @@ public sealed class TripTransition(SlidePlace from, SlidePlace to, TripVehicle v
 /// twice in three moves, so it stays a surprise.
 /// Videos and backward steps dissolve; with Windows' animation effects off every change is a 0.3 s dissolve.
 /// </summary>
-public sealed class AmbientPlanner(LandMask? land = null)
+public sealed class AmbientPlanner(LandMask? land = null, Random? random = null)
 {
     /// <summary>Calm moves between two flights: at least this many.</summary>
     public const int CalmMovesBetweenStories = 2;
@@ -147,8 +147,19 @@ public sealed class AmbientPlanner(LandMask? land = null)
     public static readonly TimeSpan MinRest = TimeSpan.FromMilliseconds(2500);
 
     private int _calmMoves = CalmMovesBetweenStories;
+    private string? _lastTimeChange;
+    private readonly Random _random = random ?? Random.Shared;
 
-    public ISlideTransition Choose(Slide from, Slide to, bool forward, bool animations)
+    /// <summary>The keys of the moves that mean "time has passed", picked from at random for a new day (never the same one twice in a row).</summary>
+    public static readonly IReadOnlyList<string> TimeChangePool = ["page-turn", "washing-line"];
+
+    /// <summary>The photos around the two a move is chosen for: the ones before the first and after the second, the washing line hangs them too.</summary>
+    public sealed record Neighbours(IReadOnlyList<Slide> Before, IReadOnlyList<Slide> After)
+    {
+        public static readonly Neighbours None = new([], []);
+    }
+
+    public ISlideTransition Choose(Slide from, Slide to, bool forward, bool animations, Neighbours? around = null)
     {
         if (!animations)
             return new FadeTransition(PlainFade);
@@ -169,11 +180,33 @@ public sealed class AmbientPlanner(LandMask? land = null)
             if (IsNewDay(from, to))
             {
                 _calmMoves = 0;
-                return new PageTurnTransition();
+                return TimeChange(from, to, around ?? Neighbours.None);
             }
         }
         _calmMoves++;
         return new LightTableTransition();
+    }
+
+    /// <summary>One of the time change moves, picked at random, but never the one used last time.</summary>
+    private ISlideTransition TimeChange(Slide from, Slide to, Neighbours around)
+    {
+        var options = TimeChangePool.Where(key => key != _lastTimeChange).ToList();
+        var key = options[_random.Next(options.Count)];
+        _lastTimeChange = key;
+        return key == "washing-line" ? WashingLine(from, to, around) : new PageTurnTransition();
+    }
+
+    private static WashingLineTransition WashingLine(Slide from, Slide to, Neighbours around)
+    {
+        var prints = new List<Slide>();
+        prints.AddRange(around.Before.TakeLast(WashingLineTransition.Beyond));
+        var first = prints.Count;
+        prints.Add(from);
+        prints.AddRange(to.Skipped ?? []);
+        var last = prints.Count;
+        prints.Add(to);
+        prints.AddRange(around.After.Take(WashingLineTransition.Beyond));
+        return new WashingLineTransition(prints, first, last);
     }
 
     /// <summary>Whether both photos have a position and they are at least <see cref="TravelTransition.MinKm"/> apart.</summary>
@@ -201,6 +234,6 @@ public sealed class AmbientPlanner(LandMask? land = null)
     public static TimeSpan ExtraHold(ISlideTransition transition, TimeSpan photoTime)
     {
         var rest = photoTime - transition.Duration;
-        return rest >= MinRest || transition is not (LightTableTransition or PageTurnTransition or TravelTransition or TripTransition) ? TimeSpan.Zero : MinRest - rest;
+        return rest >= MinRest || transition is not (LightTableTransition or PageTurnTransition or WashingLineTransition or TravelTransition or TripTransition) ? TimeSpan.Zero : MinRest - rest;
     }
 }

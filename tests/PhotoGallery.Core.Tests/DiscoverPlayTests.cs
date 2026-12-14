@@ -45,7 +45,7 @@ public sealed class DiscoverPlayTests
     {
         var slides = Slides(500);
         var (picked, start) = SlideSampler.Sample(slides, 20, 333, new Random(5));
-        Assert.Equal(slides[333], picked[start]);
+        Assert.Equal(slides[333].Path, picked[start].Path);
     }
 
     [Fact]

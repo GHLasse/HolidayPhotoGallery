@@ -181,7 +181,13 @@ public sealed partial class SlideshowPlayer : UserControl
             DecodeAhead(session);
             return;
         }
-        if (IsAmbientMove(transition) && outgoing is not null && from is not null && StageFor(transition) is { IsReady: true })
+        if (transition is WashingLineTransition line && outgoing is not null)
+        {
+            await RunWashingLineAsync(line, outgoing, layer, version);
+            DecodeAhead(session);
+            return;
+        }
+        if (IsAmbientMove(transition) && transition is not WashingLineTransition && outgoing is not null && from is not null && StageFor(transition) is { IsReady: true })
         {
             await RunAmbientAsync(transition, from, outgoing, layer, session, version);
             DecodeAhead(session);
@@ -276,14 +282,14 @@ public sealed partial class SlideshowPlayer : UserControl
 
     // ---- Transitions ----
 
-    private void RunTransition(ISlideTransition transition, Layer? outgoing, Layer? incoming, Action? done)
+    private void RunTransition(ISlideTransition transition, Layer? outgoing, Layer? incoming, Action? done, int samples = 16)
     {
         FinishTransition();
         if (outgoing is not null)
             Canvas.SetZIndex(outgoing.Root, 1);
         if (incoming is not null)
             Canvas.SetZIndex(incoming.Root, 2);
-        var frames = SlideTransitions.Sample(transition);
+        var frames = SlideTransitions.Sample(transition, samples);
         var last = frames[^1].Frame;
         void Finish()
         {
