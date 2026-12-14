@@ -49,6 +49,8 @@ public sealed partial class MainViewModel
         _ = CheckQualityInBackgroundAsync();
         _ = AddPlaceNamesInBackgroundAsync();
         _ = SyncDatesInBackgroundAsync();
+        if (_settings.MusicFolders.Count > 0)
+            _ = ScanMusicAsync();
     }
 
     private CancellationTokenSource? _kickDelay;

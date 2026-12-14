@@ -1861,6 +1861,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _microsoftAuth?.Dispose();
         _exifTool?.Dispose();
         _index.Dispose();
+        _musicIndex?.Dispose();
         _geocoder?.Dispose();
         _elevation?.Dispose();
         _tagger.Dispose();

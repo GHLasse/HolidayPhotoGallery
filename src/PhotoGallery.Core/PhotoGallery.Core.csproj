@@ -19,6 +19,8 @@
     <PackageReference Include="Microsoft.ML.OnnxRuntime.Managed" Version="1.24.4" />
     <PackageReference Include="Microsoft.ML.Tokenizers" Version="2.0.1" />
     <PackageReference Include="SkiaSharp" Version="4.154.0" />
+    <!-- Reads the details of music files (MIT); the music index for slideshow music. -->
+    <PackageReference Include="z440.atl.core" Version="7.23.0" />
   </ItemGroup>
 
 </Project>
