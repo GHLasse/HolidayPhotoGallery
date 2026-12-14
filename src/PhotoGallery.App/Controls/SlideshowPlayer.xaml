@@ -9,10 +9,10 @@
 
     <!-- Full screen slideshow (AL-3): two layers take turns, the next slide fading in over the one before. -->
     <Grid x:Name="Stage" Background="Black">
-        <!-- Draws the ambient moves (light table, page turn); in front of the pictures, collapsed except while a move runs. -->
-        <WebView2 x:Name="AmbientWeb" Canvas.ZIndex="5" IsHitTestVisible="False" IsTabStop="False" Visibility="Collapsed" />
+        <!-- Draws the ambient moves (light table, page turn); 1 pixel big while it loads, then collapsed except while a move runs (a collapsed WebView2 does not load its page). -->
+        <WebView2 x:Name="AmbientWeb" Canvas.ZIndex="5" IsHitTestVisible="False" IsTabStop="False" Width="1" Height="1" HorizontalAlignment="Left" VerticalAlignment="Top" />
         <!-- The plane flight between photos taken far apart (travel move), the same way. -->
-        <WebView2 x:Name="TravelWeb" Canvas.ZIndex="5" IsHitTestVisible="False" IsTabStop="False" Visibility="Collapsed" />
+        <WebView2 x:Name="TravelWeb" Canvas.ZIndex="5" IsHitTestVisible="False" IsTabStop="False" Width="1" Height="1" HorizontalAlignment="Left" VerticalAlignment="Top" />
         <Grid x:Name="LayerA" Opacity="0">
             <Image x:Name="ImageA" Stretch="Uniform" />
             <MediaPlayerElement x:Name="VideoA" Stretch="Uniform" AutoPlay="False" AreTransportControlsEnabled="False" Visibility="Collapsed" />

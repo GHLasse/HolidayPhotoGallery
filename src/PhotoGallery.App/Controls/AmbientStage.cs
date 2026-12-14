@@ -78,6 +78,12 @@ internal sealed class AmbientStage(WebView2 web, string assetFolder = "ambient",
             timeout.Token.Register(() => loaded.TrySetResult(false));
             IsReady = await loaded.Task;
             _ready = null;
+            App.Trace($"ambient stage {page}: {(IsReady ? "ready" : "did not load")}");
+            Hide(); // it only loaded while 1 pixel big: now it is out of the way until a move needs it
+            web.Width = double.NaN;
+            web.Height = double.NaN;
+            web.HorizontalAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Stretch;
+            web.VerticalAlignment = Microsoft.UI.Xaml.VerticalAlignment.Stretch;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

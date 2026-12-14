@@ -94,6 +94,7 @@ public sealed partial class SlideshowPlayer
             HandOver();
         };
         var spec = await BuildSpecAsync(transition, from, session, stage);
+        App.Trace($"ambient move {transition.Key}: spec {(spec is null ? "missing" : "made")}");
         if (spec is not null && !handedOver)
             await stage.ShowAsync();
         var ready = spec is not null && !handedOver && await stage.PrepareAsync(spec, TimeSpan.FromSeconds(5));
@@ -102,6 +103,7 @@ public sealed partial class SlideshowPlayer
             HandOver();
             return;
         }
+        App.Trace($"ambient move {transition.Key}: page {(ready ? "ready" : "not ready")}");
         if (!ready)
         {
             stage.Hide();
@@ -113,7 +115,8 @@ public sealed partial class SlideshowPlayer
             });
             return;
         }
-        await stage.GoAsync(transition.Duration + TimeSpan.FromSeconds(3));
+        var finished = await stage.GoAsync(transition.Duration + TimeSpan.FromSeconds(3));
+        App.Trace($"ambient move {transition.Key}: {(finished ? "settled" : "stopped or timed out")}");
         HandOver();
     }
 
