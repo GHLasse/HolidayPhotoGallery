@@ -64,21 +64,25 @@ const loadPhoto = url => new Promise((res, rej) => { const i = new Image(); i.on
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
 
 // ---- The map ---------------------------------------------------------------------------------------------------
-// The street map's style cut down to the same stylised look as the globe: flat water (dark) and land (accent), country and
-// state boundaries, and the names of the larger cities; no roads, buildings, parks or small places.
+// The street map's style cut down to the same abstract look as the globe: flat sea (dark) and land (accent), country
+// borders only, and the names of a handful of the biggest cities. No rivers, lakes, roads, buildings or small places.
 function recolour(style) {
   const { ocean, land, bright } = TH;
   const layers = [];
+  const also = (l, f) => { l.filter = l.filter ? ["all", l.filter, f] : f; };
   for (const l of style.layers) {
     const id = (l.id || "") + " " + (l["source-layer"] || ""), sl = l["source-layer"] || "";
     l.paint = l.paint || {}; l.layout = l.layout || {};
     if (l.type === "background") { l.paint["background-color"] = land; layers.push(l); }
     else if (l.type === "fill" && sl === "water") {
+      also(l, ["==", ["get", "class"], "ocean"]);   // the sea only: rivers and lakes are too detailed
       l.paint["fill-color"] = ocean; l.paint["fill-opacity"] = 1; delete l.paint["fill-pattern"]; delete l.paint["fill-outline-color"]; layers.push(l);
     } else if (l.type === "line" && sl === "boundary") {
-      l.paint["line-color"] = mixHex(land, ocean, .5); l.paint["line-opacity"] = .85; l.paint["line-width"] = 1.3; delete l.paint["line-dasharray"]; layers.push(l);
-    } else if (l.type === "symbol" && /place/.test(id) && /city|town/.test(id) && !/country|state|continent/.test(id)) {
-      l.paint["text-color"] = bright; l.paint["text-halo-color"] = ocean; l.paint["text-halo-width"] = 1.5; l.paint["text-opacity"] = .9;
+      also(l, ["<=", ["to-number", ["get", "admin_level"], 9], 2]);   // countries only
+      l.paint["line-color"] = mixHex(land, ocean, .5); l.paint["line-opacity"] = .8; l.paint["line-width"] = 1.3; delete l.paint["line-dasharray"]; layers.push(l);
+    } else if (l.type === "symbol" && /place/.test(id) && /city/.test(id) && !/town|village|country|state|continent/.test(id)) {
+      l.paint["text-color"] = bright; l.paint["text-halo-color"] = ocean; l.paint["text-halo-width"] = 1.5; l.paint["text-opacity"] = .85;
+      l.layout["text-padding"] = 160; l.layout["text-allow-overlap"] = false; l.layout["text-size"] = 13;   // far apart: only a few fit
       delete l.layout["icon-image"]; layers.push(l);
     }
   }
@@ -152,19 +156,15 @@ function placeSnap(el, p, W, H, cx, cy, scale, border, opacity, tip) {
 function drawVehicle(x, y, ang, S) {
   const { ocean, bright } = TH;
   ctx.save(); ctx.translate(x, y); ctx.rotate(ang); ctx.scale(S, S);
-  ctx.shadowColor = "rgba(0,0,0,.45)"; ctx.shadowBlur = S * .35; ctx.shadowOffsetY = S * .12;
+  ctx.shadowColor = "rgba(0,0,0,.4)"; ctx.shadowBlur = S * .3; ctx.shadowOffsetY = S * .1;
   ctx.fillStyle = bright;
-  if (vehicle === "boat") {
-    ctx.beginPath(); ctx.moveTo(.62, 0); ctx.quadraticCurveTo(.3, -.3, -.5, -.26); ctx.lineTo(-.5, .26); ctx.quadraticCurveTo(.3, .3, .62, 0); ctx.closePath(); ctx.fill();
-    ctx.shadowColor = "transparent"; ctx.fillStyle = ocean; ctx.beginPath(); ctx.roundRect(-.22, -.13, .3, .26, .05); ctx.fill();
-    ctx.strokeStyle = bright; ctx.globalAlpha = .45; ctx.lineWidth = .06;   // the bow wave
-    ctx.beginPath(); ctx.moveTo(.2, -.3); ctx.lineTo(-.55, -.5); ctx.moveTo(.2, .3); ctx.lineTo(-.55, .5); ctx.stroke();
-  } else {
-    ctx.beginPath(); ctx.roundRect(-.55, -.27, 1.1, .54, .14); ctx.fill();
+  if (vehicle === "boat") {   // a plain hull with a pointed bow and a small cabin
+    ctx.beginPath(); ctx.moveTo(.7, 0); ctx.quadraticCurveTo(.35, -.34, -.55, -.3); ctx.lineTo(-.55, .3); ctx.quadraticCurveTo(.35, .34, .7, 0); ctx.closePath(); ctx.fill();
+    ctx.shadowColor = "transparent"; ctx.fillStyle = ocean; ctx.beginPath(); ctx.roundRect(-.3, -.14, .38, .28, .1); ctx.fill();
+  } else {   // a plain pill with a windscreen: nothing else, to match the flat look of the map
+    ctx.beginPath(); ctx.roundRect(-.6, -.3, 1.2, .6, .3); ctx.fill();
     ctx.shadowColor = "transparent"; ctx.fillStyle = ocean;
-    ctx.beginPath(); ctx.roundRect(.12, -.2, .22, .4, .05); ctx.fill();        // windscreen
-    ctx.beginPath(); ctx.roundRect(-.36, -.19, .16, .38, .04); ctx.fill();     // rear window
-    ctx.fillRect(-.36, -.3, .2, .05); ctx.fillRect(-.36, .25, .2, .05); ctx.fillRect(.2, -.3, .2, .05); ctx.fillRect(.2, .25, .2, .05);   // wheels
+    ctx.beginPath(); ctx.roundRect(.04, -.2, .36, .4, .12); ctx.fill();
   }
   ctx.restore();
 }
@@ -191,12 +191,12 @@ function render(time) {
   for (const [p, name] of [[pa, A.name], [pb, B.name]]) {
     ctx.fillStyle = ocean; ctx.beginPath(); ctx.arc(p.x, p.y, m * .016, 0, 7); ctx.fill();
     ctx.fillStyle = bright; ctx.beginPath(); ctx.arc(p.x, p.y, m * .011, 0, 7); ctx.fill();
-    if (name) { ctx.font = `600 ${Math.round(m * .022)}px "Segoe UI Variable","Segoe UI",sans-serif`; ctx.textAlign = "center"; ctx.shadowColor = "rgba(0,0,0,.6)"; ctx.shadowBlur = 4; ctx.fillText(name, p.x, p.y + m * .05); ctx.shadowBlur = 0; }
+    if (name) { ctx.font = `600 ${Math.round(m * .022)}px "Segoe UI Variable","Segoe UI",sans-serif`; ctx.textAlign = "center"; ctx.shadowColor = "rgba(0,0,0,.6)"; ctx.shadowBlur = 4; ctx.fillText(name, p.x, p.y + m * .06); ctx.shadowBlur = 0; }
   }
   // The vehicle, nose along the way.
   const p = at(u), p2 = at(Math.min(1, u + .01)), p1 = at(Math.max(0, u - .01));
   ctx.globalAlpha = show * smooth(0.2, 0.24, time) * (1 - smooth(0.76, 0.8, time));
-  drawVehicle(p.x, p.y, Math.atan2(p2.y - p1.y, p2.x - p1.x), m * .05);
+  drawVehicle(p.x, p.y, Math.atan2(p2.y - p1.y, p2.x - p1.x), m * .06);
   ctx.globalAlpha = 1;
   // The photos: the one you leave becomes a pinned photo and goes into its pin; the next grows out of its pin.
   const fa = fitBox(photos.a, W, H), fb = fitBox(photos.b, W, H), tipLen = 10, ease = x => x * x * (3 - 2 * x);
