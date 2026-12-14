@@ -11,6 +11,8 @@
     <Grid x:Name="Stage" Background="Black">
         <!-- Draws the ambient moves (light table, page turn); in front of the pictures, transparent and empty between moves. -->
         <WebView2 x:Name="AmbientWeb" Canvas.ZIndex="5" IsHitTestVisible="False" DefaultBackgroundColor="Transparent" />
+        <!-- The plane flight between photos taken far apart (travel move), the same way. -->
+        <WebView2 x:Name="TravelWeb" Canvas.ZIndex="5" IsHitTestVisible="False" DefaultBackgroundColor="Transparent" />
         <Grid x:Name="LayerA" Opacity="0">
             <Image x:Name="ImageA" Stretch="Uniform" />
             <MediaPlayerElement x:Name="VideoA" Stretch="Uniform" AutoPlay="False" AreTransportControlsEnabled="False" Visibility="Collapsed" />
