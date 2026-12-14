@@ -55,6 +55,28 @@ public sealed partial class MainWindow
             AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
         Native.KeepScreenOn.Set(true);
         SlideshowLayer.Play(slides, ViewModel.SlideshowPhotoTime, s_animations, startAt, ViewModel.SlideshowLightTable);
+        if (ViewModel.SlideshowLightTable && s_animations)
+            _ = LoadPersonLinksAsync(slides);
+    }
+
+    /// <summary>
+    /// Works out (in the background, or takes the cached) who appears together, once for the show, when at least two
+    /// slides have a named face: the face to face move needs it to tell linked people.
+    /// </summary>
+    private async Task LoadPersonLinksAsync(IReadOnlyList<Slide> slides)
+    {
+        if (slides.Count(s => s.Faces is { Count: > 0 }) < 2)
+            return;
+        try
+        {
+            var graph = await ViewModel.PeopleGraphAsync();
+            if (IsSlideshowOn)
+                SlideshowLayer.SetPersonLinks(new PersonLinks(graph));
+        }
+        catch (Exception ex)
+        {
+            App.Trace($"slideshow people links: {ex.Message}");
+        }
     }
 
     private void Slideshow_Ended(string? lastPath)

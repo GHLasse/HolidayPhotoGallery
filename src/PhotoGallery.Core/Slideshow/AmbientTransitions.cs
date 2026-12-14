@@ -135,7 +135,7 @@ public sealed class TripTransition(SlidePlace from, SlidePlace to, TripVehicle v
 /// twice in three moves, so it stays a surprise.
 /// Videos and backward steps dissolve; with Windows' animation effects off every change is a 0.3 s dissolve.
 /// </summary>
-public sealed class AmbientPlanner(LandMask? land = null, Random? random = null)
+public sealed class AmbientPlanner(LandMask? land = null, Random? random = null, PersonLinks? links = null)
 {
     /// <summary>Calm moves between two flights: at least this many.</summary>
     public const int CalmMovesBetweenStories = 2;
@@ -147,6 +147,9 @@ public sealed class AmbientPlanner(LandMask? land = null, Random? random = null)
     public static readonly TimeSpan MinRest = TimeSpan.FromMilliseconds(2500);
 
     private int _calmMoves = CalmMovesBetweenStories;
+
+    /// <summary>Who is linked to whom (the people graph), once it has been worked out; without it there is no face to face move.</summary>
+    public PersonLinks? Links { get; set; } = links;
     private string? _lastTimeChange;
     private readonly Random _random = random ?? Random.Shared;
 
@@ -154,7 +157,8 @@ public sealed class AmbientPlanner(LandMask? land = null, Random? random = null)
     public static readonly IReadOnlyList<string> TimeChangePool = ["page-turn", "washing-line", "photo-pile"];
 
     /// <summary>The photos around the two a move is chosen for: the ones before the first and after the second, the washing line hangs them too, the photo pile lies them in the pile.</summary>
-    public sealed record Neighbours(IReadOnlyList<Slide> Before, IReadOnlyList<Slide> After)
+    /// <param name="Show">All the slides of the show: the face to face move takes the people around the two faces from them.</param>
+    public sealed record Neighbours(IReadOnlyList<Slide> Before, IReadOnlyList<Slide> After, IReadOnlyList<Slide>? Show = null)
     {
         public static readonly Neighbours None = new([], []);
     }
@@ -177,6 +181,11 @@ public sealed class AmbientPlanner(LandMask? land = null, Random? random = null)
                 _calmMoves = 0;
                 return new TripTransition(from.Place!, to.Place!, TripTransition.VehicleFor(from.Place!, to.Place!, land));
             }
+            if (FaceToFace(from, to, around ?? Neighbours.None) is { } faces)
+            {
+                _calmMoves = 0;
+                return faces;
+            }
             if (IsNewDay(from, to))
             {
                 _calmMoves = 0;
@@ -185,6 +194,53 @@ public sealed class AmbientPlanner(LandMask? land = null, Random? random = null)
         }
         _calmMoves++;
         return new LightTableTransition();
+    }
+
+    /// <summary>People the face to face move shows around the two faces in a show of an album or a trip.</summary>
+    public const int FaceToFaceCrowd = 5;
+
+    /// <summary>
+    /// The face to face move when the main person changes to someone linked to them in the people graph, else null.
+    /// The people around the two faces are others of the show, those linked to the two first; each is linked to the
+    /// others they are tied with, and to the first face when they have no tie at all.
+    /// </summary>
+    private FaceToFaceTransition? FaceToFace(Slide from, Slide to, Neighbours around)
+    {
+        if (Links is not { } links || SlideFaces.Main(from) is not { } a || SlideFaces.Main(to) is not { } b ||
+            string.Equals(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase) || !links.IsLinked(a.Name, b.Name))
+            return null;
+        var seen = new HashSet<string>([a.Name, b.Name], StringComparer.CurrentCultureIgnoreCase);
+        var candidates = new List<FacePerson>();
+        foreach (var slide in around.Show ?? [])
+        {
+            foreach (var face in (slide.Faces ?? []).Where(f => f.Box.Height >= SlideFaces.MinMainHeight).OrderByDescending(f => f.Box.Area))
+            {
+                if (seen.Add(face.Name))
+                    candidates.Add(new FacePerson(face.Name, slide.Path, face.Box));
+            }
+        }
+        var others = candidates
+            .OrderByDescending(p => links.Strength(p.Name, a.Name) + links.Strength(p.Name, b.Name))
+            .ThenBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
+            .Take(FaceToFaceCrowd)
+            .ToList();
+        var names = new List<string> { a.Name, b.Name };
+        names.AddRange(others.Select(o => o.Name));
+        var ties = new List<(int, int)>();
+        for (var i = 0; i < names.Count; i++)
+        {
+            for (var j = i + 1; j < names.Count; j++)
+            {
+                if (!(i == 0 && j == 1) && links.IsLinked(names[i], names[j]))
+                    ties.Add((i, j));
+            }
+        }
+        for (var i = 2; i < names.Count; i++)
+        {
+            if (!ties.Any(t => t.Item1 == i || t.Item2 == i))
+                ties.Add((0, i));
+        }
+        return new FaceToFaceTransition(from, a, to, b, others, ties);
     }
 
     /// <summary>One of the time change moves, picked at random, but never the one used last time.</summary>
@@ -273,6 +329,6 @@ public sealed class AmbientPlanner(LandMask? land = null, Random? random = null)
     public static TimeSpan ExtraHold(ISlideTransition transition, TimeSpan photoTime)
     {
         var rest = photoTime - transition.Duration;
-        return rest >= MinRest || transition is not (LightTableTransition or PageTurnTransition or WashingLineTransition or PhotoPileTransition or TravelTransition or TripTransition) ? TimeSpan.Zero : MinRest - rest;
+        return rest >= MinRest || transition is not (LightTableTransition or PageTurnTransition or WashingLineTransition or FaceToFaceTransition or PhotoPileTransition or TravelTransition or TripTransition) ? TimeSpan.Zero : MinRest - rest;
     }
 }

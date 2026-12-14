@@ -5,13 +5,16 @@ namespace PhotoGallery.Core.Slideshow;
 /// <param name="IsStackBest">Whether it is its stack's cover (the sharpest or the one picked).</param>
 public sealed record SlideCandidate(string Path, bool IsVideo, int Rating = 0, bool Rejected = false,
                                     bool IsPrivate = false, string? StackKey = null, bool IsStackBest = false,
-                                    DateTime? Taken = null, SlidePlace? Place = null);
+                                    DateTime? Taken = null, SlidePlace? Place = null,
+                                    IReadOnlyList<SlideFace>? Faces = null);
 
 /// <summary>One slide of a slideshow: a photo shown for the time per photo, or a video played to its end.</summary>
 /// <param name="Taken">When it was taken (local time), if known: the ambient transitions use it to tell a new day.</param>
 /// <param name="Place">Where it was taken, if known: a long way between two slides can become a plane flight.</param>
+/// <param name="Faces">The named faces on the photo (upright boxes, none hidden), for the face to face move.</param>
 /// <param name="Skipped">A few of the photos a sampled show (Discover) left out just before this slide, in order: the washing line move hangs them between the two photos.</param>
-public sealed record Slide(string Path, bool IsVideo, DateTime? Taken = null, SlidePlace? Place = null, IReadOnlyList<Slide>? Skipped = null);
+public sealed record Slide(string Path, bool IsVideo, DateTime? Taken = null, SlidePlace? Place = null, IReadOnlyList<Slide>? Skipped = null,
+                         IReadOnlyList<SlideFace>? Faces = null);
 
 /// <summary>Where a slide was taken: the GPS position and a short name for it (the city, else the region or country).</summary>
 public sealed record SlidePlace(double Latitude, double Longitude, string? Name = null)
@@ -53,7 +56,7 @@ public static class SlidePlaylist
             if (c.StackKey is { } key && !ReferenceEquals(stackShownBy[key], c))
                 continue;
             if (seen.Add(c.Path))
-                slides.Add(new Slide(c.Path, c.IsVideo, c.Taken, c.Place));
+                slides.Add(new Slide(c.Path, c.IsVideo, c.Taken, c.Place, Faces: c.Faces));
         }
         return slides;
     }
