@@ -39,7 +39,7 @@
      app shows, plays, and dissolves away over the next photo. A black curtain and two photo prints (the photo you leave
      and the photo you arrive at) do the change between the full screen photo and the pin on the globe. */
   html.slide, body.slide { background: transparent; }
-  body.slide #wrap { opacity: 0; }
+  body.slide #wrap { opacity: 0; background: #000; position: absolute; inset: 0; overflow: hidden; }
   #curtain { position: absolute; inset: 0; background: #000; z-index: 4; opacity: 0; pointer-events: none; display: none; }
   .snap { position: absolute; z-index: 5; background: #fff; border-radius: 2px; pointer-events: none; display: none; transform-origin: 50% 50%; }
   .snap .sh { position: absolute; inset: 0; border-radius: 2px; box-shadow: 0 1px 2px rgba(0,0,0,.3), 0 12px 26px -4px rgba(0,0,0,.55); }
