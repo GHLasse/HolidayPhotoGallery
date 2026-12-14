@@ -84,6 +84,9 @@ public readonly record struct Rgb(byte R, byte G, byte B)
     private static byte ToByte(double v) => (byte)Math.Round(Math.Clamp(v, 0, 1) * 255, MidpointRounding.AwayFromZero);
 }
 
+/// <summary>The sea, the land and the bright colour (plane, line, pins) of the travel globe.</summary>
+public sealed record GlobeColours(Rgb Sea, Rgb Land, Rgb Bright);
+
 /// <summary>
 /// A palette of several bold colours instead of one: its own window and bar colours for light and dark mode,
 /// and an accent for each. <see cref="Second"/> is the other colour of its swatch.
@@ -121,6 +124,19 @@ public sealed record ColorPalette(string Key, string Name, Rgb? Color, bool IsBa
             DarkWindow: Rgb.Parse("#14213D"), DarkBars: Rgb.Parse("#0F4A5C"),
             Second: Rgb.Parse("#FF6B6B"))),
     ];
+
+    /// <summary>
+    /// The three colours of the slideshow's travel globe: the sea (dark), the land (accent) and the plane, its line
+    /// and the pins (bright). Holiday is dark green, orange and warm off-white; a palette of one colour gets a deep
+    /// shade of it for the sea, the colour itself for the land and a near-white tint for the plane.
+    /// </summary>
+    public GlobeColours Globe(bool dark)
+    {
+        if (Key == "holiday")
+            return new(Rgb.Parse("#0E3B33"), Rgb.Parse("#FF7A3D"), Rgb.Parse("#FFF4E6"));
+        var accent = ShadesFor(dark)?.Accent ?? Rgb.Parse("#1F7A72");
+        return new(accent.Mix(Rgb.Black, 0.7), accent, accent.Mix(Rgb.White, 0.92));
+    }
 
     public static ColorPalette Find(string? key) =>
         All.FirstOrDefault(p => string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase)) ?? All[0];

@@ -20,6 +20,7 @@ public sealed partial class MainWindow
     private static Dictionary<string, Brush> s_paletteBrushes = [];
     private static string s_themeKey = "Light";
     private static PaletteShades? s_lightShades, s_darkShades;
+    private static ColorPalette s_palette = ColorPalette.All[0];
 
     private void ApplyAppearance(string theme, string paletteKey)
     {
@@ -32,6 +33,7 @@ public sealed partial class MainWindow
         };
 
         var palette = ColorPalette.Find(paletteKey);
+        s_palette = palette;
         s_lightShades = palette.ShadesFor(dark: false);
         s_darkShades = palette.ShadesFor(dark: true);
         AddPaletteResources(Root.Resources);
@@ -63,26 +65,22 @@ public sealed partial class MainWindow
     /// </summary>
     internal static object TravelTheme()
     {
-        var dark = s_themeKey == "Dark";
-        var shades = dark ? s_darkShades : s_lightShades;
-        var accent = shades?.Accent ?? Rgb.Parse("#1f7a72");
+        var g = s_palette.Globe(s_themeKey == "Dark");
         static string Hex(Rgb c) => $"#{c.R:x2}{c.G:x2}{c.B:x2}";
-        static Rgb Mix(Rgb a, Rgb b, double k) => new((byte)(a.R + (b.R - a.R) * k), (byte)(a.G + (b.G - a.G) * k), (byte)(a.B + (b.B - a.B) * k));
-        var ocean = Mix(accent, Rgb.Black, 0.62);
         return new
         {
-            ocean = Hex(ocean),
-            land = Hex(Mix(accent, Rgb.White, 0.18)),
-            edge = Hex(Mix(accent, Rgb.Black, 0.78)),
-            arc = Hex(Mix(accent, Rgb.White, 0.88)),
-            bead = Hex(Rgb.White),
-            pinFrom = Hex(Rgb.White),
-            pinTo = Hex(Rgb.White),
-            fin = Hex(accent),
-            ribbon = Hex(Mix(accent, Rgb.White, 0.7)),
-            space0 = Hex(Mix(accent, Rgb.Black, 0.8)),
-            space1 = Hex(Mix(accent, Rgb.Black, 0.92)),
-            acc = Hex(Mix(accent, Rgb.White, 0.25)),
+            ocean = Hex(g.Sea),
+            land = Hex(g.Land),
+            arc = Hex(g.Bright),
+            bead = Hex(g.Bright),
+            pinFrom = Hex(g.Bright),
+            pinTo = Hex(g.Bright),
+            fin = Hex(g.Land),
+            ribbon = Hex(g.Bright),
+            bright = Hex(g.Bright),
+            space0 = Hex(g.Sea),
+            space1 = Hex(g.Sea),
+            acc = Hex(g.Land),
         };
     }
 
