@@ -338,7 +338,7 @@ public sealed partial class MainWindow
     private void PlayShelf(IEnumerable<IndexedPhoto> photos, int startAt = 0)
     {
         StopDiscoverHero();
-        var all = MainViewModel.SlidesOf(photos);
+        var all = ViewModel.SlidesOf(photos);
         if (all.Count == 0)
         {
             ResumeDiscoverHero();

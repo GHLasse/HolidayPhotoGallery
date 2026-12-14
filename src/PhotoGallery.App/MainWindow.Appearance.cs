@@ -52,6 +52,13 @@ public sealed partial class MainWindow
         return (ToColor(g.Sea.Mix(Rgb.White, 0.06)), ToColor(g.Sea.Mix(Rgb.Black, 0.35)));
     }
 
+    /// <summary>The dark window colour of the palette, behind the floating faces of the face to face move.</summary>
+    internal static Windows.UI.Color FaceBackground() =>
+        s_darkShades is { } shades ? ToColor(shades.WindowBackground) : Windows.UI.Color.FromArgb(255, 32, 32, 32);
+
+    /// <summary>The ring and line colour of the face to face move: the palette's accent.</summary>
+    internal static Windows.UI.Color FaceAccent() => ToColor(s_palette.Globe(s_themeKey == "Dark").Land);
+
     /// <summary>The washing line move's colours: the pegs in the palette's accent, the dates in a light tint of the table colour.</summary>
     internal static (Windows.UI.Color Accent, Windows.UI.Color Light) LineColours()
     {

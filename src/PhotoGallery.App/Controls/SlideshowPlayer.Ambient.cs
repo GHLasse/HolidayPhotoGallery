@@ -50,6 +50,13 @@ public sealed partial class SlideshowPlayer
         }
     }
 
+    /// <summary>The people graph has been worked out: from now on a change to a linked person can be a face to face move.</summary>
+    public void SetPersonLinks(PersonLinks links)
+    {
+        if (_planner is not null)
+            _planner.Links = links;
+    }
+
     private void StopAmbient()
     {
         _planner = null;
@@ -62,6 +69,7 @@ public sealed partial class SlideshowPlayer
             stage?.DeletePhotos();
         }
         _lineThumbs.Clear();
+        _faceCrops.Clear();
     }
 
     /// <summary>The move into the slide now current, or the plain dissolve between videos and after a step back.</summary>
@@ -75,8 +83,8 @@ public sealed partial class SlideshowPlayer
         return transition;
     }
 
-    // The light table and the washing line are drawn natively (ShowCurrentAsync takes them before this is asked); the others by a page.
-    private static bool IsAmbientMove(ISlideTransition transition) => transition is LightTableTransition or PageTurnTransition or WashingLineTransition or TravelTransition or TripTransition;
+    // The light table, the washing line and face to face are drawn natively (ShowCurrentAsync takes them before this is asked); the others by a page.
+    private static bool IsAmbientMove(ISlideTransition transition) => transition is LightTableTransition or PageTurnTransition or WashingLineTransition or FaceToFaceTransition or TravelTransition or TripTransition;
 
     /// <summary>Up to three photos (no videos) before the slide moved from and after the one moved to: the washing line hangs them too.</summary>
     private AmbientPlanner.Neighbours NeighboursOf(SlideshowSession session)
@@ -94,7 +102,7 @@ public sealed partial class SlideshowPlayer
             if (!slides[i].IsVideo)
                 after.Add(slides[i]);
         }
-        return new AmbientPlanner.Neighbours(before, after);
+        return new AmbientPlanner.Neighbours(before, after, slides);
     }
 
     private AmbientStage? StageFor(ISlideTransition transition) => transition switch

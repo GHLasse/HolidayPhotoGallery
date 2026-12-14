@@ -181,13 +181,19 @@ public sealed partial class SlideshowPlayer : UserControl
             DecodeAhead(session);
             return;
         }
+        if (transition is FaceToFaceTransition faces && outgoing is not null)
+        {
+            await RunFaceToFaceAsync(faces, outgoing, layer, version);
+            DecodeAhead(session);
+            return;
+        }
         if (transition is WashingLineTransition line && outgoing is not null)
         {
             await RunWashingLineAsync(line, outgoing, layer, version);
             DecodeAhead(session);
             return;
         }
-        if (IsAmbientMove(transition) && transition is not WashingLineTransition && outgoing is not null && from is not null && StageFor(transition) is { IsReady: true })
+        if (IsAmbientMove(transition) && transition is not (WashingLineTransition or FaceToFaceTransition) && outgoing is not null && from is not null && StageFor(transition) is { IsReady: true })
         {
             await RunAmbientAsync(transition, from, outgoing, layer, session, version);
             DecodeAhead(session);
