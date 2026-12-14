@@ -9,9 +9,9 @@ namespace PhotoGallery.App.Controls;
 /// <summary>
 /// The ambient style of the slideshow (DS-2): the light table between photos and now and then a page-turn flight.
 /// Core's <see cref="AmbientPlanner"/> picks the move; <see cref="AmbientStage"/> (a WebView2 behind the pictures)
-/// draws it, in front of both layers while it runs. The incoming layer is already filled and hidden under it: when
+/// draws it on a transparent page in front of both layers. The incoming layer is already filled and hidden under it: when
 /// the page has settled on the new photo (full screen, exactly where the layer draws it) the layer is shown and the page
-/// goes back behind. If the page can't be used the move is a plain dissolve.
+/// dissolves away over it, as it dissolved in over the outgoing photo, so no small difference between the two shows. If the page can't be used the move is a plain dissolve.
 /// </summary>
 public sealed partial class SlideshowPlayer
 {
@@ -19,7 +19,6 @@ public sealed partial class SlideshowPlayer
     private AmbientStage? _stage;
     private Slide? _prev;
     private int _prevIndex;
-    private int _overlayEpoch;
 
     /// <summary>Longest side of the copy of the shown photos the page gets, in pixels.</summary>
     private const uint StagePhotoSize = 2560, NeighbourSize = 640;
@@ -37,8 +36,6 @@ public sealed partial class SlideshowPlayer
 
     private void StopAmbient()
     {
-        _overlayEpoch++;
-        Canvas.SetZIndex(AmbientWeb, 0);
         _planner = null;
         _prev = null;
         if (_stage is { } stage)
@@ -77,7 +74,7 @@ public sealed partial class SlideshowPlayer
             SetFrame(outgoing.Root, LayerFrame.Hidden, stop: true);
             if (!ReferenceEquals(outgoing, _front))
                 ClearLayer(outgoing);
-            _ = LowerOverlayAsync(++_overlayEpoch);
+            stage.Finish(); // the page dissolves away over the photo now on screen
         }
 
         // A key during the move ends it at once on the new photo.
@@ -103,20 +100,8 @@ public sealed partial class SlideshowPlayer
             });
             return;
         }
-        _overlayEpoch++;
-        Canvas.SetZIndex(AmbientWeb, 5);
         await stage.GoAsync(transition.Duration + TimeSpan.FromSeconds(3));
         HandOver();
-    }
-
-    /// <summary>Puts the page back behind the pictures, a moment after the new photo is on screen above it.</summary>
-    private async Task LowerOverlayAsync(int epoch)
-    {
-        await Task.Delay(120);
-        if (epoch != _overlayEpoch)
-            return; // another move started meanwhile
-        Canvas.SetZIndex(AmbientWeb, 0);
-        _stage?.Clear();
     }
 
     private async Task<string?> BuildSpecAsync(ISlideTransition transition, Slide from, SlideshowSession session)
@@ -141,7 +126,7 @@ public sealed partial class SlideshowPlayer
             url = urls[i] ?? urls[1],
             date = p.Taken?.ToString("d MMMM", culture) ?? "",
         });
-        return JsonSerializer.Serialize(new { kind = flight ? "flight" : "table", photos = list });
+        return JsonSerializer.Serialize(new { kind = flight ? "flight" : "table", theme = MainWindow.AmbientTheme(), photos = list });
     }
 
     /// <summary>The photo (not a video) at an index, wrapping round the ends; the slide itself when there is none.</summary>

@@ -3,31 +3,32 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https://ambient-photos.photogallery.local; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <title>Ambient transitions</title>
 <style>
-html,body{margin:0;width:100%;height:100%;background:#000;overflow:hidden}
-#stage{position:absolute;inset:0;overflow:hidden;background:#000;isolation:isolate}
+html,body{margin:0;width:100%;height:100%;background:transparent;overflow:hidden}
+:root{--t0:#f3f3f3;--t1:#dcdcdc;--acc:#1f7a72;--ink:#4a4a4a}
+#stage{position:absolute;inset:0;overflow:hidden;background:transparent;isolation:isolate;opacity:0}
 #stage div{position:absolute}
 .tw{inset:0;opacity:0}
-.table{inset:0;background:radial-gradient(ellipse at 50% 30%,#f4efe6,#d6c9b6 62%,#ae9e86)}
+.table{inset:0;background:radial-gradient(ellipse at 50% 30%,color-mix(in srgb,var(--t0) 82%,#fff),var(--t0) 62%,var(--t1))}
 .tex{position:absolute;inset:0;width:100%;height:100%;opacity:.5;mix-blend-mode:multiply}
-.print{background:#fbfaf7;border-radius:3px}
-.print .sh{inset:0;border-radius:3px;box-shadow:0 1px 2px rgba(0,0,0,.25),0 40px 70px -10px rgba(40,25,10,.45);opacity:0}
+.print{background:#fff;border-radius:2px}
+.print .sh{inset:0;border-radius:3px;box-shadow:0 1px 2px rgba(0,0,0,.25),0 40px 70px -10px rgba(0,0,0,.5);opacity:0}
 .print .ph{inset:0;background:center/cover no-repeat}
-.deco{background:#fbfaf7;border-radius:3px;box-shadow:0 30px 50px -10px rgba(40,25,10,.4)}
-.deco .ph{inset:4% 4% 11%;background:center/cover no-repeat}
-.cam{inset:0;background:radial-gradient(ellipse at 50% 40%,#c9b9a1,#8f7d63 75%,#6f5f49);overflow:hidden}
+.deco{background:#fff;border-radius:2px;box-shadow:0 30px 50px -10px rgba(0,0,0,.4)}
+.deco .ph{inset:5%;background:center/cover no-repeat}
+.cam{inset:0;background:radial-gradient(ellipse at 50% 40%,color-mix(in srgb,var(--t0) 70%,#fff),var(--t0) 40%,var(--t1));overflow:hidden}
 .world{left:0;top:0;width:0;height:0;transform-style:preserve-3d;transform-origin:0 0}
-.tbl{background:radial-gradient(closest-side,#efe7da,#d6c9b6 55%,#ae9e86 85%,rgba(143,125,99,0))}
-.cover{background:linear-gradient(135deg,#1f5450,#123533);border-radius:1.2%;box-shadow:0 0 0 1px rgba(0,0,0,.2)}
-.pg{background:#fbf8f1;overflow:hidden}
-.pg.l{background:linear-gradient(90deg,#f6f1e6 80%,#e3dccd)}
-.pg.r,.turn .front{background:linear-gradient(90deg,#e3dccd,#f6f1e6 20%,#fbf8f1)}
+.tbl{background:radial-gradient(closest-side,color-mix(in srgb,var(--t0) 82%,#fff),var(--t0) 55%,var(--t1) 85%,transparent)}
+.cover{background:linear-gradient(135deg,var(--acc),color-mix(in srgb,var(--acc) 55%,#000));border-radius:1.2%;box-shadow:0 0 0 1px rgba(0,0,0,.2)}
+.pg{background:#fafafa;overflow:hidden}
+.pg.l{background:linear-gradient(90deg,#f4f4f4 80%,#dcdcdc)}
+.pg.r,.turn .front{background:linear-gradient(90deg,#dcdcdc,#f4f4f4 20%,#fafafa)}
 .turn{transform-style:preserve-3d;transform-origin:0 50%}
 .turn>div{inset:0;backface-visibility:hidden;overflow:hidden}
-.turn .back{transform:rotateY(180deg);background:linear-gradient(90deg,#f6f1e6 80%,#e3dccd)}
-.turn .sh{inset:0;background:#3b2d1c;opacity:0}
-.pp{background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25),0 4px 10px rgba(60,40,20,.18)}
-.pp .ph{inset:0;background:center/cover no-repeat;transform:translateY(-3.5%) scale(.9)}
-.hand{font-family:'Segoe Script','Bradley Hand',cursive;color:#5b4a36;white-space:nowrap}
+.turn .back{transform:rotateY(180deg);background:linear-gradient(90deg,#f4f4f4 80%,#dcdcdc)}
+.turn .sh{inset:0;background:#222;opacity:0}
+.pp{background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25),0 4px 10px rgba(0,0,0,.18)}
+.pp .ph{background:center/cover no-repeat}
+.hand{font-family:'Segoe UI Variable Text','Segoe UI',sans-serif;font-weight:600;color:var(--acc);white-space:nowrap}
 .mask{background:transparent;box-shadow:0 0 0 300vmax #000;z-index:20;pointer-events:none}
 </style></head>
 <body><div id="stage"></div>
@@ -35,7 +36,7 @@ html,body{margin:0;width:100%;height:100%;background:#000;overflow:hidden}
 'use strict';
 const stage=document.getElementById('stage');
 const post=m=>{try{window.chrome.webview.postMessage(m)}catch(e){}};
-let W=0,H=0,pending=null,cur=null,anims=[],raf=0,gen=0;
+let fadeGen=0,W=0,H=0,pending=null,cur=null,anims=[],raf=0,gen=0;
 const el=(cls,html,css)=>{const d=document.createElement('div');if(cls)d.className=cls;if(html)d.innerHTML=html;if(css)d.style.cssText=css;return d};
 const esc=s=>String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const rnd=s=>()=>(s=(s*16807)%2147483647)/2147483647;
@@ -43,7 +44,9 @@ const ss=(a,b,t)=>{const x=Math.min(1,Math.max(0,(t-a)/(b-a)));return x*x*(3-2*x
 const fit=(p,bw,bh)=>{const a=p.w/p.h;let w=bw,h=bw/a;if(h>bh){h=bh;w=bh*a}return{w,h}};
 async function loadAll(list){return Promise.all(list.map(async p=>{
   const i=new Image();i.src=p.url;await i.decode();return{...p,w:i.naturalWidth,h:i.naturalHeight}}))}
-function clear(){gen++;cancelAnimationFrame(raf);anims.forEach(a=>{try{a.cancel()}catch(e){}});anims=[];stage.innerHTML=''}
+function clear(){gen++;cancelAnimationFrame(raf);stage.getAnimations().forEach(x=>x.cancel());anims.forEach(a=>{try{a.cancel()}catch(e){}});anims=[];stage.innerHTML=''}
+const BORDER=.055,bOf=f=>BORDER*Math.min(f.w,f.h);
+function theme(t){const r=document.documentElement.style;if(!t)return;r.setProperty('--t0',t.t0);r.setProperty('--t1',t.t1);r.setProperty('--acc',t.acc)}
 const bgOf=url=>`url('${url}')`;
 const mkPrint=(p,css)=>{const f=fit(p,W,H);const d=el('print','<div class="sh"></div><div class="ph"></div>',`left:${(W-f.w)/2}px;top:${(H-f.h)/2}px;width:${f.w}px;height:${f.h}px;${css||''}`);d.lastChild.style.backgroundImage=bgOf(p.url);return d};
 
@@ -51,10 +54,11 @@ const mkPrint=(p,css)=>{const f=fit(p,W,H);const d=el('print','<div class="sh"><
 function prepareTable(s,ph){
   const[from,to,...ahead]=ph;
   const tw=el('tw');tw.append(el('table'));const cv=document.createElement('canvas');cv.className='tex';cv.width=256;cv.height=144;
-  const g=cv.getContext('2d'),r=rnd(3);for(let i=0;i<9000;i++){g.fillStyle=`rgba(90,70,40,${r()*.12})`;g.fillRect(r()*256,r()*144,1,1)}
+  const g=cv.getContext('2d'),r=rnd(3);for(let i=0;i<9000;i++){g.fillStyle=`rgba(0,0,0,${r()*.08})`;g.fillRect(r()*256,r()*144,1,1)}
   tw.append(cv);
   const decos=[0,1,2,3].map(i=>{const d=el('deco','<div class="ph"></div>',`left:0;top:0;width:${W}px;height:${H}px`);d.firstChild.style.backgroundImage=bgOf((ahead[i]||to).url);tw.append(d);return d});
   const a=mkPrint(from),b=mkPrint(to);a.style.zIndex=2;b.style.zIndex=3;
+  const ins=v=>({top:v+'px',left:v+'px',right:v+'px',bottom:v+'px'}),ba=bOf(fit(from,W,H)),bb=bOf(fit(to,W,H));
   stage.style.perspective=1.4*W+'px';stage.append(tw,a,b);
   const T=(x,y,rx,rz,sc)=>`translate3d(${x/100*W}px,${y/100*H}px,0) rotateX(${rx}deg) rotateZ(${rz}deg) scale(${sc})`;
   const e1='cubic-bezier(.45,0,.25,1)',e2='cubic-bezier(.62,0,.3,1)',e3='cubic-bezier(.2,.75,.12,1)',S=.56,X=24,D=2000;
@@ -66,10 +70,10 @@ function prepareTable(s,ph){
   list.push(
    a.animate([{transform:T(0,0,0,0,1),easing:e1},{transform:T(0,0,X,-4,S),offset:.32,easing:e2},{transform:T(-118,0,X,-7,S),offset:.62},{transform:T(-118,0,X,-7,S)}],o),
    a.firstChild.animate([{opacity:0},{opacity:1,offset:.32},{opacity:1}],o),
-   a.lastChild.animate([{transform:'translateY(0) scale(1)',easing:e1},{transform:'translateY(-3.5%) scale(.9)',offset:.32},{transform:'translateY(-3.5%) scale(.9)'}],o),
+   a.lastChild.animate([{...ins(0),easing:e1},{...ins(ba),offset:.32},ins(ba)],o),
    b.animate([{transform:T(118,0,X,6,S)},{transform:T(118,0,X,6,S),offset:.32,easing:e2},{transform:T(0,0,X,3,S),offset:.62,easing:e3},{transform:T(0,0,0,0,1)}],o),
    b.firstChild.animate([{opacity:1},{opacity:1,offset:.62},{opacity:0}],o),
-   b.lastChild.animate([{transform:'translateY(-3.5%) scale(.9)'},{transform:'translateY(-3.5%) scale(.9)',offset:.62,easing:e3},{transform:'translateY(0) scale(1)'}],o),
+   b.lastChild.animate([ins(bb),{...ins(bb),offset:.62,easing:e3},ins(0)],o),
    tw.firstChild.animate([{transform:'translateX(0)'},{transform:'translateX(0)',offset:.32,easing:e2},{transform:'translateX(-6%) scale(1.15)',offset:.62},{transform:'translateX(-6%) scale(1.15)'}],o),
    tw.animate([{opacity:0},{opacity:1,offset:.18},{opacity:1,offset:.72},{opacity:0,offset:.99},{opacity:0}],o));
   list.forEach(x=>x.pause());anims=list;
@@ -83,7 +87,7 @@ function prepareFlight(s,ph){
   const cam=el('cam');cam.style.perspective=1.6*w+'px';const world=el('world');cam.append(world);stage.append(cam);
   const slot=(c,r)=>[m+c*(pw+g),m+r*(phh+g)];
   const prints=(list,cls)=>list.map((p,j)=>{const[x,y]=slot(j%2,j>>1);const f=fit(p,pw,phh);
-    return`<div class="pp${cls&&cls[j]?' '+cls[j]:''}" style="left:${x+(pw-f.w)/2}px;top:${y+(phh-f.h)/2}px;width:${f.w}px;height:${f.h}px"><div class="ph" style="background-image:url('${p.url}')"></div></div>`}).join('');
+    return`<div class="pp${cls&&cls[j]?' '+cls[j]:''}" style="left:${x+(pw-f.w)/2}px;top:${y+(phh-f.h)/2}px;width:${f.w}px;height:${f.h}px"><div class="ph" style="background-image:url('${p.url}');inset:${bOf(f)}px"></div></div>`}).join('');
   const fs=.016*w;const lab=(p,right)=>p&&p.date?`<div class="hand" style="left:${right?'auto':m+'px'};${right?'right:'+m+'px;':''}top:${m*.08}px;font-size:${fs}px">${esc(p.date)}</div>`:'';
   const B=i=>behind[i]||behind[behind.length-1]||from,A=i=>ahead[i]||to;
   world.innerHTML=`<div class="tbl" style="left:${-1.7*w}px;top:${-1.7*w}px;width:${3.4*w}px;height:${3.4*w}px;transform:translateZ(-6px)"></div>
@@ -93,6 +97,8 @@ function prepareFlight(s,ph){
    <div class="turn" style="left:0;top:${-PH/2}px;width:${PW}px;height:${PH}px;transform:translateZ(.3px)"><div class="front">${lab(from,1)}${prints([from,B(4),B(5),B(6)],['cur'])}<div class="sh"></div></div><div class="back">${lab(A(0))}${prints([A(0),A(1),A(2),A(3)])}<div class="sh"></div></div></div>`;
   const turn=world.querySelector('.turn'),shF=turn.querySelector('.front .sh'),shB=turn.querySelector('.back .sh'),cur=world.querySelector('.cur .ph'),tg=world.querySelector('.tg .ph');
   const ff=fit(from,w,h),ft=fit(to,w,h);
+  const fS=fit(from,pw,phh),tS=fit(to,pw,phh),bFrom=bOf(fS),bTo=bOf(tS);
+  const setIns=(e,v)=>{e.style.inset=v+'px'};
   const m0=el('mask','',`left:${(w-ff.w)/2}px;top:${(h-ff.h)/2}px;width:${ff.w}px;height:${ff.h}px`),m1=el('mask','',`left:${(w-ft.w)/2}px;top:${(h-ft.h)/2}px;width:${ft.w}px;height:${ft.h}px`);
   stage.append(m0,m1);
   const c0=[(m+pw/2)/w,(-PH/2+m+phh/2)/w],c1=[(m+pw+g+pw/2)/w,(-PH/2+m+phh+g+phh/2)/w];
@@ -106,8 +112,8 @@ function prepareFlight(s,ph){
     world.style.transform=`translate(${w/2}px,${h/2}px) rotateX(${a}deg) rotateZ(${b}deg) scale3d(${z},${z},${z}) translate(${-cx*w}px,${-cy*w}px)`;
     const tt=io(ss(.33,.66,t)),th=-180*tt;turn.style.transform=`translateZ(.3px) rotateY(${th}deg)`;
     const sh=Math.sin(tt*Math.PI)*.4;shF.style.opacity=sh*tt*1.6;shB.style.opacity=sh*(1-tt)*1.6;
-    const e1=ss(0,.14,t),e2=ss(.84,1,t);cur.style.transform=`translateY(${-3.5*e1}%) scale(${1-.1*e1})`;tg.style.transform=`translateY(${-3.5*(1-e2)}%) scale(${.9+.1*e2})`;
-    m0.style.opacity=1-ss(0,.1,t);m1.style.opacity=ss(.9,1,t)};
+    const e1=ss(0,.14,t),e2=ss(.84,1,t);setIns(cur,bFrom*e1);setIns(tg,bTo*(1-e2));
+    m0.style.opacity=1-ss(0,.1,t);m1.style.opacity=ss(.8,.97,t)};
   frame(0);
   const my=gen;
   return{seek:frame,start:()=>new Promise(res=>{const t0=performance.now();const f=now=>{if(my!==gen)return res();const t=Math.min(1,(now-t0)/D);frame(t);if(t<1)raf=requestAnimationFrame(f);else res()};raf=requestAnimationFrame(f)})};
@@ -117,17 +123,22 @@ window.A={
   // spec: {kind:'table'|'flight', photos:[{url,date}...]}; table: from,to,ahead x4; flight: from,to,behind x7,ahead x4.
   async prepare(spec){
     try{
-      clear();W=stage.clientWidth;H=stage.clientHeight;
+      fadeGen++;clear();theme(spec.theme);stage.style.opacity=0;W=stage.clientWidth;H=stage.clientHeight;
       const ph=await loadAll(spec.photos);
       pending=cur=spec.kind==='flight'?prepareFlight(spec,ph):prepareTable(spec,ph);
       post({type:'ready'});
     }catch(e){clear();pending=null;post({type:'error',message:String(e&&e.message||e)})}
   },
   async go(){
-    try{const p=pending;pending=null;if(!p)return post({type:'error',message:'not prepared'});await p.start();post({type:'done'})}
+    try{const p=pending;pending=null;if(!p)return post({type:'error',message:'not prepared'});
+      // The page appears over the same picture the app is showing (a short dissolve hides any difference), then moves.
+      const fi=stage.animate([{opacity:0},{opacity:1}],{duration:120,fill:'forwards'});await fi.finished;stage.style.opacity=1;
+      await p.start();post({type:'settled'})}
     catch(e){post({type:'error',message:String(e&&e.message||e)})}
   },
   // Back to an empty black page (after the show has taken over).
+  // The app now shows the new photo itself: dissolve the page away over it, then empty it.
+  async finish(){try{const g=++fadeGen;const fo=stage.animate([{opacity:1},{opacity:0}],{duration:200,fill:'forwards'});await fo.finished;if(g===fadeGen){stage.style.opacity=0;clear();pending=null;cur=null}}catch(e){}},
   reset(){clear();pending=null;cur=null},
   // Shows one moment of the prepared move (0 to 1), for checking the look.
   seek(t){cur&&cur.seek(t)}

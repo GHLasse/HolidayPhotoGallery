@@ -43,6 +43,20 @@ public sealed partial class MainWindow
         OnActualThemeChanged();
     }
 
+    /// <summary>
+    /// The palette's colours for the slideshow's light table: the table's two shades and the album cover (accent), in
+    /// the colours of the app's light or dark theme, as CSS hex colours.
+    /// </summary>
+    internal static object AmbientTheme()
+    {
+        var dark = s_themeKey == "Dark";
+        var shades = dark ? s_darkShades : s_lightShades;
+        static string Hex(Rgb c) => $"#{c.R:x2}{c.G:x2}{c.B:x2}";
+        return shades is null
+            ? new { t0 = dark ? "#2b2b2b" : "#f3f3f3", t1 = dark ? "#1c1c1c" : "#dcdcdc", acc = "#1f7a72" }
+            : new { t0 = Hex(shades.WindowBackground), t1 = Hex(shades.BarBackground), acc = Hex(shades.Accent) };
+    }
+
     private void Root_ActualThemeChanged(FrameworkElement sender, object args) => OnActualThemeChanged();
 
     private void OnActualThemeChanged()
