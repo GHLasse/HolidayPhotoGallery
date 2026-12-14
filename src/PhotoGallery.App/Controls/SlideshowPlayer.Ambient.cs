@@ -60,6 +60,7 @@ public sealed partial class SlideshowPlayer
         if (_planner is null || _prev is not { } from)
             return SlideTransitions.Between(_animations);
         var transition = _planner.Choose(from, session.Current, session.Index > _prevIndex, _animations);
+        App.Trace($"ambient choice: {transition.Key} (taken {from.Taken:yyyy-MM-dd HH:mm} -> {session.Current.Taken:yyyy-MM-dd HH:mm})");
         session.Hold(AmbientPlanner.ExtraHold(transition, session.PhotoTime));
         return transition;
     }
