@@ -484,6 +484,8 @@ window.A = {
     try {
       fadeGen++; playing = false;
       const wrap = document.getElementById("wrap"); wrap.getAnimations().forEach(a => a.cancel()); wrap.style.opacity = 0;
+      for (let i = 0; i < 40 && !innerWidth; i++) await new Promise(r => requestAnimationFrame(r));   // the page may have just been shown
+      map.resize(); redrawSpace();
       applyTheme(spec.theme);
       const [a, b] = await Promise.all(spec.photos.map(p => loadPhoto(p.url)));
       photos.a = a; photos.b = b;

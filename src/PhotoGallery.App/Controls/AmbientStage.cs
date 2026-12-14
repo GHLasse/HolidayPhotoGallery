@@ -27,6 +27,26 @@ internal sealed class AmbientStage(WebView2 web, string assetFolder = "ambient",
     private TaskCompletionSource<bool>? _ready, _done;
     private Task? _init;
 
+    private int _shown;
+
+    /// <summary>
+    /// Puts the page in front of the pictures for a move (it is collapsed otherwise, so it can never hide a photo, and
+    /// costs nothing between moves) and gives it a moment to get its size.
+    /// </summary>
+    public async Task ShowAsync()
+    {
+        _shown++;
+        web.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
+        await Task.Delay(80);
+    }
+
+    /// <summary>Takes the page away again (at once).</summary>
+    public void Hide()
+    {
+        _shown++;
+        web.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
+    }
+
     /// <summary>Whether the page is loaded and can be used.</summary>
     public bool IsReady { get; private set; }
 
@@ -39,6 +59,7 @@ internal sealed class AmbientStage(WebView2 web, string assetFolder = "ambient",
             Directory.CreateDirectory(s_photoFolder);
             var environment = await CoreWebView2Environment.CreateWithOptionsAsync(null, Path.Combine(LibrarySettings.DefaultDataFolder, "WebView2"),
                                                                                   new CoreWebView2EnvironmentOptions());
+            web.DefaultBackgroundColor = Microsoft.UI.Colors.Transparent; // as the panorama's page (MainWindow.Panorama)
             await web.EnsureCoreWebView2Async(environment);
             var core = web.CoreWebView2;
             core.SetVirtualHostNameToFolderMapping(_pageHost, Path.Combine(AppContext.BaseDirectory, "Assets", assetFolder), CoreWebView2HostResourceAccessKind.Allow);
@@ -182,7 +203,13 @@ internal sealed class AmbientStage(WebView2 web, string assetFolder = "ambient",
         try
         {
             if (IsReady)
+            {
+                var shown = _shown;
                 await web.CoreWebView2.ExecuteScriptAsync("A.finish()");
+                await Task.Delay(320); // the page dissolves away over 200 ms
+                if (shown == _shown)
+                    Hide();
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

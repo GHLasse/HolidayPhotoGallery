@@ -123,7 +123,9 @@ window.A={
   // spec: {kind:'table'|'flight', photos:[{url,date}...]}; table: from,to,ahead x4; flight: from,to,behind x7,ahead x4.
   async prepare(spec){
     try{
-      fadeGen++;clear();theme(spec.theme);stage.style.opacity=0;W=stage.clientWidth;H=stage.clientHeight;
+      fadeGen++;clear();theme(spec.theme);stage.style.opacity=0;
+      for(let i=0;i<40&&!stage.clientWidth;i++)await new Promise(r=>requestAnimationFrame(r));   // the page may have just been shown
+      W=stage.clientWidth;H=stage.clientHeight;
       const ph=await loadAll(spec.photos);
       pending=cur=spec.kind==='flight'?prepareFlight(spec,ph):prepareTable(spec,ph);
       post({type:'ready'});

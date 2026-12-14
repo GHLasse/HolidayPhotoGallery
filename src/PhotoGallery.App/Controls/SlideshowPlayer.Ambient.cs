@@ -48,6 +48,7 @@ public sealed partial class SlideshowPlayer
         foreach (var stage in new[] { _stage, _travelStage })
         {
             stage?.Stop();
+            stage?.Hide();
             stage?.Clear();
             stage?.DeletePhotos();
         }
@@ -93,7 +94,9 @@ public sealed partial class SlideshowPlayer
             HandOver();
         };
         var spec = await BuildSpecAsync(transition, from, session, stage);
-        var ready = spec is not null && await stage.PrepareAsync(spec, TimeSpan.FromSeconds(5));
+        if (spec is not null && !handedOver)
+            await stage.ShowAsync();
+        var ready = spec is not null && !handedOver && await stage.PrepareAsync(spec, TimeSpan.FromSeconds(5));
         if (handedOver || version != _version)
         {
             HandOver();
@@ -101,6 +104,7 @@ public sealed partial class SlideshowPlayer
         }
         if (!ready)
         {
+            stage.Hide();
             _finishTransition = null;
             RunTransition(new FadeTransition(SlideTransitions.FadeTime), outgoing, incoming, () =>
             {
