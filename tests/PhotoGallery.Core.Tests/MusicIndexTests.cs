@@ -97,7 +97,7 @@ public sealed class MusicIndexTests : IDisposable
         Wav(".hidden/c.wav", 70);
         Wav("$RECYCLE.BIN/d.wav", 70);
         File.WriteAllText(Path.Combine(_root.Path, "cover.jpg"), "x");
-        Assert.Equal([a, b], MusicWalk.Enumerate(_root.Path).OrderBy(p => p, StringComparer.Ordinal).Order().ToArray());
+        Assert.Equal(new[] { a, b }.Order().ToArray(), MusicWalk.Enumerate(_root.Path).Order().ToArray());
     }
 
     [Fact]
