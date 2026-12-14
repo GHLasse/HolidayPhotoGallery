@@ -9,3 +9,5 @@
 All of it is a pure function of the time `t` (0 to 1): `window.travel.setTime(t)` always gives the same picture.
 
 In slideshow mode (`?mode=slide`, driven by `window.A.prepare/go/finish`) the app shows the page transparent over the slideshow for the travel move between two photos taken far apart: the photo shrinks into a pinned photo on the globe and into its pin, the plane flies, the next photo grows out of its pin. The colours come from the app's theme (`?theme=` or `prepare`).
+
+`trip.html` is the trip move for photos a few kilometres to a hundred apart (`window.A.prepare/go/reset`, driven by the app like the plane page): a flat map in the palette's three colours (dark water, accent land, bright route and pins), a car or a boat on a curved route. Online it takes the coasts, boundaries and larger city names from OpenFreeMap vector tiles (cut down to just those); otherwise, or when the tiles don't arrive within about three seconds, it draws its own map from `land.json`.

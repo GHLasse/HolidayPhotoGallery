@@ -16,7 +16,9 @@ namespace PhotoGallery.App.Controls;
 public sealed partial class SlideshowPlayer
 {
     private AmbientPlanner? _planner;
-    private AmbientStage? _stage, _travelStage;
+    private AmbientStage? _stage, _travelStage, _tripStage;
+    private static LandMask? s_land;
+    private static bool s_landTried;
     private Slide? _prev;
     private int _prevIndex;
 
@@ -25,7 +27,7 @@ public sealed partial class SlideshowPlayer
 
     private void StartAmbient(bool ambient, bool animations, IReadOnlyList<Slide> slides)
     {
-        _planner = ambient ? new AmbientPlanner() : null;
+        _planner = ambient ? new AmbientPlanner(LoadLand()) : null;
         _prev = null;
         if (!ambient || !animations)
             return;
@@ -39,13 +41,20 @@ public sealed partial class SlideshowPlayer
             _travelStage.DeletePhotos();
             _ = _travelStage.InitAsync();
         }
+        // The map page of the trip move (car or boat) likewise only when the show has a short trip in it.
+        if (Enumerable.Range(1, slides.Count - 1).Any(i => AmbientPlanner.IsShortTrip(slides[i - 1], slides[i])))
+        {
+            _tripStage ??= new AmbientStage(TripWeb, "travel", "trip.html");
+            _tripStage.DeletePhotos();
+            _ = _tripStage.InitAsync();
+        }
     }
 
     private void StopAmbient()
     {
         _planner = null;
         _prev = null;
-        foreach (var stage in new[] { _stage, _travelStage })
+        foreach (var stage in new[] { _stage, _travelStage, _tripStage })
         {
             stage?.Stop();
             stage?.Hide();
@@ -65,9 +74,32 @@ public sealed partial class SlideshowPlayer
         return transition;
     }
 
-    private static bool IsAmbientMove(ISlideTransition transition) => transition is LightTableTransition or PageTurnTransition or TravelTransition;
+    private static bool IsAmbientMove(ISlideTransition transition) => transition is LightTableTransition or PageTurnTransition or TravelTransition or TripTransition;
 
-    private AmbientStage? StageFor(ISlideTransition transition) => transition is TravelTransition ? _travelStage : _stage;
+    private AmbientStage? StageFor(ISlideTransition transition) => transition switch
+    {
+        TravelTransition => _travelStage,
+        TripTransition => _tripStage,
+        _ => _stage,
+    };
+
+    /// <summary>The world map's land (Assets/travel/land.json), read once: it tells a ferry crossing from a drive.</summary>
+    private static LandMask? LoadLand()
+    {
+        if (s_landTried)
+            return s_land;
+        s_landTried = true;
+        try
+        {
+            using var stream = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "Assets", "travel", "land.json"));
+            s_land = LandMask.FromGeoJson(stream);
+        }
+        catch (Exception ex)
+        {
+            App.Trace("ambient land map: " + ex.Message);
+        }
+        return s_land;
+    }
 
     private async Task RunAmbientAsync(ISlideTransition transition, Slide from, Layer outgoing, Layer incoming, SlideshowSession session, int version)
     {
@@ -106,7 +138,7 @@ public sealed partial class SlideshowPlayer
         }
         if (spec is not null && !handedOver)
             await stage.ShowAsync();
-        var ready = spec is not null && !handedOver && await stage.PrepareAsync(spec, TimeSpan.FromSeconds(5));
+        var ready = spec is not null && !handedOver && await stage.PrepareAsync(spec, TimeSpan.FromSeconds(transition is TripTransition ? 9 : 5));
         if (handedOver || version != _version)
         {
             HandOver();
@@ -142,6 +174,22 @@ public sealed partial class SlideshowPlayer
                 seconds = travel.Duration.TotalSeconds,
                 from = new { lat = travel.From.Latitude, lon = travel.From.Longitude, name = travel.From.Name ?? "" },
                 to = new { lat = travel.To.Latitude, lon = travel.To.Longitude, name = travel.To.Name ?? "" },
+                theme = MainWindow.TravelTheme(),
+                photos = files.Select(url => new { url }),
+            });
+        }
+        if (transition is TripTransition trip)
+        {
+            var pair = new[] { from, session.Current };
+            var files = await Task.WhenAll(pair.Select(p => stage.PhotoUrlAsync(p.Path, Math.Min(_maxSize, StagePhotoSize))));
+            if (files[0] is null || files[1] is null)
+                return null;
+            return JsonSerializer.Serialize(new
+            {
+                seconds = trip.Duration.TotalSeconds,
+                vehicle = trip.Vehicle == TripVehicle.Boat ? "boat" : "car",
+                from = new { lat = trip.From.Latitude, lon = trip.From.Longitude, name = trip.From.Name ?? "" },
+                to = new { lat = trip.To.Latitude, lon = trip.To.Longitude, name = trip.To.Name ?? "" },
                 theme = MainWindow.TravelTheme(),
                 photos = files.Select(url => new { url }),
             });
