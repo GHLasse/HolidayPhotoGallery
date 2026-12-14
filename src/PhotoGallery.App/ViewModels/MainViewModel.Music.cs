@@ -30,10 +30,10 @@ public sealed partial class MainViewModel
     public bool AddMusicFolder(string folder)
     {
         folder = Path.GetFullPath(folder).TrimEnd('\\', '/');
-        if (_settings.MusicFolders.Any(f => IsInside(folder, f)))
+        if (_settings.MusicFolders.Any(f => IsMusicFolderInside(folder, f)))
             return false;
         // A chosen folder inside the new one is covered by it now.
-        _settings.MusicFolders.RemoveAll(f => IsInside(f, folder));
+        _settings.MusicFolders.RemoveAll(f => IsMusicFolderInside(f, folder));
         _settings.MusicFolders.Add(folder);
         _settings.Save(SettingsPath);
         _ = ScanMusicAsync();
@@ -49,7 +49,7 @@ public sealed partial class MainViewModel
         _ = ScanMusicAsync();
     }
 
-    private static bool IsInside(string folder, string parent) =>
+    private static bool IsMusicFolderInside(string folder, string parent) =>
         string.Equals(folder, parent, StringComparison.OrdinalIgnoreCase)
         || folder.StartsWith(parent + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
