@@ -55,8 +55,37 @@ public sealed class PageTurnTransition : ISlideTransition
 }
 
 /// <summary>
+/// The travel move (DS-2) between two photos taken far apart: the photo shrinks to a pinned photo on a globe and into
+/// its pin, a plane flies to the next place, and the next photo grows out of its pin to full screen. 7 to 10 seconds,
+/// longer for longer distances. Drawn by <c>Assets/travel/travel.html</c>; the frames here are a plain dissolve.
+/// </summary>
+public sealed class TravelTransition(SlidePlace from, SlidePlace to) : ISlideTransition
+{
+    /// <summary>Photos closer than this stay a light table move.</summary>
+    public const double MinKm = 100;
+
+    private static readonly FadeTransition s_plain = new(TimeSpan.FromMilliseconds(800));
+
+    public SlidePlace From { get; } = from;
+
+    public SlidePlace To { get; } = to;
+
+    public double Km { get; } = Discover.Highlights.DistanceKm(from.Position, to.Position);
+
+    public string Key => "travel";
+
+    public TimeSpan Duration => DurationFor(Km);
+
+    /// <summary>7 s for a short hop, 8.5 s across a country or two, 10 s between continents.</summary>
+    public static TimeSpan DurationFor(double km) => TimeSpan.FromSeconds(km < 1000 ? 7 : km < 4000 ? 8.5 : 10);
+
+    public TransitionFrame At(double t) => s_plain.At(t);
+}
+
+/// <summary>
 /// Chooses the move between two slides when a show uses the ambient style (DS-2): the calm light table by default, and
-/// now and then a page-turn flight for a new day. A flight never comes twice in three moves, so it stays a surprise.
+/// now and then a plane flight to a place far away (travel) or a page-turn flight for a new day. A flight never comes
+/// twice in three moves, so it stays a surprise.
 /// Videos and backward steps dissolve; with Windows' animation effects off every change is a 0.3 s dissolve.
 /// </summary>
 public sealed class AmbientPlanner
@@ -78,14 +107,27 @@ public sealed class AmbientPlanner
             return new FadeTransition(PlainFade);
         if (from.IsVideo || to.IsVideo || !forward)
             return new FadeTransition(SlideTransitions.FadeTime);
-        if (_calmMoves >= CalmMovesBetweenStories && IsNewDay(from, to))
+        if (_calmMoves >= CalmMovesBetweenStories)
         {
-            _calmMoves = 0;
-            return new PageTurnTransition();
+            if (IsFar(from, to))
+            {
+                _calmMoves = 0;
+                return new TravelTransition(from.Place!, to.Place!);
+            }
+            if (IsNewDay(from, to))
+            {
+                _calmMoves = 0;
+                return new PageTurnTransition();
+            }
         }
         _calmMoves++;
         return new LightTableTransition();
     }
+
+    /// <summary>Whether both photos have a position and they are at least <see cref="TravelTransition.MinKm"/> apart.</summary>
+    public static bool IsFar(Slide from, Slide to) =>
+        from.Place is { } a && to.Place is { } b && a.Position.IsValid && b.Position.IsValid &&
+        Discover.Highlights.DistanceKm(a.Position, b.Position) >= TravelTransition.MinKm;
 
     /// <summary>Whether the photos were taken on different days (unknown dates never count as a new day).</summary>
     public static bool IsNewDay(Slide from, Slide to) =>
@@ -98,6 +140,6 @@ public sealed class AmbientPlanner
     public static TimeSpan ExtraHold(ISlideTransition transition, TimeSpan photoTime)
     {
         var rest = photoTime - transition.Duration;
-        return rest >= MinRest || transition is not (LightTableTransition or PageTurnTransition) ? TimeSpan.Zero : MinRest - rest;
+        return rest >= MinRest || transition is not (LightTableTransition or PageTurnTransition or TravelTransition) ? TimeSpan.Zero : MinRest - rest;
     }
 }

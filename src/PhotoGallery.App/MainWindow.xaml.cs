@@ -2238,7 +2238,7 @@ public sealed partial class MainWindow : Window
                 slideLightTable,
                 new TextBlock
                 {
-                    Text = Tr("Photos lift onto a light table and glide to the next one, and now and then the camera flies over an open album to a new day. With Windows animations off, photos just fade."),
+                    Text = Tr("Photos lift onto a light table and glide to the next one. Now and then the camera flies over an open album to a new day, or a plane flies to the next place when two photos were taken far apart. With Windows animations off, photos just fade."),
                     TextWrapping = TextWrapping.Wrap,
                     Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
                 },

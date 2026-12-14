@@ -7,3 +7,5 @@
 - `land.json`: countries of Natural Earth 1:110m (public domain) through the `world-atlas` package (ISC), cut to the borders and coasts the page draws.
 
 All of it is a pure function of the time `t` (0 to 1): `window.travel.setTime(t)` always gives the same picture.
+
+In slideshow mode (`?mode=slide`, driven by `window.A.prepare/go/finish`) the app shows the page transparent over the slideshow for the travel move between two photos taken far apart: the photo shrinks into a pinned photo on the globe and into its pin, the plane flies, the next photo grows out of its pin. The colours come from the app's theme (`?theme=` or `prepare`).

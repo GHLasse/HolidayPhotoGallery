@@ -5,11 +5,18 @@ namespace PhotoGallery.Core.Slideshow;
 /// <param name="IsStackBest">Whether it is its stack's cover (the sharpest or the one picked).</param>
 public sealed record SlideCandidate(string Path, bool IsVideo, int Rating = 0, bool Rejected = false,
                                     bool IsPrivate = false, string? StackKey = null, bool IsStackBest = false,
-                                    DateTime? Taken = null);
+                                    DateTime? Taken = null, SlidePlace? Place = null);
 
 /// <summary>One slide of a slideshow: a photo shown for the time per photo, or a video played to its end.</summary>
 /// <param name="Taken">When it was taken (local time), if known: the ambient transitions use it to tell a new day.</param>
-public sealed record Slide(string Path, bool IsVideo, DateTime? Taken = null);
+/// <param name="Place">Where it was taken, if known: a long way between two slides can become a plane flight.</param>
+public sealed record Slide(string Path, bool IsVideo, DateTime? Taken = null, SlidePlace? Place = null);
+
+/// <summary>Where a slide was taken: the GPS position and a short name for it (the city, else the region or country).</summary>
+public sealed record SlidePlace(double Latitude, double Longitude, string? Name = null)
+{
+    public Metadata.GeoPosition Position => new(Latitude, Longitude);
+}
 
 /// <summary>
 /// Which photos a slideshow shows (AL-3), from an album, the current filter or the selection. The same rules hold
@@ -45,7 +52,7 @@ public static class SlidePlaylist
             if (c.StackKey is { } key && !ReferenceEquals(stackShownBy[key], c))
                 continue;
             if (seen.Add(c.Path))
-                slides.Add(new Slide(c.Path, c.IsVideo, c.Taken));
+                slides.Add(new Slide(c.Path, c.IsVideo, c.Taken, c.Place));
         }
         return slides;
     }

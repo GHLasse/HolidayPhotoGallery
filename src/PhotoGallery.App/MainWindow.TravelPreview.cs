@@ -36,7 +36,7 @@ public sealed partial class MainWindow
                 if (args.WebMessageAsJson.Contains("\"error\"", StringComparison.Ordinal))
                     App.Trace("travel animation: " + args.WebMessageAsJson);
             };
-            web.Source = new Uri($"https://{TravelPageHost}/travel.html?lang={Uri.EscapeDataString(PhotoGallery.Core.Localization.Strings.Language)}");
+            web.Source = new Uri($"https://{TravelPageHost}/travel.html?lang={Uri.EscapeDataString(PhotoGallery.Core.Localization.Strings.Language)}&theme={Uri.EscapeDataString(System.Text.Json.JsonSerializer.Serialize(TravelTheme()))}");
 
             var dialog = new ContentDialog
             {
