@@ -15,12 +15,10 @@ public sealed partial class SlideshowPlayer
 
     private async Task RunTableAsync(ISlideTransition transition, Layer outgoing, Layer incoming, int version)
     {
-        // The new photo is drawn once, almost invisibly, so it doesn't have to be uploaded to the GPU mid-move.
+        // Everything the move draws is drawn once, almost invisibly, before it starts: the new photo, the table and the
+        // print borders, so nothing has to be uploaded to the GPU or built while the move runs (a first frame that
+        // takes half a second makes the move seem to start late and jump).
         incoming.Root.Opacity = 0.01;
-        await Task.Delay(150);
-        if (version != _version)
-            return;
-
         var hasBorders = Prepare(outgoing, out var growOut) & Prepare(incoming, out var growIn);
         var (centre, edge) = MainWindow.TableColours();
         TableBg.Background = new LinearGradientBrush
@@ -33,6 +31,10 @@ public sealed partial class SlideshowPlayer
                 new GradientStop { Color = edge, Offset = 1 },
             },
         };
+        TableBg.Opacity = 0.01;
+        await Task.Delay(300);
+        if (version != _version)
+            return;
 
         RunTransition(transition, outgoing, incoming, () => EndTable(outgoing, incoming));
         if (_finishTransition is null)
