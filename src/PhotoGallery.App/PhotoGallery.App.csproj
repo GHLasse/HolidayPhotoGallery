@@ -67,6 +67,10 @@
     <None Remove="Assets\ambient\**" />
     <Content Remove="Assets\ambient\**" />
     <Content Include="Assets\ambient\**" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Built-in slideshow music (songs and tracks.json). -->
+    <None Remove="Assets\music\**" />
+    <Content Remove="Assets\music\**" />
+    <Content Include="Assets\music\**" CopyToOutputDirectory="PreserveNewest" />
     <!-- The plane travel animation page with its own copies of MapLibre GL JS and three.js (works offline). -->
     <None Remove="Assets\travel\**" />
     <Content Remove="Assets\travel\**" />

@@ -54,7 +54,11 @@ public sealed partial class MainWindow
         if (AppWindow.Presenter.Kind != AppWindowPresenterKind.FullScreen)
             AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
         Native.KeepScreenOn.Set(true);
-        SlideshowLayer.Play(slides, ViewModel.SlideshowPhotoTime, s_animations, startAt, ViewModel.SlideshowLightTable);
+        var plan = ViewModel.MusicFor(slides);
+        var music = plan.Tracks.Count > 0
+            ? new SlideshowMusic(plan, ViewModel.MusicSource, ViewModel.SlideshowMusicVolume, s_animations)
+            : null;
+        SlideshowLayer.Play(slides, ViewModel.SlideshowPhotoTime, s_animations, startAt, ViewModel.SlideshowLightTable, music);
         if (ViewModel.SlideshowLightTable && s_animations)
             _ = LoadPersonLinksAsync(slides);
     }

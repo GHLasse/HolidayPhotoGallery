@@ -1,0 +1,133 @@
+using Microsoft.UI.Dispatching;
+using PhotoGallery.Core.Music;
+using Windows.Media.Core;
+using Windows.Media.Playback;
+
+namespace PhotoGallery.App;
+
+/// <summary>
+/// The music of one slideshow: plays the songs of a <see cref="MusicPlan"/> one after the other (back to the first
+/// when the last ends), fading in at the start and out at the end, and quiet while a video plays or the show is
+/// paused or muted. Windows' own media player does the sound; nothing here is analysed or sent anywhere.
+/// </summary>
+public sealed class SlideshowMusic : IDisposable
+{
+    private const double FadeStep = 0.04; // per 50 ms: about a second from silent to full
+    private readonly MediaPlayer _player = new() { AutoPlay = false, IsLoopingEnabled = false };
+    private readonly DispatcherQueueTimer _fader;
+    private readonly MusicPlan _plan;
+    private readonly IMusicSource _source;
+    private readonly double _volume;
+    private int _index = -1;
+    private double _current;
+    private bool _muted, _ducked, _paused, _releasing, _disposed, _animate;
+
+    public SlideshowMusic(MusicPlan plan, IMusicSource source, int volumePercent, bool animations)
+    {
+        _plan = plan;
+        _source = source;
+        _volume = Math.Clamp(volumePercent, 0, 100) / 100.0;
+        _animate = animations;
+        _player.Volume = 0;
+        _fader = DispatcherQueue.GetForCurrentThread().CreateTimer();
+        _fader.Interval = TimeSpan.FromMilliseconds(50);
+        _fader.Tick += (_, _) => Fade();
+        var queue = DispatcherQueue.GetForCurrentThread();
+        _player.MediaEnded += (_, _) => queue.TryEnqueue(() => { if (!_disposed && !_releasing) PlayNext(); });
+        _player.MediaFailed += (_, args) =>
+        {
+            App.Trace($"slideshow music: {args.ErrorMessage}");
+            queue.TryEnqueue(() => { if (!_disposed && !_releasing) PlayNext(); });
+        };
+    }
+
+    /// <summary>The song playing now.</summary>
+    public MusicTrack? Current => _index >= 0 && _index < _plan.Tracks.Count ? _plan.Tracks[_index] : null;
+
+    public bool IsMuted => _muted;
+
+    public event Action? MutedChanged;
+
+    public void Start()
+    {
+        PlayNext();
+        _fader.Start();
+    }
+
+    public void SetMuted(bool muted)
+    {
+        _muted = muted;
+        MutedChanged?.Invoke();
+    }
+
+    public void ToggleMuted() => SetMuted(!_muted);
+
+    /// <summary>Quiet while a video plays its own sound.</summary>
+    public void SetDucked(bool ducked) => _ducked = ducked;
+
+    public void SetPaused(bool paused)
+    {
+        _paused = paused;
+        if (_disposed)
+            return;
+        if (paused)
+            _player.Pause();
+        else if (_player.Source is not null)
+            _player.Play();
+    }
+
+    /// <summary>Fades out and disposes itself when quiet.</summary>
+    public void Release()
+    {
+        _releasing = true;
+        if (_current <= 0.001 || !_animate)
+            Dispose();
+    }
+
+    private void PlayNext()
+    {
+        for (var tries = 0; tries < _plan.Tracks.Count; tries++)
+        {
+            _index = (_index + 1) % _plan.Tracks.Count;
+            if (_source.PathOf(_plan.Tracks[_index]) is not { } path)
+                continue;
+            var old = _player.Source as MediaSource;
+            _player.Source = MediaSource.CreateFromUri(new Uri(path));
+            old?.Dispose();
+            if (!_paused)
+                _player.Play();
+            return;
+        }
+    }
+
+    private void Fade()
+    {
+        if (_disposed)
+            return;
+        var target = _releasing || _muted || _ducked || _paused ? 0 : _volume;
+        if (_paused && !_releasing)
+            target = _current; // a paused show keeps the volume it had
+        if (!_animate)
+            _current = target;
+        else if (_current < target)
+            _current = Math.Min(target, _current + FadeStep);
+        else if (_current > target)
+            _current = Math.Max(target, _current - FadeStep);
+        _player.Volume = _current;
+        if (_releasing && _current <= 0.001)
+            Dispose();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+        _fader.Stop();
+        var source = _player.Source as MediaSource;
+        _player.Pause();
+        _player.Source = null;
+        source?.Dispose();
+        _player.Dispose();
+    }
+}

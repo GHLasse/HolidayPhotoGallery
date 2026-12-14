@@ -1,4 +1,5 @@
 using PhotoGallery.Core.Library;
+using PhotoGallery.Core.Music;
 using PhotoGallery.Core.Slideshow;
 using static PhotoGallery.Core.Localization.Strings;
 
@@ -41,13 +42,73 @@ public sealed partial class MainViewModel
         _settings.Save(SettingsPath);
     }
 
+    // ---- Music ----
+
+    private static readonly Lazy<MusicCatalogue> s_music = new(() => MusicCatalogue.Load(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "music")));
+    private string? _homeCountry;
+    private bool _homeCountryKnown;
+
+    /// <summary>The songs the slideshow can play (the built-in ones; the folder scan adds its own source later).</summary>
+    public IMusicSource MusicSource => s_music.Value;
+
+    public bool SlideshowMusic => _settings.SlideshowMusic;
+
+    public int SlideshowMusicVolume => Math.Clamp(_settings.SlideshowMusicVolume, 0, 100);
+
+    public string? SlideshowMusicTrack => _settings.SlideshowMusicTrack;
+
+    /// <summary>The songs that can be picked in Settings: delivered, with a confirmed licence.</summary>
+    public IReadOnlyList<MusicTrack> PlayableSongs =>
+        MusicSource.Tracks.Where(t => !t.Pending && MusicSource.PathOf(t) is not null).ToList();
+
+    public void SaveSlideshowMusic(bool on, int volume, string? trackId)
+    {
+        if (on == _settings.SlideshowMusic && volume == _settings.SlideshowMusicVolume && trackId == _settings.SlideshowMusicTrack)
+            return;
+        _settings.SlideshowMusic = on;
+        _settings.SlideshowMusicVolume = volume;
+        _settings.SlideshowMusicTrack = trackId;
+        _settings.Save(SettingsPath);
+    }
+
+    /// <summary>The country most photos in the library were taken in: trips there get no regional song.</summary>
+    private string? HomeCountry()
+    {
+        if (!_homeCountryKnown)
+        {
+            try
+            {
+                _homeCountry = _index.GetPlaceCounts().Where(p => p.CountryCode is not null)
+                    .GroupBy(p => p.CountryCode!).OrderByDescending(g => g.Sum(p => p.Count)).FirstOrDefault()?.Key;
+                _homeCountryKnown = true;
+            }
+            catch (Exception ex)
+            {
+                App.Trace($"slideshow home country: {ex.Message}");
+            }
+        }
+        return _homeCountry;
+    }
+
+    /// <summary>The music for a show of these slides: the song picked in Settings, else chosen from the photos' places and tags.</summary>
+    public MusicPlan MusicFor(IReadOnlyList<Slide> slides)
+    {
+        if (!SlideshowMusic)
+            return MusicPlan.None;
+        bool Available(MusicTrack t) => MusicSource.PathOf(t) is not null;
+        if (SlideshowMusicTrack is { } id && MusicSource.Tracks.FirstOrDefault(t => t.Id == id) is { } picked && Available(picked) && !picked.Pending)
+            return MusicChooser.Picked(picked, MusicSource.Tracks, Available);
+        var seed = slides.Count > 0 ? StringComparer.Ordinal.GetHashCode(slides[0].Path) ^ DateTime.Now.DayOfYear : 0;
+        return MusicChooser.Choose(slides, MusicSource.Tracks, Available, HomeCountry(), seed);
+    }
+
     /// <summary>
     /// The slides for photos as they are listed (the grid's order). Private photos never get this far outside
     /// private mode: the index leaves them out of every search.
     /// </summary>
     public IReadOnlyList<Slide> SlidesOf(IEnumerable<PhotoItemViewModel> items) =>
         SlidePlaylist.Build(items.Select(i => new SlideCandidate(i.Path, i.IsVideo, i.Rating, i.Photo.Rejected,
-                                                                 Taken: i.Photo.DateTaken?.Local, Place: PlaceOf(i.Photo), Faces: FacesOf(i.Photo),
+                                                                 Taken: i.Photo.DateTaken?.Local, Place: PlaceOf(i.Photo), Faces: FacesOf(i.Photo), Country: i.Photo.Place?.CountryCode, Tags: i.Photo.Tags,
                                                                  StackKey: StackOf(i) is [var first, ..] ? first.Path : null,
                                                                  IsStackBest: i.IsBestShot)),
                             SlideshowMinRating, IsPrivateMode);
@@ -78,7 +139,7 @@ public sealed partial class MainViewModel
             App.Trace($"slideshow stacks: {ex.Message}");
         }
         return SlidePlaylist.Build(items.Select(i => new SlideCandidate(i.Path, i.IsVideo, i.Rating, i.Photo.Rejected,
-                                                                        Taken: i.Photo.DateTaken?.Local, Place: PlaceOf(i.Photo), Faces: FacesOf(i.Photo),
+                                                                        Taken: i.Photo.DateTaken?.Local, Place: PlaceOf(i.Photo), Faces: FacesOf(i.Photo), Country: i.Photo.Place?.CountryCode, Tags: i.Photo.Tags,
                                                                         StackKey: stackOf.TryGetValue(i, out var s) ? s.Key : null,
                                                                         IsStackBest: stackOf.TryGetValue(i, out var b) && b.Best)),
                                    SlideshowMinRating, IsPrivateMode);

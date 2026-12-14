@@ -93,6 +93,15 @@ public sealed class LibrarySettings
     /// <summary>Slideshows move from photo to photo on a light table, with an occasional page-turn flight (DS-2), instead of fading.</summary>
     public bool SlideshowLightTable { get; set; } = true;
 
+    /// <summary>Slideshows play music (built-in songs chosen from the photos' places and tags).</summary>
+    public bool SlideshowMusic { get; set; } = true;
+
+    /// <summary>The music's volume, 0 to 100.</summary>
+    public int SlideshowMusicVolume { get; set; } = 50;
+
+    /// <summary>The id of the one song to play, or null to choose from the photos.</summary>
+    public string? SlideshowMusicTrack { get; set; }
+
     /// <summary>A slideshow shows only photos with at least this many stars (0: all).</summary>
     public int SlideshowMinRating { get; set; }
 
