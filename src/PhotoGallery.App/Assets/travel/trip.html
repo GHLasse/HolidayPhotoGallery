@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Trip animation</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="maplibre-gl.css">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; user-select: none; }
+  /* The page sits over the slideshow: it dissolves in over the photo the app shows, plays, and the app takes over again. */
+  #wrap { position: absolute; inset: 0; overflow: hidden; background: #000; opacity: 0; }
+  #map { position: absolute; inset: 0; }
+  #fx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; }
+  #attr { position: absolute; right: 10px; bottom: 6px; z-index: 3; font-size: 11px; opacity: .6; color: #fff; pointer-events: none; }
+  #curtain { position: absolute; inset: 0; background: #000; z-index: 4; opacity: 1; pointer-events: none; }
+  .snap { position: absolute; z-index: 5; background: #fff; border-radius: 2px; pointer-events: none; display: none; transform-origin: 50% 50%; }
+  .snap .sh { position: absolute; inset: 0; border-radius: 2px; box-shadow: 0 1px 2px rgba(0,0,0,.3), 0 12px 26px -4px rgba(0,0,0,.55); }
+  .snap .ph { position: absolute; background: center / cover no-repeat; }
+  .snap .tip { position: absolute; left: 50%; top: 100%; width: 0; height: 0; margin-left: -8px; border: 8px solid transparent; border-top-color: #fff; border-bottom-width: 0; transform-origin: 50% 0; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="map"></div>
+  <canvas id="fx"></canvas>
+  <div id="attr"></div>
+  <div id="curtain"></div>
+  <div class="snap" id="snapA"><div class="sh"></div><div class="ph"></div><div class="tip"></div></div>
+  <div class="snap" id="snapB"><div class="sh"></div><div class="ph"></div><div class="tip"></div></div>
+</div>
+<script type="module">
+// The trip move (DS-2) between two photos taken a few kilometres to a hundred apart: the photo you leave shrinks into a
+// pinned photo on a flat map and into its pin, a car (or a boat) follows a curved way to the next place, and the next
+// photo grows out of its pin to full screen.
+//   Map: stylised like the globe in the palette's three colours. Online the coasts, boundaries and larger city names
+//   come from OpenFreeMap vector tiles (cut down to just those); when they don't load in time, the page draws its own map
+//   from land.json (flat land and sea, borders, coasts and a grid; no network).
+//   Colours: ocean (dark) = water, land (accent) = land, bright = route, vehicle and pins.
+//
+//   To the app (window.chrome.webview.postMessage): {type:"loaded"} {type:"ready"} {type:"settled"} {type:"error", message}
+//   From the app:  window.A.prepare({seconds, vehicle:"car"|"boat", from:{lat,lon,name}, to:{...}, theme, photos:[{url},{url}]}),
+//                  A.go(), A.reset(), A.seek(t) (one moment, 0 to 1, for checking the look)
+import * as maplibregl from "./maplibre-gl.mjs";
+
+const host = window.chrome && window.chrome.webview;
+const send = m => host && host.postMessage(m);
+const STYLE_URL = "https://tiles.openfreemap.org/styles/positron";
+const ONLINE_BUDGET = 3200;   // ms for the street map to be there, else the page draws its own
+
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, x) => a + (b - a) * x;
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+const easeInOutCubic = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+const mixHex = (a, b, k) => { const p = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)); const x = p(a), y = p(b);
+  return "#" + x.map((v, i) => Math.round(v + (y[i] - v) * k).toString(16).padStart(2, "0")).join(""); };
+
+let TH = { ocean: "#0E3B33", land: "#FF7A3D", bright: "#FFF4E6" };
+let map = null, mode = "offline", spec = null, A = null, B = null, vehicle = "car", landData = null;
+const photos = { a: null, b: null };
+const wrap = document.getElementById("wrap"), fx = document.getElementById("fx"), ctx = fx.getContext("2d");
+maplibregl.setWorkerUrl(new URL("./maplibre-gl-worker.mjs", import.meta.url).href);
+
+const loadPhoto = url => new Promise((res, rej) => { const i = new Image(); i.onload = () => res({ url, w: i.naturalWidth, h: i.naturalHeight }); i.onerror = () => rej(new Error("photo " + url)); i.src = url; });
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
+
+// ---- The map ---------------------------------------------------------------------------------------------------
+// The street map's style cut down to the same stylised look as the globe: flat water (dark) and land (accent), country and
+// state boundaries, and the names of the larger cities; no roads, buildings, parks or small places.
+function recolour(style) {
+  const { ocean, land, bright } = TH;
+  const layers = [];
+  for (const l of style.layers) {
+    const id = (l.id || "") + " " + (l["source-layer"] || ""), sl = l["source-layer"] || "";
+    l.paint = l.paint || {}; l.layout = l.layout || {};
+    if (l.type === "background") { l.paint["background-color"] = land; layers.push(l); }
+    else if (l.type === "fill" && sl === "water") {
+      l.paint["fill-color"] = ocean; l.paint["fill-opacity"] = 1; delete l.paint["fill-pattern"]; delete l.paint["fill-outline-color"]; layers.push(l);
+    } else if (l.type === "line" && sl === "boundary") {
+      l.paint["line-color"] = mixHex(land, ocean, .5); l.paint["line-opacity"] = .85; l.paint["line-width"] = 1.3; delete l.paint["line-dasharray"]; layers.push(l);
+    } else if (l.type === "symbol" && /place/.test(id) && /city|town/.test(id) && !/country|state|continent/.test(id)) {
+      l.paint["text-color"] = bright; l.paint["text-halo-color"] = ocean; l.paint["text-halo-width"] = 1.5; l.paint["text-opacity"] = .9;
+      delete l.layout["icon-image"]; layers.push(l);
+    }
+  }
+  style.layers = layers;
+  return style;
+}
+// The page's own map: flat land and sea from land.json, borders, coasts and a grid in shades of the three colours.
+function offlineStyle(bounds) {
+  const { ocean, land, bright } = TH;
+  const w = Math.max(bounds.getEast() - bounds.getWest(), bounds.getNorth() - bounds.getSouth());
+  const step = [.005, .01, .02, .05, .1, .2, .5, 1, 2, 5, 10].find(s => w / s <= 7) || 10;
+  const grid = { type: "FeatureCollection", features: [] };
+  for (let x = Math.floor((bounds.getWest() - w) / step) * step; x <= bounds.getEast() + w; x += step) grid.features.push({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: [[x, -85], [x, 85]] } });
+  for (let y = Math.floor((bounds.getSouth() - w) / step) * step; y <= bounds.getNorth() + w; y += step) grid.features.push({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: [[-180, y], [180, y]] } });
+  const kind = k => ["==", ["get", "kind"], k];
+  return { version: 8, projection: { type: "mercator" }, sources: { world: { type: "geojson", data: landData }, grid: { type: "geojson", data: grid } },
+    layers: [
+      { id: "sea", type: "background", paint: { "background-color": ocean } },
+      { id: "grid", type: "line", source: "grid", paint: { "line-color": mixHex(ocean, bright, .16), "line-width": 1.5 } },
+      { id: "land", type: "fill", source: "world", filter: kind("land"), paint: { "fill-color": land, "fill-antialias": true } },
+      { id: "border", type: "line", source: "world", filter: kind("border"), paint: { "line-color": mixHex(land, ocean, .5), "line-width": 1.4 } },
+      { id: "coast", type: "line", source: "world", filter: kind("coast"), paint: { "line-color": mixHex(land, bright, .45), "line-width": 2.2 } },
+    ] };
+}
+function boundsOf() {
+  const b = new maplibregl.LngLatBounds([Math.min(A.lon, B.lon), Math.min(A.lat, B.lat)], [Math.max(A.lon, B.lon), Math.max(A.lat, B.lat)]);
+  return b;
+}
+function makeMap(style, bounds) {
+  if (map) { map.remove(); map = null; }
+  const W = innerWidth, H = innerHeight;
+  map = new maplibregl.Map({ container: "map", interactive: false, attributionControl: false, fadeDuration: 0, style, bounds, fitBoundsOptions: { padding: { top: .34 * H, bottom: .18 * H, left: .2 * W, right: .2 * W }, maxZoom: 12 }, canvasContextAttributes: { antialias: true } });
+  return map;
+}
+const idle = (m, ms) => new Promise((res, rej) => { const t = setTimeout(() => rej(new Error("timeout")), ms); m.once("idle", () => { clearTimeout(t); res(); }); });
+async function buildMap() {
+  const bounds = boundsOf();
+  document.getElementById("attr").textContent = "";
+  if (spec.online !== false && navigator.onLine !== false) {
+    const t0 = performance.now();
+    try {
+      const ctl = new AbortController(), kill = setTimeout(() => ctl.abort(), 1800);
+      const style = recolour(await (await fetch(STYLE_URL, { signal: ctl.signal })).json()); clearTimeout(kill);
+      let failed = false;
+      const m = makeMap(style, bounds);
+      m.on("error", e => { if (e && e.sourceId) failed = true; });
+      await idle(m, Math.max(600, ONLINE_BUDGET - (performance.now() - t0)));
+      if (failed) throw new Error("tiles");
+      mode = "online"; document.getElementById("attr").textContent = "OpenFreeMap © OpenMapTiles  Data from OpenStreetMap";
+      return;
+    } catch (e) { /* offline map below */ }
+  }
+  mode = "offline";
+  const m = makeMap(offlineStyle(bounds), bounds);
+  await idle(m, 4000);
+  document.getElementById("attr").textContent = "Natural Earth";
+}
+
+// ---- One moment of the move ------------------------------------------------------------------------------------
+const BORDER = 0.055;
+const fitBox = (p, bw, bh) => { const a = p.w / p.h; let w = bw, h = bw / a; if (h > bh) { h = bh; w = bh * a; } return { w, h }; };
+function placeSnap(el, p, W, H, cx, cy, scale, border, opacity, tip) {
+  const f = fitBox(p, W, H), b = BORDER * Math.min(f.w, f.h) * border;
+  el.style.width = f.w + "px"; el.style.height = f.h + "px"; el.style.left = (W - f.w) / 2 + "px"; el.style.top = (H - f.h) / 2 + "px";
+  el.style.transform = `translate(${cx - W / 2}px, ${cy - H / 2}px) scale(${Math.max(scale, 0.001)})`;
+  el.style.opacity = opacity; el.style.display = opacity > 0.001 ? "block" : "none";
+  const ph = el.querySelector(".ph"); ph.style.inset = b + "px"; ph.style.backgroundImage = `url('${p.url}')`;
+  el.querySelector(".sh").style.opacity = Math.min(1, border * 1.5);
+  const t = el.querySelector(".tip"); t.style.opacity = tip; t.style.transform = `scale(${1 / Math.max(scale, 0.001)})`;
+}
+function drawVehicle(x, y, ang, S) {
+  const { ocean, bright } = TH;
+  ctx.save(); ctx.translate(x, y); ctx.rotate(ang); ctx.scale(S, S);
+  ctx.shadowColor = "rgba(0,0,0,.45)"; ctx.shadowBlur = S * .35; ctx.shadowOffsetY = S * .12;
+  ctx.fillStyle = bright;
+  if (vehicle === "boat") {
+    ctx.beginPath(); ctx.moveTo(.62, 0); ctx.quadraticCurveTo(.3, -.3, -.5, -.26); ctx.lineTo(-.5, .26); ctx.quadraticCurveTo(.3, .3, .62, 0); ctx.closePath(); ctx.fill();
+    ctx.shadowColor = "transparent"; ctx.fillStyle = ocean; ctx.beginPath(); ctx.roundRect(-.22, -.13, .3, .26, .05); ctx.fill();
+    ctx.strokeStyle = bright; ctx.globalAlpha = .45; ctx.lineWidth = .06;   // the bow wave
+    ctx.beginPath(); ctx.moveTo(.2, -.3); ctx.lineTo(-.55, -.5); ctx.moveTo(.2, .3); ctx.lineTo(-.55, .5); ctx.stroke();
+  } else {
+    ctx.beginPath(); ctx.roundRect(-.55, -.27, 1.1, .54, .14); ctx.fill();
+    ctx.shadowColor = "transparent"; ctx.fillStyle = ocean;
+    ctx.beginPath(); ctx.roundRect(.12, -.2, .22, .4, .05); ctx.fill();        // windscreen
+    ctx.beginPath(); ctx.roundRect(-.36, -.19, .16, .38, .04); ctx.fill();     // rear window
+    ctx.fillRect(-.36, -.3, .2, .05); ctx.fillRect(-.36, .25, .2, .05); ctx.fillRect(.2, -.3, .2, .05); ctx.fillRect(.2, .25, .2, .05);   // wheels
+  }
+  ctx.restore();
+}
+function render(time) {
+  if (!map || !photos.a || !photos.b) return;
+  const W = innerWidth, H = innerHeight, dpr = devicePixelRatio || 1;
+  if (fx.width !== Math.round(W * dpr) || fx.height !== Math.round(H * dpr)) { fx.width = Math.round(W * dpr); fx.height = Math.round(H * dpr); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+  const pa = map.project([A.lon, A.lat]), pb = map.project([B.lon, B.lat]);
+  const dx = pb.x - pa.x, dy = pb.y - pa.y, len = Math.hypot(dx, dy) || 1;
+  const cx = (pa.x + pb.x) / 2 - dy / len * len * .18, cy = (pa.y + pb.y) / 2 + dx / len * len * .18;   // a smooth arc, bulging to one side
+  const at = u => { const a = 1 - u; return { x: a * a * pa.x + 2 * a * u * cx + u * u * pb.x, y: a * a * pa.y + 2 * a * u * cy + u * u * pb.y }; };
+  const u = easeInOutCubic(smooth(0.2, 0.8, time));
+  const { bright, ocean } = TH, m = Math.min(W, H);
+  const show = smooth(0.12, 0.2, time) * (1 - smooth(0.88, 0.94, time));
+  ctx.globalAlpha = show; ctx.lineCap = "round"; ctx.lineJoin = "round";
+  // The way: faint where it is still to come, solid where it has been.
+  ctx.strokeStyle = bright; ctx.lineWidth = Math.max(2, m * .004);
+  ctx.globalAlpha = show * .4; ctx.setLineDash([m * .012, m * .014]);
+  ctx.beginPath(); for (let i = 0; i <= 60; i++) { const p = at(i / 60); i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); } ctx.stroke();
+  ctx.setLineDash([]); ctx.globalAlpha = show; ctx.lineWidth = Math.max(3, m * .006);
+  ctx.beginPath(); const n = Math.max(2, Math.round(60 * u)); for (let i = 0; i <= n; i++) { const p = at(u * i / n); i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); } ctx.stroke();
+  // The pins.
+  for (const [p, name] of [[pa, A.name], [pb, B.name]]) {
+    ctx.fillStyle = ocean; ctx.beginPath(); ctx.arc(p.x, p.y, m * .016, 0, 7); ctx.fill();
+    ctx.fillStyle = bright; ctx.beginPath(); ctx.arc(p.x, p.y, m * .011, 0, 7); ctx.fill();
+    if (name) { ctx.font = `600 ${Math.round(m * .022)}px "Segoe UI Variable","Segoe UI",sans-serif`; ctx.textAlign = "center"; ctx.shadowColor = "rgba(0,0,0,.6)"; ctx.shadowBlur = 4; ctx.fillText(name, p.x, p.y + m * .05); ctx.shadowBlur = 0; }
+  }
+  // The vehicle, nose along the way.
+  const p = at(u), p2 = at(Math.min(1, u + .01)), p1 = at(Math.max(0, u - .01));
+  ctx.globalAlpha = show * smooth(0.2, 0.24, time) * (1 - smooth(0.76, 0.8, time));
+  drawVehicle(p.x, p.y, Math.atan2(p2.y - p1.y, p2.x - p1.x), m * .05);
+  ctx.globalAlpha = 1;
+  // The photos: the one you leave becomes a pinned photo and goes into its pin; the next grows out of its pin.
+  const fa = fitBox(photos.a, W, H), fb = fitBox(photos.b, W, H), tipLen = 10, ease = x => x * x * (3 - 2 * x);
+  const sc = f => Math.min(0.17 * W / f.w, 0.26 * H / f.h);
+  if (time < 0.2) {
+    const q1 = ease(smooth(0.03, 0.13, time)), q2 = ease(smooth(0.15, 0.2, time)), s1 = sc(fa);
+    let x = lerp(W / 2, pa.x, q1), y = lerp(H / 2, pa.y - tipLen - fa.h * s1 / 2, q1), s = lerp(1, s1, q1);
+    x = lerp(x, pa.x, q2); y = lerp(y, pa.y, q2); s = lerp(s, s1 * 0.04, q2);
+    placeSnap(document.getElementById("snapA"), photos.a, W, H, x, y, s, q1, 1 - smooth(0.18, 0.2, time), smooth(0.7, 1, q1) * (1 - q2));
+  } else document.getElementById("snapA").style.display = "none";
+  if (time > 0.8) {
+    const r1 = ease(smooth(0.8, 0.87, time)), r2 = ease(smooth(0.88, 0.96, time)), s1 = sc(fb);
+    let x = lerp(pb.x, pb.x, r1), y = lerp(pb.y, pb.y - tipLen - fb.h * s1 / 2, r1), s = lerp(s1 * 0.04, s1, r1);
+    x = lerp(x, W / 2, r2); y = lerp(y, H / 2, r2); s = lerp(s, 1, r2);
+    placeSnap(document.getElementById("snapB"), photos.b, W, H, x, y, s, r1 * (1 - r2), smooth(0.8, 0.83, time), smooth(0.7, 1, r1) * (1 - r2));
+  } else document.getElementById("snapB").style.display = "none";
+  document.getElementById("curtain").style.opacity = time < 0.5 ? 1 - smooth(0, 0.07, time) : smooth(0.94, 1, time);
+}
+
+// ---- The app's protocol ----------------------------------------------------------------------------------------
+let gen = 0, raf = 0;
+function setTheme(t) {
+  TH = { ...TH, ...(t || {}) };
+  document.getElementById("attr").style.color = TH.bright;
+}
+window.A = {
+  async prepare(s) {
+    try {
+      gen++; cancelAnimationFrame(raf);
+      spec = s; A = s.from; B = s.to; vehicle = s.vehicle === "boat" ? "boat" : "car"; setTheme(s.theme);
+      wrap.getAnimations().forEach(a => a.cancel()); wrap.style.opacity = 0;
+      document.getElementById("curtain").style.opacity = 1;
+      for (let i = 0; i < 40 && !innerWidth; i++) await new Promise(r => requestAnimationFrame(r));
+      const [a, b] = await Promise.all(s.photos.map(p => loadPhoto(p.url)));
+      photos.a = a; photos.b = b;
+      if (!landData) landData = await (await fetch("land.json")).json();
+      await buildMap();
+      render(0); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); render(0);
+      send({ type: "ready" });
+    } catch (e) { send({ type: "error", message: String(e && e.message || e) }); }
+  },
+  async go() {
+    try {
+      const my = gen, D = Math.max(3, +spec.seconds || 6) * 1000;
+      await wrap.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, fill: "forwards" }).finished;
+      wrap.style.opacity = 1;
+      const t0 = performance.now();
+      const step = now => {
+        if (my !== gen) return;
+        const t = clamp((now - t0) / D);
+        try { render(t); } catch (e) { send({ type: "settled" }); return; }
+        if (t < 1) raf = requestAnimationFrame(step); else send({ type: "settled" });
+      };
+      raf = requestAnimationFrame(step);
+    } catch (e) { send({ type: "error", message: String(e && e.message || e) }); }
+  },
+  reset() {
+    gen++; cancelAnimationFrame(raf); wrap.getAnimations().forEach(a => a.cancel()); wrap.style.opacity = 0;
+    if (map) { map.remove(); map = null; }
+    photos.a = photos.b = null; ctx.clearRect(0, 0, fx.width, fx.height);
+  },
+  seek(t) { cancelAnimationFrame(raf); wrap.style.opacity = 1; render(t); },
+};
+send({ type: "loaded" });
+</script>
+</body>
+</html>

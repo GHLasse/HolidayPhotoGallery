@@ -99,10 +99,10 @@ public sealed class AmbientTransitionTests
         Assert.Equal("light-table", planner.Choose(shanghai, amsterdam, true, true).Key);
         Assert.Equal("light-table", planner.Choose(amsterdam, shanghai, true, true).Key);
         Assert.Equal("travel", planner.Choose(shanghai, amsterdam, true, true).Key);
-        // Close places are no journey: a new day still gets the page turn.
+        // Places a few kilometres to a hundred apart are a short trip (a car), the same spot is no trip: a new day gets the page turn.
         Assert.False(AmbientPlanner.IsFar(amsterdam, utrecht));
-        var calm = new AmbientPlanner();
-        Assert.Equal("page-turn", calm.Choose(amsterdam, At("Utrecht", 52.09, 5.12, 3), true, true).Key);
+        Assert.Equal("trip-car", new AmbientPlanner().Choose(amsterdam, At("Utrecht", 52.09, 5.12, 3), true, true).Key);
+        Assert.Equal("page-turn", new AmbientPlanner().Choose(amsterdam, At("Amsterdam centre", 52.371, 4.901, 3), true, true).Key);
     }
 
     [Fact]
@@ -114,5 +114,51 @@ public sealed class AmbientTransitionTests
         Assert.Equal(TimeSpan.FromSeconds(10), world.Duration);
         Assert.Equal(TimeSpan.FromMilliseconds(7500), AmbientPlanner.ExtraHold(world, TimeSpan.FromSeconds(5)));
         Assert.Equal(new LayerFrame(1, 1, 0, 0), world.At(1).Incoming);
+    }
+
+    // A square island from 0..10 degrees, sea everywhere else.
+    private static LandMask Island() => LandMask.FromRings([[[(0, 0), (10, 0), (10, 10), (0, 10), (0, 0)]]]);
+
+    [Fact]
+    public void LandMaskTellsLandFromWaterAndCountsTheWaterAlongAWay()
+    {
+        var land = Island();
+        Assert.True(land.IsLand(5, 5));
+        Assert.False(land.IsLand(15, 5));
+        Assert.Equal(0, land.WaterShare(2, 2, 8, 8));
+        Assert.Equal(1, land.WaterShare(20, 2, 20, 8));
+        Assert.InRange(land.WaterShare(5, 5, 5, 15), 0.4, 0.6);
+    }
+
+    [Fact]
+    public void LandMaskReadsTheWorldMapAndMakesHolesWater()
+    {
+        var json = """{"features":[{"properties":{"kind":"land"},"geometry":{"type":"Polygon","coordinates":[[[0,0],[10,0],[10,10],[0,10],[0,0]],[[4,4],[6,4],[6,6],[4,6],[4,4]]]}},{"properties":{"kind":"border"},"geometry":{"type":"MultiLineString","coordinates":[[[0,0],[1,1]]]}}]}""";
+        var land = LandMask.FromGeoJson(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(json)));
+        Assert.True(land.IsLand(2, 2));
+        Assert.False(land.IsLand(5, 5)); // a lake in the island
+        Assert.False(land.IsLand(20, 20));
+    }
+
+    [Fact]
+    public void TripsAreCarsBoatsOrNothingByDistance()
+    {
+        var land = Island();
+        var drive = new SlidePlace(2, 2);
+        var driveTo = new SlidePlace(2.3, 2.3);   // about 45 km, all on land
+        var sea = new SlidePlace(20, 2);
+        var seaTo = new SlidePlace(20, 2.5);      // about 55 km, all water
+        Assert.Equal(TripVehicle.Car, TripTransition.VehicleFor(drive, driveTo, land));
+        Assert.Equal(TripVehicle.Boat, TripTransition.VehicleFor(sea, seaTo, land));
+        Assert.Equal(TripVehicle.Car, TripTransition.VehicleFor(sea, seaTo, null));
+        Assert.Equal("trip-boat", new TripTransition(sea, seaTo, TripVehicle.Boat).Key);
+
+        Slide At(SlidePlace p) => new("x.jpg", false, null, p);
+        Assert.True(AmbientPlanner.IsShortTrip(At(drive), At(driveTo)));
+        Assert.False(AmbientPlanner.IsShortTrip(At(drive), At(new SlidePlace(2.001, 2.001))));  // the same spot
+        Assert.False(AmbientPlanner.IsShortTrip(At(drive), At(new SlidePlace(8, 8))));          // far: a plane
+        var planner = new AmbientPlanner(land);
+        Assert.IsType<TripTransition>(planner.Choose(At(sea), At(seaTo), true, true));
+        Assert.IsType<LightTableTransition>(planner.Choose(At(drive), At(driveTo), true, true));   // two calm moves between trips
     }
 }

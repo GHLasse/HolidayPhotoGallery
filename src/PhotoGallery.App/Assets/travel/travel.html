@@ -178,7 +178,7 @@ scene.add(sun, new THREE.AmbientLight(0xffffff, 1.1));
 
 let finMaterial = null, ribbonMaterial = null, planeMaterial = null;
 const plane = new THREE.Group();
-(function buildPlane() {   // Lasse's sample plane (white body, teal tail, yellow ribbon), nose along +Z, in units of 1/5 earth radius
+(function buildPlane() {   // Lasse's sample plane (white body, tail in the land colour), nose along +Z, in units of 1/5 earth radius
   const white = planeMaterial = new THREE.MeshLambertMaterial({ color: TH.bright });
   const teal = finMaterial = new THREE.MeshLambertMaterial({ color: TH.fin });
   const body = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.042, 0.34, 18), white); body.rotation.x = Math.PI / 2; plane.add(body);
@@ -190,8 +190,6 @@ const plane = new THREE.Group();
   const wings = new THREE.Mesh(wingGeo, white); wings.position.y = -0.005; plane.add(wings);
   const stab = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.01, 0.07), white); stab.position.set(0, 0, -0.27); plane.add(stab);
   const fin = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.11, 0.08), teal); fin.position.set(0, 0.06, -0.26); fin.rotation.x = -0.35; plane.add(fin);
-  const ribbon = new THREE.Mesh(new THREE.ConeGeometry(0.012, 0.5, 8, 1, true), ribbonMaterial = new THREE.MeshBasicMaterial({ color: TH.ribbon, transparent: true, opacity: 0.7, side: THREE.DoubleSide }));
-  ribbon.rotation.x = -Math.PI / 2; ribbon.position.z = -0.52; plane.add(ribbon);
 })();
 plane.matrixAutoUpdate = false;
 // The plane is drawn after the globe and the flight line, and the line does not write depth, so the line always lies below it.

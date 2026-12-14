@@ -84,13 +84,58 @@ public sealed class TravelTransition(SlidePlace from, SlidePlace to) : ISlideTra
     public TransitionFrame At(double t) => s_plain.At(t);
 }
 
+/// <summary>The vehicle of a trip move: a car by default, a boat when most of the way is over water.</summary>
+public enum TripVehicle
+{
+    Car,
+    Boat,
+}
+
+/// <summary>
+/// The trip move (DS-2) between two photos taken a few kilometres to a hundred apart: the photo shrinks to a pinned photo
+/// on a flat map and into its pin, a car (or a boat) drives the curved way to the next place, and the next photo grows
+/// out of its pin to full screen. 5 to 7 seconds. Drawn by <c>Assets/travel/trip.html</c>; the frames here are a plain
+/// dissolve.
+/// </summary>
+public sealed class TripTransition(SlidePlace from, SlidePlace to, TripVehicle vehicle) : ISlideTransition
+{
+    /// <summary>Photos closer than this stay a light table move (the same spot, e.g. one sight seen from two corners).</summary>
+    public const double MinKm = 3;
+
+    /// <summary>Over this share of water along the way, the vehicle is a boat.</summary>
+    public const double BoatWaterShare = 0.5;
+
+    private static readonly FadeTransition s_plain = new(TimeSpan.FromMilliseconds(800));
+
+    public SlidePlace From { get; } = from;
+
+    public SlidePlace To { get; } = to;
+
+    public TripVehicle Vehicle { get; } = vehicle;
+
+    public double Km { get; } = Discover.Highlights.DistanceKm(from.Position, to.Position);
+
+    public string Key => Vehicle == TripVehicle.Boat ? "trip-boat" : "trip-car";
+
+    public TimeSpan Duration => DurationFor(Km);
+
+    /// <summary>5 s for a short hop, 6 s for a day trip, 7 s for the longest ones.</summary>
+    public static TimeSpan DurationFor(double km) => TimeSpan.FromSeconds(km < 15 ? 5 : km < 50 ? 6 : 7);
+
+    /// <summary>The boat when more than <see cref="BoatWaterShare"/> of the way is water, else the car (no map: the car).</summary>
+    public static TripVehicle VehicleFor(SlidePlace from, SlidePlace to, LandMask? land) =>
+        land is not null && land.WaterShare(from.Latitude, from.Longitude, to.Latitude, to.Longitude) > BoatWaterShare ? TripVehicle.Boat : TripVehicle.Car;
+
+    public TransitionFrame At(double t) => s_plain.At(t);
+}
+
 /// <summary>
 /// Chooses the move between two slides when a show uses the ambient style (DS-2): the calm light table by default, and
 /// now and then a plane flight to a place far away (travel) or a page-turn flight for a new day. A flight never comes
 /// twice in three moves, so it stays a surprise.
 /// Videos and backward steps dissolve; with Windows' animation effects off every change is a 0.3 s dissolve.
 /// </summary>
-public sealed class AmbientPlanner
+public sealed class AmbientPlanner(LandMask? land = null)
 {
     /// <summary>Calm moves between two flights: at least this many.</summary>
     public const int CalmMovesBetweenStories = 2;
@@ -116,6 +161,11 @@ public sealed class AmbientPlanner
                 _calmMoves = 0;
                 return new TravelTransition(from.Place!, to.Place!);
             }
+            if (IsShortTrip(from, to))
+            {
+                _calmMoves = 0;
+                return new TripTransition(from.Place!, to.Place!, TripTransition.VehicleFor(from.Place!, to.Place!, land));
+            }
             if (IsNewDay(from, to))
             {
                 _calmMoves = 0;
@@ -131,6 +181,15 @@ public sealed class AmbientPlanner
         from.Place is { } a && to.Place is { } b && a.Position.IsValid && b.Position.IsValid &&
         Discover.Highlights.DistanceKm(a.Position, b.Position) >= TravelTransition.MinKm;
 
+    /// <summary>Whether both photos have a position and are between <see cref="TripTransition.MinKm"/> and <see cref="TravelTransition.MinKm"/> apart.</summary>
+    public static bool IsShortTrip(Slide from, Slide to)
+    {
+        if (from.Place is not { } a || to.Place is not { } b || !a.Position.IsValid || !b.Position.IsValid)
+            return false;
+        var km = Discover.Highlights.DistanceKm(a.Position, b.Position);
+        return km >= TripTransition.MinKm && km < TravelTransition.MinKm;
+    }
+
     /// <summary>Whether the photos were taken on different days (unknown dates never count as a new day).</summary>
     public static bool IsNewDay(Slide from, Slide to) =>
         from.Taken is { } a && to.Taken is { } b && a.Date != b.Date;
@@ -142,6 +201,6 @@ public sealed class AmbientPlanner
     public static TimeSpan ExtraHold(ISlideTransition transition, TimeSpan photoTime)
     {
         var rest = photoTime - transition.Duration;
-        return rest >= MinRest || transition is not (LightTableTransition or PageTurnTransition or TravelTransition) ? TimeSpan.Zero : MinRest - rest;
+        return rest >= MinRest || transition is not (LightTableTransition or PageTurnTransition or TravelTransition or TripTransition) ? TimeSpan.Zero : MinRest - rest;
     }
 }
