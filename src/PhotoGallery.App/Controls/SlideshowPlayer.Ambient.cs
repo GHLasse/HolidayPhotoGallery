@@ -97,6 +97,14 @@ public sealed partial class SlideshowPlayer
         var spec = await BuildSpecAsync(transition, from, session, stage);
         App.Trace($"ambient move {transition.Key}: spec {(spec is null ? "missing" : "made")}");
         if (spec is not null && !handedOver)
+        {
+            // The page is a window of its own and covers the XAML while it runs: the new photo has to be drawn by the
+            // GPU before that (almost invisibly, behind the page's start), or it takes a moment after the page leaves and
+            // the screen stays empty meanwhile.
+            incoming.Root.Opacity = 0.02;
+            await Task.Delay(250);
+        }
+        if (spec is not null && !handedOver)
             await stage.ShowAsync();
         var ready = spec is not null && !handedOver && await stage.PrepareAsync(spec, TimeSpan.FromSeconds(5));
         if (handedOver || version != _version)

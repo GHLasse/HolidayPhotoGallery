@@ -30,12 +30,12 @@ internal sealed class AmbientStage(WebView2 web, string assetFolder = "ambient",
     private int _shown;
 
     /// <summary>
-    /// Puts the page in front of the pictures for a move (it waits far off screen otherwise, so it can never hide a photo) and gives it a moment to get its size.
+    /// Puts the page in front of the pictures for a move (it is collapsed otherwise, so it can never hide a photo, and costs nothing between moves) and gives it a moment to get its size.
     /// </summary>
     public async Task ShowAsync()
     {
         _shown++;
-        web.Translation = System.Numerics.Vector3.Zero;
+        web.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
         await Task.Delay(80);
     }
 
@@ -43,8 +43,8 @@ internal sealed class AmbientStage(WebView2 web, string assetFolder = "ambient",
     public void Hide()
     {
         _shown++;
-        // Moved far off screen rather than collapsed: showing and collapsing a WebView2 flashes an empty frame.
-        web.Translation = new System.Numerics.Vector3(-30000, 0, 0);
+        // A WebView2 is a window of its own: it always sits in front of the XAML and ignores Translation and Opacity.
+        web.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
     }
 
     /// <summary>Whether the page is loaded and can be used.</summary>
