@@ -45,6 +45,13 @@ public sealed partial class MainWindow
         OnActualThemeChanged();
     }
 
+    /// <summary>The two shades of the light table (the palette's dark sea colour), for the native light table move.</summary>
+    internal static (Windows.UI.Color Centre, Windows.UI.Color Edge) TableColours()
+    {
+        var g = s_palette.Globe(s_themeKey == "Dark");
+        return (ToColor(g.Sea.Mix(Rgb.White, 0.06)), ToColor(g.Sea.Mix(Rgb.Black, 0.35)));
+    }
+
     /// <summary>
     /// The palette's three colours for the slideshow's light table: the table is the dark sea colour in two shades, the
     /// album cover the accent, as CSS hex colours.
