@@ -215,6 +215,14 @@ function drawEarthTexture(data) {
     for (const poly of f.geometry.type === "Polygon" ? [f.geometry.coordinates] : f.geometry.coordinates)
       for (const dx of [-w, 0, w]) { path(poly, dx); g.fill("evenodd"); g.strokeStyle = LAND; g.lineWidth = 2; g.stroke(); }
   }
+  // Orientation lines, thin and in the palette's own colours: borders a darker land shade, coasts a lighter one, the grid faint bright.
+  g.lineJoin = "round"; g.strokeStyle = mixHex(LAND, OCEAN, .5); g.lineWidth = 1.4;
+  for (const f of data.features) if (f.properties.kind === "border") for (const line of f.geometry.coordinates) for (const dx of [-w, 0, w]) { path([line], dx); g.stroke(); }
+  g.strokeStyle = mixHex(LAND, TH.bright, .45); g.lineWidth = 2.2;
+  for (const f of data.features) if (f.properties.kind === "coast") for (const line of f.geometry.coordinates) for (const dx of [-w, 0, w]) { path([line], dx); g.stroke(); }
+  g.strokeStyle = mixHex(OCEAN, TH.bright, .16); g.lineWidth = 2;   // graticule every 20 degrees
+  for (let lon = -180; lon <= 180; lon += 20) { g.beginPath(); g.moveTo(X(lon), 0); g.lineTo(X(lon), h); g.stroke(); }
+  for (let lat = -80; lat <= 80; lat += 20) { g.beginPath(); g.moveTo(0, Y(lat)); g.lineTo(w, Y(lat)); g.stroke(); }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; tex.generateMipmaps = true;
   return tex;
