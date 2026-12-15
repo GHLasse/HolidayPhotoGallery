@@ -190,7 +190,7 @@ public sealed partial class SlideshowPlayer
     {
         try
         {
-            var visual = ElementCompositionPreview.GetElementVisual(layer.Root);
+            var visual = layer.Visual ?? throw new InvalidOperationException("The layer has no composition visual.");
             var ellipse = compositor.CreateEllipseGeometry();
             ellipse.Center = Vector2.Zero;
             ellipse.Radius = new Vector2(ClipUnit);
@@ -431,8 +431,10 @@ public sealed partial class SlideshowPlayer
         try
         {
             ElementCompositionPreview.SetElementChildVisual(FaceWorld, null);
-            ElementCompositionPreview.GetElementVisual(outgoing.Root).Clip = null;
-            ElementCompositionPreview.GetElementVisual(incoming.Root).Clip = null;
+            if (outgoing.Visual is { } a)
+                a.Clip = null;
+            if (incoming.Visual is { } b)
+                b.Clip = null;
         }
         catch (Exception ex)
         {
