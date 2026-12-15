@@ -151,8 +151,12 @@ public sealed class MusicTests
             Assert.NotEmpty(tracks);
             Assert.Equal(tracks.Count, tracks.Select(t => t.Id).Distinct().Count());
             var catalogue = MusicCatalogue.Load(folder);
-            foreach (var t in tracks.Where(t => t.File is not null && !t.Pending))
-                Assert.NotNull(catalogue.PathOf(t));
+            // The MP3 files come from the music-pack release (scripts/Get-Music.ps1): all there, or none (e.g. on Linux CI).
+            if (Directory.EnumerateFiles(folder, "*.mp3").Any())
+            {
+                foreach (var t in tracks.Where(t => t.File is not null && !t.Pending))
+                    Assert.NotNull(catalogue.PathOf(t));
+            }
             Assert.All(tracks, t => Assert.False(string.IsNullOrWhiteSpace(t.Licence)));
             return;
         }

@@ -135,6 +135,7 @@ Visual Studio 2022 17.14+ or 2026 with the **WinUI application development** wor
 git clone https://github.com/GHLasse/HolidayPhotoGallery
 cd HolidayPhotoGallery
 .\scripts\Get-ExifTool.ps1      # downloads ExifTool into tools\exiftool (once)
+.\scripts\Get-Music.ps1         # downloads the slideshow music (96 MB, once; without it slideshows are silent)
 ```
 
 Then open `HolidayPhotoGallery.slnx`, choose **x64** (or ARM64), set `PhotoGallery.App` as the
@@ -200,7 +201,7 @@ The AI models are downloaded from their makers on first use and are not part of 
 
 ### Slideshow music
 
-The slideshow plays built-in songs (`src/PhotoGallery.App/Assets/music/`, described in `tracks.json`), chosen from where the photos were taken and their tags. They are 26 instrumental songs generated with Google's Lyria 3.5 in Google AI Studio (AI-generated, with an inaudible SynthID watermark; the generated songs may be used commercially) and these public-domain songs (shortened or converted to 128 kbps MP3):
+The slideshow plays built-in songs (`src/PhotoGallery.App/Assets/music/`: the song list `tracks.json` is in the repository, the MP3 files are the GitHub Release `music-pack-1`, fetched by `scripts/Get-Music.ps1` and by CI), chosen from where the photos were taken and their tags. They are 26 instrumental songs generated with Google's Lyria 3.5 in Google AI Studio (AI-generated, with an inaudible SynthID watermark; the generated songs may be used commercially) and these public-domain songs (shortened or converted to 128 kbps MP3):
 
 | Song | By | Licence |
 |---|---|---|

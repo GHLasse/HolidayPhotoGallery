@@ -240,6 +240,17 @@ jobs:
           }
           & tools\exiftool\exiftool.exe -ver
           "$PWD\tools\exiftool" | Out-File -FilePath $env:GITHUB_PATH -Append
+      # The slideshow music (about 96 MB) is a GitHub Release, not part of the repository; kept in the cache.
+      - name: Cache music pack
+        id: music-cache
+        uses: actions/cache@v6
+        with:
+          path: src/PhotoGallery.App/Assets/music/*.mp3
+          key: music-pack-1
+      - name: Download music pack
+        if: steps.music-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: ./scripts/Get-Music.ps1
       # The tagging model here too: ONNX Runtime on Windows loads it differently than on Linux.
       - name: Cache tagging model
         uses: actions/cache@v6
