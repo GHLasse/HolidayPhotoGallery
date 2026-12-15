@@ -130,6 +130,15 @@ public sealed partial class SlideshowPlayer
                 return a;
             }
 
+            // Both photos are cut to circles: the first to its ring, the second from a face to the whole photo. The cut is
+            // a fixed round clip moved to the face and grown by the clip's own scale (animating the geometry's radius
+            // is not reliably picked up by a clip). Each part has its own guard, so one failing leaves the others.
+            var cutA = CutClip(outgoing, compositor, move.FaceAPosition, height);
+            AnimateCut(cutA, compositor, ts, d, linear, t => move.CutRadiusA(t) * height / ClipUnit);
+            var cutB = CutClip(incoming, compositor, move.FaceBOnLayer, height);
+            AnimateCut(cutB, compositor, ts, d, linear, t => move.CutRadiusB(t) / move.ScaleB * height / ClipUnit);
+            App.Trace($"slideshow face to face: clips {(cutA is null ? "A missing" : "A set")}, {(cutB is null ? "B missing" : "B set")}");
+
             // The dark background of the floating faces, and the camera moving everything.
             Start(TableBg, Facade("Opacity", FaceToFaceTransition.Background));
             Start(FaceWorld, Vector3s("Scale", t =>
@@ -155,14 +164,14 @@ public sealed partial class SlideshowPlayer
             foreach (var (line, a, b) in nodes.Links)
                 Start(line, Facade("Opacity", t => 0.55 * FaceToFaceTransition.Gone(t) * Math.Min(Presence(move, a, t), Presence(move, b, t))));
 
-            // Both photos are cut to circles: the first to its ring, the second from a face to the whole photo.
-            var cutA = CutClip(outgoing, compositor, move.FaceAPosition, height);
-            cutA?.StartAnimation("Radius", Vector2s(t => new Vector2((float)(move.CutRadiusA(t) * height))));
-            var faceB = move.FaceBOnLayer;
-            var cutB = CutClip(incoming, compositor, faceB, height);
-            cutB?.StartAnimation("Radius", Vector2s(t => new Vector2((float)(move.CutRadiusB(t) / move.ScaleB * height))));
-
-            DrawRingsAndLine(move, compositor, accent, ts, d, linear, height);
+            try
+            {
+                DrawRingsAndLine(move, compositor, accent, ts, d, linear, height);
+            }
+            catch (Exception ex)
+            {
+                App.Trace($"slideshow face to face rings: {ex.Message}");
+            }
         }
         catch (Exception ex)
         {
@@ -173,22 +182,47 @@ public sealed partial class SlideshowPlayer
     /// <summary>How much of a node is there: the two main faces always, the others as they pop in.</summary>
     private static double Presence(FaceToFaceTransition move, int node, double t) => node < 2 ? 1 : FaceToFaceTransition.Appear(node - 2, t);
 
-    /// <summary>A circular clip on the layer's visual (centre in world units on the layer's own screen).</summary>
-    private static CompositionEllipseGeometry? CutClip(Layer layer, Compositor compositor, (double X, double Y) centre, double height)
+    /// <summary>Radius of the clip's own circle in pixels; the clip's scale makes it as big as the cut should be.</summary>
+    private const float ClipUnit = 1000;
+
+    /// <summary>A circular clip on the layer's visual, at a point of the layer (in screen heights); it starts big enough to show everything.</summary>
+    private static CompositionClip? CutClip(Layer layer, Compositor compositor, (double X, double Y) centre, double height)
     {
         try
         {
             var visual = ElementCompositionPreview.GetElementVisual(layer.Root);
             var ellipse = compositor.CreateEllipseGeometry();
-            ellipse.Center = new Vector2((float)(centre.X * height), (float)(centre.Y * height));
-            ellipse.Radius = new Vector2(100000);
-            visual.Clip = compositor.CreateGeometricClip(ellipse);
-            return ellipse;
+            ellipse.Center = Vector2.Zero;
+            ellipse.Radius = new Vector2(ClipUnit);
+            var clip = compositor.CreateGeometricClip(ellipse);
+            clip.Offset = new Vector2((float)(centre.X * height), (float)(centre.Y * height));
+            clip.Scale = new Vector2(100);
+            visual.Clip = clip;
+            return visual.Clip is null ? null : clip;
         }
         catch (Exception ex)
         {
             App.Trace($"slideshow face to face clip: {ex.Message}");
             return null;
+        }
+    }
+
+    private static void AnimateCut(CompositionClip? clip, Compositor compositor, List<double> ts, TimeSpan duration,
+                                   CompositionEasingFunction linear, Func<double, double> scale)
+    {
+        if (clip is null)
+            return;
+        try
+        {
+            var a = compositor.CreateVector2KeyFrameAnimation();
+            a.Duration = duration;
+            foreach (var t in ts)
+                a.InsertKeyFrame((float)t, new Vector2((float)Math.Max(0.001, scale(t))), linear);
+            clip.StartAnimation("Scale", a);
+        }
+        catch (Exception ex)
+        {
+            App.Trace($"slideshow face to face clip animation: {ex.Message}");
         }
     }
 
