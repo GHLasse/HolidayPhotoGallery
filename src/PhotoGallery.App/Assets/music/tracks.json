@@ -650,7 +650,12 @@
     "Geburtstag",
     "birthday party",
     "Kindergeburtstag",
-    "playground"
+    "playground",
+    "baby",
+    "newborn",
+    "toddler",
+    "Baby",
+    "Kleinkind"
    ],
    "role": "kids"
   },
