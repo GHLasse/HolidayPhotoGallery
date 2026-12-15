@@ -43,10 +43,10 @@ public sealed partial class SlideshowPlayer
     /// <summary>Longest side of the copy of the shown photos the page gets, in pixels.</summary>
     private const uint StagePhotoSize = 2560, NeighbourSize = 640;
 
-    private void StartAmbient(bool ambient, bool animations, IReadOnlyList<Slide> slides, AmbientOptions options)
+    private void StartAmbient(bool ambient, bool animations, IReadOnlyList<Slide> slides, AmbientOptions options, bool chronological = true)
     {
         _options = options;
-        _planner = ambient ? new AmbientPlanner(LoadLand(), options: options) : null;
+        _planner = ambient ? new AmbientPlanner(LoadLand(), options: options) { Chronological = chronological } : null;
         _sceneCheck = null; // the one of the show before may not fit these photos
         _prev = null;
         if (!ambient || !animations)
