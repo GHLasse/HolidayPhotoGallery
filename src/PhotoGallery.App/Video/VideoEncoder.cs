@@ -62,7 +62,7 @@ public sealed class VideoEncoder
                 var frame = next++;
                 var time = _format.FrameTime(frame);
                 await _render(frame, time, target);
-                var sample = MediaStreamSample.CreateFromBuffer(target.GetPixelBytes().AsBuffer(), time);
+                var sample = MediaStreamSample.CreateFromBuffer(BottomUp(target.GetPixelBytes(), _format.Width * 4).AsBuffer(), time);
                 sample.Duration = _format.FrameTime(frame + 1) - time;
                 args.Request.Sample = sample;
                 progress?.Report(frame + 1);
@@ -106,6 +106,19 @@ public sealed class VideoEncoder
             try { await file.DeleteAsync(); } catch (Exception) { /* a half-written file is left behind at worst */ }
             throw;
         }
+    }
+
+    /// <summary>
+    /// The media pipeline reads uncompressed BGRA from the bottom row up (the usual bitmap order), while Win2D hands over
+    /// the top row first; without turning the rows the picture came out upside down (Lasse 2026-12-15).
+    /// </summary>
+    private static byte[] BottomUp(byte[] topDown, int stride)
+    {
+        var result = new byte[topDown.Length];
+        var rows = topDown.Length / stride;
+        for (var row = 0; row < rows; row++)
+            Buffer.BlockCopy(topDown, row * stride, result, (rows - 1 - row) * stride, stride);
+        return result;
     }
 
     private Exception? _error;
