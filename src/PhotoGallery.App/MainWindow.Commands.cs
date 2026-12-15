@@ -98,6 +98,8 @@ public sealed partial class MainWindow
                     Tip = Tr("Show the selected photos full screen, one after another; with one or none selected, all photos listed"), Run = PlaySlideshow },
             new() { Label = Tr("Preview plane animation"), Also = Tr("travel flight globe map animation"), Glyph = "\uE709", Group = CommandGroup.Look, InViewer = false,
                     Tip = Tr("Fly a plane around the globe from Amsterdam to Shanghai (a first test of the travel animations)"), Run = PreviewTravelAnimation },
+            new() { Label = Tr("Save test video"), Also = Tr("slideshow video export mp4 encoder"), Glyph = "\uE714", Group = CommandGroup.Look, InViewer = false,
+                    Tip = Tr("Make a 20 second test video (a fade, a light table and the plane flight) to try out saving slideshows as video"), Run = SaveTestVideo },
             new() { Label = Tr("Find similar photos"), Also = Tr("alike look-alikes same"), Glyph = AppIcons.FindSimilar, Group = CommandGroup.Look, Enabled = One, Gated = true,
                     Tip = Tr("Show the photos that look like this one, most alike first"), Run = () => _ = FindSimilarAsync() },
             new() { Label = Tr("Compare similar shots"), Also = Tr("burst series best sharpest cull"), Glyph = "\uE8A9", Group = CommandGroup.Look, Enabled = One, InViewer = false,
