@@ -129,32 +129,66 @@ public sealed class TripTransition(SlidePlace from, SlidePlace to, TripVehicle v
     public TransitionFrame At(double t) => s_plain.At(t);
 }
 
+/// <summary>The keys of the special moves a show can use, and which the user switched off in Settings.</summary>
+public sealed class AmbientOptions(IEnumerable<string>? off = null, int breakEvery = AmbientOptions.Sometimes)
+{
+    public const string LightTable = "light-table", PageTurn = "page-turn", WashingLine = "washing-line", PhotoPile = "photo-pile",
+        FaceToFace = "face-to-face", Travel = "travel", Trip = "trip";
+
+    /// <summary>Every move that can be switched off, in the order Settings lists them.</summary>
+    public static readonly IReadOnlyList<string> All = [LightTable, WashingLine, PhotoPile, PageTurn, FaceToFace, Travel, Trip];
+
+    /// <summary>How often a special move breaks a run of dissolves on the same day in the same place: rarely 5-8, sometimes 3-5, often 2-3 photos.</summary>
+    public const int Rarely = 0, Sometimes = 1, Often = 2;
+
+    public static readonly AmbientOptions Default = new();
+
+    private readonly HashSet<string> _off = new(off ?? [], StringComparer.OrdinalIgnoreCase);
+
+    public int BreakEvery { get; } = Math.Clamp(breakEvery, Rarely, Often);
+
+    public bool IsOn(string key) => !_off.Contains(key);
+
+    /// <summary>The fewest and most photos between two special moves for <see cref="BreakEvery"/> (the most is included).</summary>
+    public (int Min, int Max) Gap => BreakEvery switch
+    {
+        Rarely => (5, 8),
+        Often => (2, 3),
+        _ => (3, 5),
+    };
+}
+
 /// <summary>
-/// Chooses the move between two slides when a show uses the ambient style (DS-2): the calm light table by default, and
-/// now and then a plane flight to a place far away (travel) or a page-turn flight for a new day. A flight never comes
-/// twice in three moves, so it stays a surprise.
+/// Chooses the move between two slides when a show uses the ambient style (DS-2). Photos of the same day and place just
+/// dissolve into each other; a special move breaks that only every 3 to 5 photos (random in that range, set by
+/// <see cref="AmbientOptions"/>). A new day (page turn, washing line or photo pile) and a new place (travel, trip) always
+/// break it, but never twice in a row.
 /// Videos and backward steps dissolve; with Windows' animation effects off every change is a 0.3 s dissolve.
 /// </summary>
-public sealed class AmbientPlanner(LandMask? land = null, Random? random = null, PersonLinks? links = null)
+public sealed class AmbientPlanner(LandMask? land = null, Random? random = null, PersonLinks? links = null, AmbientOptions? options = null)
 {
-    /// <summary>Calm moves between two flights: at least this many.</summary>
-    public const int CalmMovesBetweenStories = 2;
-
     /// <summary>The dissolve with animations off, and for moves the ambient style doesn't draw.</summary>
     public static readonly TimeSpan PlainFade = TimeSpan.FromMilliseconds(300);
 
     /// <summary>How long a photo should rest still, at least, after a long move has settled.</summary>
     public static readonly TimeSpan MinRest = TimeSpan.FromMilliseconds(2500);
 
-    private int _calmMoves = CalmMovesBetweenStories;
+    private readonly Random _random = random ?? Random.Shared;
+    private readonly AmbientOptions _options = options ?? AmbientOptions.Default;
+    private int _sinceSpecial;
+    private bool _anySpecial;
+    private int _target;
 
     /// <summary>Who is linked to whom (the people graph), once it has been worked out; without it there is no face to face move.</summary>
     public PersonLinks? Links { get; set; } = links;
     private string? _lastTimeChange;
-    private readonly Random _random = random ?? Random.Shared;
+    private string? _lastBreak;
 
     /// <summary>The keys of the moves that mean "time has passed", picked from at random for a new day (never the same one twice in a row).</summary>
     public static readonly IReadOnlyList<string> TimeChangePool = ["page-turn", "washing-line", "photo-pile"];
+
+    /// <summary>The moves that can break a run of dissolves on one day in one place (face to face first when it fits).</summary>
+    public static readonly IReadOnlyList<string> BreakPool = ["light-table", "washing-line", "photo-pile"];
 
     /// <summary>The photos around the two a move is chosen for: the ones before the first and after the second, the washing line hangs them too, the photo pile lies them in the pile.</summary>
     /// <param name="Show">All the slides of the show: the face to face move takes the people around the two faces from them.</param>
@@ -163,37 +197,77 @@ public sealed class AmbientPlanner(LandMask? land = null, Random? random = null,
         public static readonly Neighbours None = new([], []);
     }
 
+    private void Special()
+    {
+        _sinceSpecial = 0;
+        _anySpecial = true;
+        _target = 0;
+    }
+
     public ISlideTransition Choose(Slide from, Slide to, bool forward, bool animations, Neighbours? around = null)
     {
         if (!animations)
             return new FadeTransition(PlainFade);
         if (from.IsVideo || to.IsVideo || !forward)
             return new FadeTransition(SlideTransitions.FadeTime);
-        if (_calmMoves >= CalmMovesBetweenStories)
+        around ??= Neighbours.None;
+        if (_target == 0)
         {
-            if (IsFar(from, to))
+            var (min, max) = _options.Gap;
+            _target = min + _random.Next(max - min + 1);
+        }
+        _sinceSpecial++;
+        // A new place or a new day breaks the run at once, but not straight after another special move.
+        if (!_anySpecial || _sinceSpecial > 1)
+        {
+            if (IsFar(from, to) && _options.IsOn(AmbientOptions.Travel))
             {
-                _calmMoves = 0;
+                Special();
                 return new TravelTransition(from.Place!, to.Place!);
             }
-            if (IsShortTrip(from, to))
+            if (IsShortTrip(from, to) && _options.IsOn(AmbientOptions.Trip))
             {
-                _calmMoves = 0;
+                Special();
                 return new TripTransition(from.Place!, to.Place!, TripTransition.VehicleFor(from.Place!, to.Place!, land));
             }
-            if (FaceToFace(from, to, around ?? Neighbours.None) is { } faces)
+            if (IsNewDay(from, to) && TimeChange(from, to, around) is { } time)
             {
-                _calmMoves = 0;
-                return faces;
-            }
-            if (IsNewDay(from, to))
-            {
-                _calmMoves = 0;
-                return TimeChange(from, to, around ?? Neighbours.None);
+                Special();
+                return time;
             }
         }
-        _calmMoves++;
-        return new LightTableTransition();
+        // The same day in the same place: every few photos something special, else just a dissolve. A change to a linked person
+        // is the face to face move as soon as the shortest gap has passed.
+        if (_sinceSpecial >= _options.Gap.Min && _options.IsOn(AmbientOptions.FaceToFace) && FaceToFace(from, to, around) is { } faces)
+        {
+            _lastBreak = AmbientOptions.FaceToFace;
+            Special();
+            return faces;
+        }
+        if (_sinceSpecial >= _target && Break(from, to, around) is { } special)
+        {
+            Special();
+            return special;
+        }
+        return new FadeTransition(SlideTransitions.FadeTime);
+    }
+
+    /// <summary>A special move for two photos of the same day and place: light table, washing line or photo pile (never the same twice in a row).</summary>
+    private ISlideTransition? Break(Slide from, Slide to, Neighbours around)
+    {
+        var keys = BreakPool.Where(_options.IsOn).ToList();
+        if (keys.Count > 1)
+            keys.Remove(_lastBreak ?? "");
+        if (keys.Count == 0)
+            return null;
+        var key = keys[_random.Next(keys.Count)];
+        _lastBreak = key;
+        return key switch
+        {
+            "washing-line" => WashingLine(from, to, around),
+            "photo-pile" => PhotoPile(from, to, around),
+            _ => new LightTableTransition(),
+        };
     }
 
     /// <summary>People the face to face move shows around the two faces in a show of an album or a trip.</summary>
@@ -244,9 +318,14 @@ public sealed class AmbientPlanner(LandMask? land = null, Random? random = null,
     }
 
     /// <summary>One of the time change moves, picked at random, but never the one used last time.</summary>
-    private ISlideTransition TimeChange(Slide from, Slide to, Neighbours around)
+    private ISlideTransition? TimeChange(Slide from, Slide to, Neighbours around)
     {
-        var options = TimeChangePool.Where(key => key != _lastTimeChange).ToList();
+        var enabled = TimeChangePool.Where(_options.IsOn).ToList();
+        var options = enabled.Where(key => key != _lastTimeChange).ToList();
+        if (options.Count == 0)
+            options = enabled;
+        if (options.Count == 0)
+            return null;
         var key = options[_random.Next(options.Count)];
         _lastTimeChange = key;
         return key switch

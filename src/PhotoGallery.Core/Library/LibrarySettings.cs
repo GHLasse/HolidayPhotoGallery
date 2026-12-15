@@ -93,6 +93,15 @@ public sealed class LibrarySettings
     /// <summary>Slideshows move from photo to photo on a light table, with an occasional page-turn flight (DS-2), instead of fading.</summary>
     public bool SlideshowLightTable { get; set; } = true;
 
+    /// <summary>The slideshow moves switched off in Settings (keys of <c>AmbientOptions</c>, e.g. "washing-line"); all are on by default.</summary>
+    public List<string> SlideshowOffMoves { get; set; } = [];
+
+    /// <summary>How often a special move breaks a run of dissolves: 0 rarely (5-8 photos), 1 sometimes (3-5, the default), 2 often (2-3).</summary>
+    public int SlideshowSpecialGap { get; set; } = 1;
+
+    /// <summary>A slideshow of an album or a folder opens with a title card.</summary>
+    public bool SlideshowTitleCard { get; set; } = true;
+
     /// <summary>Slideshows play music (built-in songs chosen from the photos' places and tags).</summary>
     public bool SlideshowMusic { get; set; } = true;
 

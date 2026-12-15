@@ -2211,11 +2211,35 @@ public sealed partial class MainWindow : Window
         slideRating.SelectedIndex = ViewModel.SlideshowMinRating;
         var slideLightTable = new ToggleSwitch
         {
-            Header = Tr("Light table moves"),
+            Header = Tr("Special animations"),
             OnContent = Tr("On"),
             OffContent = Tr("Off"),
             IsOn = ViewModel.SlideshowLightTable,
         };
+        var slideGap = new ComboBox { Header = Tr("Special animation between photos"), MinWidth = 320 };
+        slideGap.Items.Add(Tr("Rarely, every 5 to 8 photos"));
+        slideGap.Items.Add(Tr("Sometimes, every 3 to 5 photos"));
+        slideGap.Items.Add(Tr("Often, every 2 to 3 photos"));
+        slideGap.SelectedIndex = Math.Clamp(ViewModel.SlideshowSpecialGap, 0, 2);
+        // One check box per move, all on by default.
+        var moveNames = new Dictionary<string, string>
+        {
+            [AmbientOptions.LightTable] = Tr("Light table"),
+            [AmbientOptions.WashingLine] = Tr("Washing line"),
+            [AmbientOptions.PhotoPile] = Tr("Photo pile"),
+            [AmbientOptions.PageTurn] = Tr("Page turn"),
+            [AmbientOptions.FaceToFace] = Tr("Face to face"),
+            [AmbientOptions.Travel] = Tr("Travel by plane"),
+            [AmbientOptions.Trip] = Tr("Travel by car or boat"),
+        };
+        var moveBoxes = AmbientOptions.All.ToDictionary(key => key, key => new CheckBox { Content = moveNames[key], IsChecked = ViewModel.SlideshowMoveOn(key) });
+        var titleCardBox = new CheckBox { Content = Tr("Opening title card"), IsChecked = ViewModel.SlideshowTitleCard };
+        var animationOptions = new StackPanel { Spacing = 0, Children = { slideGap }, Margin = new Thickness(0, 0, 0, 0) };
+        foreach (var box in moveBoxes.Values)
+            animationOptions.Children.Add(box);
+        animationOptions.Children.Add(titleCardBox);
+        slideLightTable.Toggled += (_, _) => animationOptions.Opacity = slideLightTable.IsOn ? 1 : 0.5;
+        animationOptions.Opacity = slideLightTable.IsOn ? 1 : 0.5;
         // Slideshow music: on or off, how loud, and one song or chosen from the photos.
         var slideMusic = new ToggleSwitch { Header = Tr("Music"), OnContent = Tr("On"), OffContent = Tr("Off"), IsOn = ViewModel.SlideshowMusic };
         var musicVolume = new Slider { Header = Tr("Music volume"), Minimum = 10, Maximum = 100, StepFrequency = 5, MinWidth = 320, Value = Math.Clamp(ViewModel.SlideshowMusicVolume, 10, 100) };
@@ -2241,28 +2265,31 @@ public sealed partial class MainWindow : Window
             Spacing = 12,
             Children =
             {
-                new TextBlock { Text = Tr("Slideshow"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] },
+                new TextBlock { Text = Tr("Photos"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] },
                 slideSeconds,
                 slideRating,
+                new TextBlock
+                {
+                    Text = Tr("Videos play to their end. Rejected photos are never shown, and similar shots only once."),
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
+                },
+                new TextBlock { Text = Tr("Animations"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], Margin = new Thickness(0, 8, 0, 0) },
                 slideLightTable,
+                animationOptions,
+                new TextBlock
+                {
+                    Text = Tr("Photos of one day in one place just fade into each other. A new day or a new place always gets its own animation, and in between one of the animations above breaks the run now and then. With Windows animations off, photos just fade."),
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
+                },
+                new TextBlock { Text = Tr("Music"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], Margin = new Thickness(0, 8, 0, 0) },
                 slideMusic,
                 musicSong,
                 musicVolume,
                 new TextBlock
                 {
                     Text = Tr("The music is chosen from where the photos were taken and their tags: a wedding, a party, snow, a beach, or the country you travelled in. Pick a song to play it every time. Videos play with their own sound, and the music waits."),
-                    TextWrapping = TextWrapping.Wrap,
-                    Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
-                },
-                new TextBlock
-                {
-                    Text = Tr("Photos lift onto a light table and glide to the next one. Now and then the camera flies over an open album to a new day, or a plane flies to the next place when two photos were taken far apart. With Windows animations off, photos just fade."),
-                    TextWrapping = TextWrapping.Wrap,
-                    Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
-                },
-                new TextBlock
-                {
-                    Text = Tr("Videos play to their end. Rejected photos are never shown, and similar shots only once."),
                     TextWrapping = TextWrapping.Wrap,
                     Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
                 },
@@ -2491,8 +2518,6 @@ public sealed partial class MainWindow : Window
                 {
                     gallery,
                     new Border { Height = 1, Background = ThemeBrush("DividerStrokeColorDefaultBrush") },
-                    slideshow,
-                    new Border { Height = 1, Background = ThemeBrush("DividerStrokeColorDefaultBrush") },
                     detailHeading,
                     detailGrid,
                     new Border { Height = 1, Background = ThemeBrush("DividerStrokeColorDefaultBrush") },
@@ -2504,6 +2529,15 @@ public sealed partial class MainWindow : Window
                     updates,
                 },
             },
+        };
+
+        // Slideshow tab: photos, animations, music and Discover.
+        var slideshowPage = new ScrollViewer
+        {
+            MaxHeight = 480,
+            Padding = new Thickness(0, 0, 12, 0),
+            Visibility = Visibility.Collapsed,
+            Content = slideshow,
         };
 
         // Tags tab: your tags, and the list auto-tagging picks from, one at a time.
@@ -2531,6 +2565,7 @@ public sealed partial class MainWindow : Window
         (string Text, string Glyph, FrameworkElement Page)[] pages =
         [
             (Tr("App"), "\uECAA", appPage),
+            (Tr("Slideshow"), "\uE714", slideshowPage),
             (Tr("Appearance"), "\uE790", appearance),
             (Tr("Tags"), "\uE8EC", tagsPage),
             (Tr("Dates and places"), "\uE787", datesAndPlaces),
@@ -2647,7 +2682,8 @@ public sealed partial class MainWindow : Window
         if (defaultSort.SelectedIndex >= 0)
             ViewModel.SaveDefaultSort(defaultSort.SelectedIndex);
         ViewModel.SaveAutoAdvance(autoAdvance.IsOn);
-        ViewModel.SaveSlideshow(MainViewModel.SlideshowSecondChoices[Math.Max(0, slideSeconds.SelectedIndex)], Math.Max(0, slideRating.SelectedIndex), slideLightTable.IsOn);
+        ViewModel.SaveSlideshow(MainViewModel.SlideshowSecondChoices[Math.Max(0, slideSeconds.SelectedIndex)], Math.Max(0, slideRating.SelectedIndex), slideLightTable.IsOn,
+            moveBoxes.Where(m => m.Value.IsChecked != true).Select(m => m.Key).ToList(), Math.Max(0, slideGap.SelectedIndex), titleCardBox.IsChecked == true);
         ViewModel.SaveSlideshowMusic(slideMusic.IsOn, (int)musicVolume.Value, musicSong.SelectedIndex > 0 && musicSong.SelectedIndex <= musicSongs.Count ? musicSongs[musicSong.SelectedIndex - 1].Id : null);
         ViewModel.SaveDiscoverMinRating(Math.Max(0, discoverRating.SelectedIndex) + 1);
         ViewModel.SaveDiscoverPlayCount(SlideSampler.CountChoices[Math.Max(0, discoverCount.SelectedIndex)]);

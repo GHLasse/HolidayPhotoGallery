@@ -32,10 +32,24 @@ public sealed partial class MainViewModel
 
     public bool SlideshowLightTable => _settings.SlideshowLightTable;
 
-    public void SaveSlideshow(int seconds, int minRating, bool lightTable)
+    public bool SlideshowTitleCard => _settings.SlideshowTitleCard;
+
+    public int SlideshowSpecialGap => _settings.SlideshowSpecialGap;
+
+    public bool SlideshowMoveOn(string key) => !_settings.SlideshowOffMoves.Contains(key, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Which special moves a show may use, and how often (Settings › Slideshow).</summary>
+    public AmbientOptions SlideshowMoves => new(_settings.SlideshowOffMoves, _settings.SlideshowSpecialGap);
+
+    public void SaveSlideshow(int seconds, int minRating, bool lightTable, IReadOnlyCollection<string> offMoves, int gap, bool titleCard)
     {
-        if (seconds == _settings.SlideshowSeconds && minRating == _settings.SlideshowMinRating && lightTable == _settings.SlideshowLightTable)
+        var off = AmbientOptions.All.Where(offMoves.Contains).ToList();
+        if (seconds == _settings.SlideshowSeconds && minRating == _settings.SlideshowMinRating && lightTable == _settings.SlideshowLightTable &&
+            off.SequenceEqual(_settings.SlideshowOffMoves) && gap == _settings.SlideshowSpecialGap && titleCard == _settings.SlideshowTitleCard)
             return;
+        _settings.SlideshowOffMoves = off;
+        _settings.SlideshowSpecialGap = gap;
+        _settings.SlideshowTitleCard = titleCard;
         _settings.SlideshowLightTable = lightTable;
         _settings.SlideshowSeconds = seconds;
         _settings.SlideshowMinRating = minRating;
