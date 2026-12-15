@@ -96,14 +96,14 @@ public sealed partial class SlideshowPlayer : UserControl
     /// <paramref name="animations"/> is Windows' "Animation effects": off, slides change without fading.
     /// </summary>
     public void Play(IReadOnlyList<Slide> slides, TimeSpan photoTime, bool animations, int startAt = 0, bool ambient = false,
-                     SlideshowMusic? music = null, TitleCard? card = null, AmbientOptions? options = null)
+                     SlideshowMusic? music = null, TitleCard? card = null, AmbientOptions? options = null, bool chronological = true)
     {
         if (slides.Count == 0)
             return;
         StopEverything();
         _session = new SlideshowSession(slides, photoTime, startAt);
         _animations = animations;
-        StartAmbient(ambient, animations, slides, options ?? AmbientOptions.Default);
+        StartAmbient(ambient, animations, slides, options ?? AmbientOptions.Default, chronological);
         StartMusic(music, slides[Math.Clamp(startAt, 0, slides.Count - 1)].IsVideo);
         ControlBar.OpacityTransition = animations ? new ScalarTransition { Duration = TimeSpan.FromMilliseconds(250) } : null;
         UpdatePauseButton();

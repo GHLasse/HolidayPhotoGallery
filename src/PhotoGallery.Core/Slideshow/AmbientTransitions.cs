@@ -64,7 +64,7 @@ public sealed class PageTurnTransition : ISlideTransition
 public sealed class TravelTransition(SlidePlace from, SlidePlace to) : ISlideTransition
 {
     /// <summary>Photos closer than this stay a light table move.</summary>
-    public const double MinKm = 100;
+    public const double MinKm = 500;
 
     private static readonly FadeTransition s_plain = new(TimeSpan.FromMilliseconds(800));
 
@@ -99,7 +99,7 @@ public enum TripVehicle
 /// </summary>
 public sealed class TripTransition(SlidePlace from, SlidePlace to, TripVehicle vehicle) : ISlideTransition
 {
-    /// <summary>Photos closer than this stay a light table move (the same spot, e.g. one sight seen from two corners).</summary>
+    /// <summary>Photos closer than this stay a light table move (the same spot, e.g. one sight seen from two corners); the city name must change as well.</summary>
     public const double MinKm = 3;
 
     /// <summary>Over this share of water along the way, the vehicle is a boat.</summary>
@@ -185,6 +185,12 @@ public sealed class AmbientPlanner(LandMask? land = null, Random? random = null,
     private bool _anySpecial;
     private int _target;
 
+    /// <summary>
+    /// Whether the show runs in time order (an album or folder). A show that is not (Highlights, favourite people, Discover shelves,
+    /// the endless show) has no trigger from a new day, place or scene: a suitable special move comes every few photos.
+    /// </summary>
+    public bool Chronological { get; set; } = true;
+
     /// <summary>Who is linked to whom (the people graph), once it has been worked out; without it there is no face to face move.</summary>
     public PersonLinks? Links { get; set; } = links;
     private string? _lastTimeChange;
@@ -237,6 +243,8 @@ public sealed class AmbientPlanner(LandMask? land = null, Random? random = null,
         if (from.IsVideo || to.IsVideo || !forward)
             return _options.Plain(true);
         around ??= Neighbours.None;
+        if (!Chronological)
+            return ChooseMixed(from, to, around);
         if (_target == 0)
         {
             var (min, max) = SceneGap;
@@ -281,6 +289,38 @@ public sealed class AmbientPlanner(LandMask? land = null, Random? random = null,
             return special;
         }
         return _options.Plain(true);
+    }
+
+    /// <summary>
+    /// A show that is not in time order: every photo counts, and every few photos the move that fits the pair comes (flight or
+    /// trip when far apart, face to face for linked people, else light table). Date, place and scene changes trigger nothing.
+    /// </summary>
+    private ISlideTransition ChooseMixed(Slide from, Slide to, Neighbours around)
+    {
+        if (_target == 0)
+        {
+            var (min, max) = _options.Gap;
+            _target = min + _random.Next(max - min + 1);
+        }
+        _sinceSpecial++;
+        if (_sinceSpecial < _target)
+            return _options.Plain(true);
+        ISlideTransition? special = null;
+        if (IsFar(from, to) && _options.IsOn(AmbientOptions.Travel))
+            special = new TravelTransition(from.Place!, to.Place!);
+        else if (IsShortTrip(from, to) && _options.IsOn(AmbientOptions.Trip))
+            special = new TripTransition(from.Place!, to.Place!, TripTransition.VehicleFor(from.Place!, to.Place!, land));
+        else if (_options.IsOn(AmbientOptions.FaceToFace) && FaceToFace(from, to, around) is { } faces)
+        {
+            _lastBreak = AmbientOptions.FaceToFace;
+            special = faces;
+        }
+        else if (_options.IsOn(AmbientOptions.LightTable))
+            special = new LightTableTransition();
+        if (special is null)
+            return _options.Plain(true);
+        Special();
+        return special;
     }
 
     /// <summary>A special move for two photos of the same day and place: light table or washing line (never the same twice in a row). The photo pile is only for time changes.</summary>
@@ -424,8 +464,13 @@ public sealed class AmbientPlanner(LandMask? land = null, Random? random = null,
         if (from.Place is not { } a || to.Place is not { } b || !a.Position.IsValid || !b.Position.IsValid)
             return false;
         var km = Discover.Highlights.DistanceKm(a.Position, b.Position);
-        return km >= TripTransition.MinKm && km < TravelTransition.MinKm;
+        return km >= TripTransition.MinKm && km < TravelTransition.MinKm && CityChanged(a, b);
     }
+
+    /// <summary>Whether the two places have different names (the city, else region or country); an unknown name never counts as a change.</summary>
+    public static bool CityChanged(SlidePlace a, SlidePlace b) =>
+        !string.IsNullOrWhiteSpace(a.Name) && !string.IsNullOrWhiteSpace(b.Name) &&
+        !string.Equals(a.Name.Trim(), b.Name.Trim(), StringComparison.CurrentCultureIgnoreCase);
 
     /// <summary>Whether the photos were taken on different days (unknown dates never count as a new day).</summary>
     public static bool IsNewDay(Slide from, Slide to) =>

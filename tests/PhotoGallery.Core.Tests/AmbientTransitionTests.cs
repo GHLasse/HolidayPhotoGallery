@@ -297,10 +297,15 @@ public sealed class AmbientTransitionTests
         Assert.Equal(TripVehicle.Car, TripTransition.VehicleFor(sea, seaTo, null));
         Assert.Equal("trip-boat", new TripTransition(sea, seaTo, TripVehicle.Boat).Key);
 
-        Slide At(SlidePlace p) => new("x.jpg", false, null, p);
+        Slide At(SlidePlace p) => new("x.jpg", false, null, new SlidePlace(p.Latitude, p.Longitude, $"{p.Latitude},{p.Longitude}"));
         Assert.True(AmbientPlanner.IsShortTrip(At(drive), At(driveTo)));
         Assert.False(AmbientPlanner.IsShortTrip(At(drive), At(new SlidePlace(2.001, 2.001))));  // the same spot
         Assert.False(AmbientPlanner.IsShortTrip(At(drive), At(new SlidePlace(8, 8))));          // far: a plane
+        // The same city name (even 45 km apart) is no trip; an unknown name is no change either.
+        Slide Named(SlidePlace p, string? name) => new("x.jpg", false, null, new SlidePlace(p.Latitude, p.Longitude, name));
+        Assert.False(AmbientPlanner.IsShortTrip(Named(drive, "Paris"), Named(driveTo, "paris")));
+        Assert.False(AmbientPlanner.IsShortTrip(Named(drive, null), Named(driveTo, "Paris")));
+        Assert.True(AmbientPlanner.IsShortTrip(Named(drive, "Paris"), Named(driveTo, "Versailles")));
         var planner = new AmbientPlanner(land);
         Assert.IsType<TripTransition>(planner.Choose(At(sea), At(seaTo), true, true));
         Assert.IsType<CutTransition>(planner.Choose(At(drive), At(driveTo), true, true));   // a dissolve between two trips
@@ -423,5 +428,42 @@ public sealed class AmbientTransitionTests
         var order = slides.Select(s => int.Parse(s.Path[..^4])).ToList();
         for (var i = 1; i < slides.Count; i++)
             Assert.All(slides[i].Skipped!, s => Assert.InRange(int.Parse(s.Path[..^4]), order[i - 1] + 1, order[i] - 1));
+    }
+
+    [Fact]
+    public void AFlightNeedsFiveHundredKilometres()
+    {
+        Assert.Equal(500, TravelTransition.MinKm);
+        var amsterdam = At("Amsterdam", 52.37, 4.9);
+        Assert.False(AmbientPlanner.IsFar(amsterdam, At("Frankfurt", 50.11, 8.68)));   // about 360 km: a car
+        Assert.True(AmbientPlanner.IsShortTrip(amsterdam, At("Frankfurt", 50.11, 8.68)));
+        Assert.True(AmbientPlanner.IsFar(amsterdam, At("Berlin", 52.52, 13.4)));        // about 580 km
+    }
+
+    [Fact]
+    public void ShowsNotInTimeOrderTriggerNothingFromDatePlaceOrScene()
+    {
+        var planner = new AmbientPlanner(random: new Picks(0)) { Chronological = false };
+        var a = At("Amsterdam", 52.37, 4.9);
+        var b = At("Utrecht", 52.09, 5.12, 9);   // another day and place: no trigger
+        var gap = AmbientOptions.Default.Gap.Min;
+        for (var i = 1; i < gap; i++)
+            Assert.Equal("cut", planner.Choose(a, b, true, true).Key);
+        // Every few photos a move that fits: here a car (the places differ), never a page turn.
+        Assert.Equal("trip-car", planner.Choose(a, b, true, true).Key);
+        for (var i = 1; i < gap; i++)
+            Assert.Equal("cut", planner.Choose(a, At("Shanghai", 31.23, 121.47, 20), true, true).Key);
+        Assert.Equal("travel", planner.Choose(a, At("Shanghai", 31.23, 121.47, 20), true, true).Key);
+    }
+
+    [Fact]
+    public void ShowsNotInTimeOrderFallBackToTheLightTable()
+    {
+        var planner = new AmbientPlanner(random: new Picks(0)) { Chronological = false };
+        var a = At("Amsterdam", 52.37, 4.9);
+        var b = At("Amsterdam centre", 52.371, 4.901, 9);
+        var keys = Enumerable.Range(0, AmbientOptions.Default.Gap.Min).Select(_ => planner.Choose(a, b, true, true).Key).ToList();
+        Assert.Equal("light-table", keys[^1]);
+        Assert.DoesNotContain("page-turn", keys);
     }
 }

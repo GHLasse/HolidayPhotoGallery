@@ -22,6 +22,7 @@ public sealed partial class MainWindow
 {
     private const double CardWidth = 240, CardHeight = 160, TileWidth = 180, TileHeight = 132, HeroHeight = 300;
 
+    private HighlightSet _discoverSet = HighlightSet.Empty;
     private int _discoverVersion;
     private DispatcherTimer? _heroTimer;
     private int _discoverYear;
@@ -56,6 +57,7 @@ public sealed partial class MainWindow
             return;
         }
         StopDiscoverHero();
+        _discoverSet = set;
         DiscoverShelves.Children.Clear();
         var min = ViewModel.DiscoverMinRating;
         DiscoverSummary.Text = set.HighlightCount == 0 ? ""
@@ -80,14 +82,28 @@ public sealed partial class MainWindow
         var people = PeopleShelf(set);
         if (people is not null)
             DiscoverShelves.Children.Add(people);
-        // Who appears together (DS-3) goes here once worked out, so the other shelves don't wait for it.
-        var graphAt = DiscoverShelves.Children.Count;
         if (set.BestOfYear.Count > 0)
             DiscoverShelves.Children.Add(BestOfYearShelf(set.BestOfYear));
         if (set.Countries.Count > 0)
             DiscoverShelves.Children.Add(DestinationsShelf(set));
         ResumeDiscoverHero();
-        await AddDiscoverGraphAsync(version, graphAt);
+    }
+
+    /// <summary>The endless show: every highlight in random order, again and again; date, place and scene trigger nothing.</summary>
+    private void DiscoverEndless_Click(object sender, RoutedEventArgs e) => PlayEndless();
+
+    private void PlayEndless()
+    {
+        var set = _discoverSet;
+        StopDiscoverHero();
+        var photos = set.AllPhotos();
+        if (photos.Count == 0)
+        {
+            ResumeDiscoverHero();
+            return;
+        }
+        var slides = ViewModel.SlidesOf(EndlessShow.Order(photos, Random.Shared));
+        StartSlideshow(slides, chronological: false);
     }
 
     private UIElement EmptyDiscoverCard(int min) => new Border
@@ -335,7 +351,7 @@ public sealed partial class MainWindow
         return button;
     }
 
-    private void PlayShelf(IEnumerable<IndexedPhoto> photos, int startAt = 0)
+    private void PlayShelf(IEnumerable<IndexedPhoto> photos, int startAt = 0, bool chronological = false)
     {
         StopDiscoverHero();
         var all = ViewModel.SlidesOf(photos);
@@ -346,7 +362,7 @@ public sealed partial class MainWindow
         }
         // A long list (a trip with thousands of highlights) plays as a random but time-ordered pick of a few.
         var (slides, start) = SlideSampler.Sample(all, ViewModel.DiscoverPlayCount, startAt);
-        StartSlideshow(slides, Math.Clamp(start, 0, slides.Count - 1));
+        StartSlideshow(slides, Math.Clamp(start, 0, slides.Count - 1), chronological: chronological);
     }
 
     /// <summary>A card with a picture, a title and a line under it; a click plays, right-click shows the menu.</summary>
@@ -457,7 +473,7 @@ public sealed partial class MainWindow
             menu.Items.Add(DiscoverMenuItem(Tr("Open the album"), "", () => Reveal(album, (string[])[trip.Cover.Path])));
         else
             menu.Items.Add(DiscoverMenuItem(Tr("Show in its folder"), "", () => Reveal(trip.Cover.Folder, (string[])[trip.Cover.Path])));
-        return Card(trip.Cover.Path, name, subtitle, () => PlayShelf(trip.Photos), menu);
+        return Card(trip.Cover.Path, name, subtitle, () => PlayShelf(trip.Photos, chronological: true), menu);
     }
 
     private static string DateSpan(DateTime from, DateTime to)
