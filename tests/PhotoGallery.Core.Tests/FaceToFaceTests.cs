@@ -200,4 +200,45 @@ public sealed class FaceToFaceTests
         Assert.Equal(TimeSpan.FromMilliseconds(1700), AmbientPlanner.ExtraHold(Move(), TimeSpan.FromSeconds(5)));
         Assert.Equal(TimeSpan.Zero, AmbientPlanner.ExtraHold(Move(), TimeSpan.FromSeconds(7)));
     }
+
+    [Fact]
+    public void ATagWithoutAFaceBoxIsNoFace()
+    {
+        var people = new[]
+        {
+            new PersonTag("Empty", new FaceBox(0, 0, 0, 0)),
+            new PersonTag("Whole", new FaceBox(0, 0, 1, 1)),
+            new PersonTag("Almost", new FaceBox(0.01, 0.01, 0.98, 0.97)),
+            new PersonTag("Nan", new FaceBox(double.NaN, 0.2, 0.2, 0.2)),
+            new PersonTag("Outside", new FaceBox(0.9, 0.9, 0.5, 0.5)),
+            new PersonTag("Real", new FaceBox(0.3, 0.2, 0.3, 0.4)),
+        };
+        Assert.Equal(["Real"], SlideFaces.Of(people, 1).Select(f => f.Name));
+        // A slide that already holds such a face has no main face either, so the move is not chosen for it.
+        var slide = Photo("x", new SlideFace("Whole", new FaceBox(0, 0, 1, 1)), new SlideFace("Tiny", new FaceBox(0.5, 0.5, 0.02, 0.02)));
+        Assert.Null(SlideFaces.Main(slide));
+        Assert.NotEqual("face-to-face", new AmbientPlanner(links: Links(("Whole", "Tom"))).Choose(slide, Photo("b", Face("Tom")), true, true,
+                        new AmbientPlanner.Neighbours([], [], [slide])).Key);
+    }
+
+    [Theory]
+    [InlineData(0.08)]
+    [InlineData(0.25)]
+    [InlineData(0.8)]
+    public void BigFacesAreZoomedOutFromAndSmallOnesZoomedInOnSoTheRingStaysTheSameSize(double faceHeight)
+    {
+        var a = Photo("a", new SlideFace("Mia", new FaceBox(0.2, 0.1, faceHeight * 0.75, faceHeight)));
+        var b = Photo("b", Face("Tom"));
+        var move = new FaceToFaceTransition(a, a.Faces![0], b, b.Faces![0], [], []);
+        move.Fit(0.75, 1.5, 16.0 / 9); // a portrait photo
+        var camera = move.Camera(0.36);
+        Assert.Equal(FaceToFaceTransition.RingScreenHeight, move.RingRadius * camera.Zoom, 3);
+        // The photo is cut to the ring's circle: from the whole photo at the start to just the ring.
+        Assert.True(move.CutRadiusA(0) > move.CutRadiusA(0.3));
+        Assert.Equal(move.RingRadius, move.CutRadiusA(0.3), 9);
+        // And the second photo still ends exactly at rest.
+        Assert.Equal(new TransitionFrame(LayerFrame.Hidden, LayerFrame.Shown), move.At(1));
+        var end = move.At(0.9999).Incoming;
+        Assert.Equal(1, end.Scale, 2);
+    }
 }
