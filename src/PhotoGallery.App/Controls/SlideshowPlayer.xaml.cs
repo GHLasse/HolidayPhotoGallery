@@ -38,12 +38,6 @@ public sealed partial class SlideshowPlayer : UserControl
         public Microsoft.UI.Xaml.Shapes.Rectangle Frame { get; init; } = null!;
         public MediaPlayer Player { get; } = new() { AutoPlay = false, IsLoopingEnabled = false };
 
-        /// <summary>
-        /// The root's composition visual, fetched once before the root's Scale or CenterPoint is ever used: afterwards
-        /// ElementCompositionPreview.GetElementVisual is refused ("Scale property in use"). For the face to face move's clip.
-        /// </summary>
-        public Microsoft.UI.Composition.Visual? Visual { get; set; }
-
         /// <summary>The show version the layer was filled for; events from an older fill are ignored.</summary>
         public int Version { get; set; }
     }
@@ -73,14 +67,6 @@ public sealed partial class SlideshowPlayer : UserControl
         _b = new Layer(LayerB, ImageB, VideoB, ErrorB) { Frame = FrameB };
         foreach (var layer in new[] { _a, _b })
         {
-            try
-            {
-                layer.Visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(layer.Root);
-            }
-            catch (Exception ex)
-            {
-                App.Trace($"slideshow layer visual: {ex.Message}");
-            }
             layer.Video.SetMediaPlayer(layer.Player);
             var l = layer;
             layer.Player.MediaEnded += (_, _) => OnUi(l, () => Apply(_session?.VideoEnded() ?? SlideStep.Stay));
@@ -201,33 +187,45 @@ public sealed partial class SlideshowPlayer : UserControl
         var from = _prev;
         _prev = slide;
         _prevIndex = session.Index;
-        if (transition is LightTableTransition && outgoing is not null)
+        try
         {
-            await RunTableAsync(transition, outgoing, layer, version);
-            DecodeAhead(session);
-            return;
+            if (transition is LightTableTransition && outgoing is not null)
+            {
+                await RunTableAsync(transition, outgoing, layer, version);
+                DecodeAhead(session);
+                return;
+            }
+            if (transition is FaceToFaceTransition faces && outgoing is not null)
+            {
+                await RunFaceToFaceAsync(faces, outgoing, layer, version);
+                DecodeAhead(session);
+                return;
+            }
+            if (transition is WashingLineTransition line && outgoing is not null)
+            {
+                await RunWashingLineAsync(line, outgoing, layer, version);
+                DecodeAhead(session);
+                return;
+            }
+            if (transition is PhotoPileTransition pile && outgoing is not null)
+            {
+                await RunPhotoPileAsync(pile, outgoing, layer, version);
+                DecodeAhead(session);
+                return;
+            }
+            if (IsAmbientMove(transition) && transition is not (WashingLineTransition or FaceToFaceTransition or PhotoPileTransition) && outgoing is not null && from is not null && StageFor(transition) is { IsReady: true })
+            {
+                await RunAmbientAsync(transition, from, outgoing, layer, session, version);
+                DecodeAhead(session);
+                return;
+            }
         }
-        if (transition is FaceToFaceTransition faces && outgoing is not null)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            await RunFaceToFaceAsync(faces, outgoing, layer, version);
-            DecodeAhead(session);
-            return;
-        }
-        if (transition is WashingLineTransition line && outgoing is not null)
-        {
-            await RunWashingLineAsync(line, outgoing, layer, version);
-            DecodeAhead(session);
-            return;
-        }
-        if (transition is PhotoPileTransition pile && outgoing is not null)
-        {
-            await RunPhotoPileAsync(pile, outgoing, layer, version);
-            DecodeAhead(session);
-            return;
-        }
-        if (IsAmbientMove(transition) && transition is not (WashingLineTransition or FaceToFaceTransition or PhotoPileTransition) && outgoing is not null && from is not null && StageFor(transition) is { IsReady: true })
-        {
-            await RunAmbientAsync(transition, from, outgoing, layer, session, version);
+            // Whatever goes wrong inside a move, the show goes on: the new photo is put on screen as it is.
+            App.Trace($"slideshow move {transition.Key} failed: {ex.Message}");
+            if (outgoing is not null)
+                EmergencyFinish(outgoing, layer);
             DecodeAhead(session);
             return;
         }
@@ -423,9 +421,61 @@ public sealed partial class SlideshowPlayer : UserControl
             }
         }
         element.Opacity = frame.Opacity;
-        element.Scale = new Vector3((float)frame.Scale, (float)frame.Scale, 1);
-        var size = (element as FrameworkElement)?.ActualSize ?? Vector2.Zero;
-        element.Translation = new Vector3((float)(frame.OffsetX * size.X), (float)(frame.OffsetY * size.Y), 0);
+        try
+        {
+            element.Scale = new Vector3((float)frame.Scale, (float)frame.Scale, 1);
+            var size = (element as FrameworkElement)?.ActualSize ?? Vector2.Zero;
+            element.Translation = new Vector3((float)(frame.OffsetX * size.X), (float)(frame.OffsetY * size.Y), 0);
+        }
+        catch (Exception ex)
+        {
+            App.Trace($"slideshow frame: {ex.Message}"); // the opacity is set: a photo that can't be moved still shows
+        }
+    }
+
+    /// <summary>
+    /// A move that failed half-way: everything it drew is taken away and the new photo shows as it rests, so the show can
+    /// never stay black or half-drawn.
+    /// </summary>
+    private void EmergencyFinish(Layer outgoing, Layer incoming)
+    {
+        _finishTransition = null;
+        _transitionEnd.Stop();
+        void Guard(string what, Action action)
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception ex)
+            {
+                App.Trace($"slideshow emergency {what}: {ex.Message}");
+            }
+        }
+        foreach (var layer in new[] { outgoing, incoming })
+        {
+            foreach (var running in _running.Where(r => ReferenceEquals(r.Element, layer.Root) || ReferenceEquals(r.Element, layer.Frame)).ToList())
+            {
+                Guard("stop", () => running.Element.StopAnimation(running.Animation));
+                _running.Remove(running);
+            }
+        }
+        Guard("table", () => EndTable(outgoing, incoming));
+        Guard("line", () => EndLine(outgoing, incoming));
+        Guard("faces", () => EndFaces(outgoing, incoming));
+        Guard("pile", () => EndPile(outgoing, incoming));
+        Guard("incoming opacity", () => incoming.Root.Opacity = 1);
+        Guard("incoming scale", () => incoming.Root.Scale = new Vector3(1, 1, 1));
+        Guard("incoming move", () => incoming.Root.Translation = Vector3.Zero);
+        Guard("incoming turn", () => incoming.Root.Rotation = 0);
+        Guard("outgoing opacity", () => outgoing.Root.Opacity = 0);
+        Canvas.SetZIndex(outgoing.Root, 1);
+        Canvas.SetZIndex(incoming.Root, 2);
+        Guard("outgoing clear", () =>
+        {
+            if (!ReferenceEquals(outgoing, _front))
+                ClearLayer(outgoing);
+        });
     }
 
     private void Root_SizeChanged(object sender, SizeChangedEventArgs e)

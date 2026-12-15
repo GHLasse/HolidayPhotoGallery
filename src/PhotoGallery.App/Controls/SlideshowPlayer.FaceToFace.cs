@@ -133,9 +133,9 @@ public sealed partial class SlideshowPlayer
             // Both photos are cut to circles: the first to its ring, the second from a face to the whole photo. The cut is
             // a fixed round clip moved to the face and grown by the clip's own scale (animating the geometry's radius
             // is not reliably picked up by a clip). Each part has its own guard, so one failing leaves the others.
-            var cutA = CutClip(outgoing, compositor, move.FaceAPosition, height);
+            var cutA = CutClip(outgoing, compositor, move.FaceAPosition, width, height);
             AnimateCut(cutA, compositor, ts, d, linear, t => move.CutRadiusA(t) * height / ClipUnit);
-            var cutB = CutClip(incoming, compositor, move.FaceBOnLayer, height);
+            var cutB = CutClip(incoming, compositor, move.FaceBOnLayer, width, height);
             AnimateCut(cutB, compositor, ts, d, linear, t => move.CutRadiusB(t) / move.ScaleB * height / ClipUnit);
             App.Trace($"slideshow face to face: clips {(cutA is null ? "A missing" : "A set")}, {(cutB is null ? "B missing" : "B set")}");
 
@@ -186,16 +186,21 @@ public sealed partial class SlideshowPlayer
     private const float ClipUnit = 1000;
 
     /// <summary>A circular clip on the layer's visual, at a point of the layer (in screen heights); it starts big enough to show everything.</summary>
-    private static CompositionClip? CutClip(Layer layer, Compositor compositor, (double X, double Y) centre, double height)
+    private static CompositionClip? CutClip(Layer layer, Compositor compositor, (double X, double Y) centre, double width, double height)
     {
         try
         {
-            var visual = layer.Visual ?? throw new InvalidOperationException("The layer has no composition visual.");
+            // The photo's own visual, not the layer root's: the root's Scale and Translation are used through XAML's facade,
+            // and an element can't have both the facade and its visual in use. The image never has the facade used.
+            var visual = ElementCompositionPreview.GetElementVisual(layer.Image);
             var ellipse = compositor.CreateEllipseGeometry();
             ellipse.Center = Vector2.Zero;
             ellipse.Radius = new Vector2(ClipUnit);
             var clip = compositor.CreateGeometricClip(ellipse);
-            clip.Offset = new Vector2((float)(centre.X * height), (float)(centre.Y * height));
+            // The clip lies on the photo itself, which sits in the middle of the layer: its origin is where the photo starts.
+            var originX = (width - layer.Image.ActualWidth) / 2;
+            var originY = (height - layer.Image.ActualHeight) / 2;
+            clip.Offset = new Vector2((float)(centre.X * height - originX), (float)(centre.Y * height - originY));
             clip.Scale = new Vector2(100);
             visual.Clip = clip;
             return visual.Clip is null ? null : clip;
@@ -431,10 +436,8 @@ public sealed partial class SlideshowPlayer
         try
         {
             ElementCompositionPreview.SetElementChildVisual(FaceWorld, null);
-            if (outgoing.Visual is { } a)
-                a.Clip = null;
-            if (incoming.Visual is { } b)
-                b.Clip = null;
+            ElementCompositionPreview.GetElementVisual(outgoing.Image).Clip = null;
+            ElementCompositionPreview.GetElementVisual(incoming.Image).Clip = null;
         }
         catch (Exception ex)
         {
