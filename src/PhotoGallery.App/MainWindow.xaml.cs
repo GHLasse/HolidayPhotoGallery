@@ -459,6 +459,16 @@ public sealed partial class MainWindow : Window
             ViewModel.SortIndex = SortCombo.SelectedIndex;
     }
 
+    // The list stays as it is while photos are edited, so they don't vanish under the pointer; this runs the filters again
+    // on the current details. One search off the UI thread, like any filter change (the selection is kept by SelectPhotos).
+    private void ReapplyFilters_Click(object sender, RoutedEventArgs e) => ReapplyFilters();
+
+    private void ReapplyFilters()
+    {
+        if (ViewModel.ActiveFilterCount > 0)
+            _ = ViewModel.SearchAsync();
+    }
+
     private void ClearFilters_Click(object sender, RoutedEventArgs e) => ClearAllFilters();
 
     private void ClearAllFilters()
@@ -743,6 +753,7 @@ public sealed partial class MainWindow : Window
             ("Del", Tr("Move the selected photos to the Recycle Bin (asks first)")),
             ("Ctrl+I", Tr("Import from a phone, camera or SD card")),
             ("F5", Tr("Look for new, changed and deleted photos")),
+            ("Ctrl+Shift+R", Tr("Reapply the filters to the current details of the photos")),
         ]),
         (Tr("Help"),
         [

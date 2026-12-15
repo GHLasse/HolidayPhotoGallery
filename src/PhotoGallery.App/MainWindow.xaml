@@ -385,6 +385,9 @@
                             <TextBlock Text="{local:Loc Text='Move to Recycle Bin…'}" />
                         </StackPanel>
                     </Button>
+                    <Button x:Name="ReapplyFiltersButton" VerticalAlignment="Center" Visibility="Collapsed" Click="ReapplyFilters_Click"
+                            ToolTipService.ToolTip="{local:Loc Text='Check the photos again against the filters, for example after tagging (Ctrl+Shift+R)'}"
+                            Content="{local:Loc Text='Reapply filters'}" />
                     <Button x:Name="ClearFiltersButton" VerticalAlignment="Center" Content="{local:Loc Text='Clear filters'}" Click="ClearFilters_Click" />
                 </StackPanel>
             </Grid>
