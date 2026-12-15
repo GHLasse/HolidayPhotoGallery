@@ -38,6 +38,12 @@ public sealed partial class SlideshowPlayer : UserControl
         public Microsoft.UI.Xaml.Shapes.Rectangle Frame { get; init; } = null!;
         public MediaPlayer Player { get; } = new() { AutoPlay = false, IsLoopingEnabled = false };
 
+        /// <summary>
+        /// The root's composition visual, fetched once before the root's Scale or CenterPoint is ever used: afterwards
+        /// ElementCompositionPreview.GetElementVisual is refused ("Scale property in use"). For the face to face move's clip.
+        /// </summary>
+        public Microsoft.UI.Composition.Visual? Visual { get; set; }
+
         /// <summary>The show version the layer was filled for; events from an older fill are ignored.</summary>
         public int Version { get; set; }
     }
@@ -67,6 +73,14 @@ public sealed partial class SlideshowPlayer : UserControl
         _b = new Layer(LayerB, ImageB, VideoB, ErrorB) { Frame = FrameB };
         foreach (var layer in new[] { _a, _b })
         {
+            try
+            {
+                layer.Visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(layer.Root);
+            }
+            catch (Exception ex)
+            {
+                App.Trace($"slideshow layer visual: {ex.Message}");
+            }
             layer.Video.SetMediaPlayer(layer.Player);
             var l = layer;
             layer.Player.MediaEnded += (_, _) => OnUi(l, () => Apply(_session?.VideoEnded() ?? SlideStep.Stay));
