@@ -24,7 +24,7 @@ public sealed partial class MainWindow
                            TakenFromFilter, TakenToFilter, CloudFilter, MissingFilter];
         _filtersByFoldOrder = [StacksFilter, CloudFilter, MediaFilter, CameraCombo, MissingFilter, RejectedFilter, TakenToFilter,
                                TakenFromFilter, TagsFilter, PeopleGroup, FlaggedFilter, RatingFilter];
-        foreach (var filter in _filtersInOrder.Append(MoreFiltersButton).Append(RecycleButton).Append(ClearFiltersButton))
+        foreach (var filter in _filtersInOrder.Append(MoreFiltersButton).Append(RecycleButton).Append(ReapplyFiltersButton).Append(ClearFiltersButton))
         {
             // Widths are learnt while in the bar; in the flyout they take the flyout's width.
             filter.SizeChanged += (_, e) =>
@@ -61,7 +61,7 @@ public sealed partial class MainWindow
         if (available <= 0)
             return;
 
-        var needed = SpaceFor(RecycleButton) + SpaceFor(ClearFiltersButton) + _filtersInOrder.Sum(SpaceFor);
+        var needed = SpaceFor(RecycleButton) + SpaceFor(ReapplyFiltersButton) + SpaceFor(ClearFiltersButton) + _filtersInOrder.Sum(SpaceFor);
         var folded = new HashSet<FrameworkElement>();
         if (needed > available)
         {

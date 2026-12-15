@@ -418,7 +418,7 @@ public sealed partial class MainWindow
 
     /// <summary>
     /// The keys of the command list that are not single letters (those are in Root_KeyDown): Ctrl+C, Ctrl+V,
-    /// Ctrl+D, Ctrl+Z, Ctrl+Shift+D, Ctrl+Shift+F, Ctrl+Shift+A, Ctrl+I, Ctrl+K, Ctrl+1–4, Del and F5, and in the viewer R, Y,
+    /// Ctrl+D, Ctrl+Z, Ctrl+Shift+D, Ctrl+Shift+F, Ctrl+Shift+A, Ctrl+I, Ctrl+K, Ctrl+1–4, Ctrl+Shift+R, Del and F5, and in the viewer R, Y,
     /// Ctrl+U, Ctrl+Shift+U, Ctrl+S, Ctrl+Shift+S and the rotate keys.
     /// True when the key was used. Typing in a box keeps its own Ctrl+C and Ctrl+V.
     /// </summary>
@@ -484,6 +484,7 @@ public sealed partial class MainWindow
             (false, false, VirtualKey.Enter) when viewer && _cropping
                 && FocusManager.GetFocusedElement(Root.XamlRoot) is not (Microsoft.UI.Xaml.Controls.Primitives.ButtonBase or ComboBox) => () => SetCropping(false),
             (false, false, VirtualKey.Delete) when !viewer || !IsEditing => () => _ = RecycleSelectedAsync(),
+            (true, true, VirtualKey.R) when !viewer && ViewModel.ActiveFilterCount > 0 => ReapplyFilters,
             (false, false, VirtualKey.F5) when !viewer => () => Rescan_Click(this, new RoutedEventArgs()),
             (false, false, VirtualKey.F12) when !viewer => PlaySlideshow,
             _ => null,

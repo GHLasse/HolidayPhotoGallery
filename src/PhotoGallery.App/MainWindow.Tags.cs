@@ -294,6 +294,7 @@ public sealed partial class MainWindow
                 : Tr("No photos match these {0} filters. Clear them to see the photos again?", active);
         ClearFiltersButton.Content = active == 0 ? Tr("Clear filters") : Tr("Clear filters ({0})", active);
         ClearFiltersButton.IsEnabled = active > 0;
+        ReapplyFiltersButton.Visibility = active > 0 && !ViewModel.IsAlbumView ? Visibility.Visible : Visibility.Collapsed;
 
         FilterBadges.Children.Clear();
         if (ViewModel.WithoutTags)
