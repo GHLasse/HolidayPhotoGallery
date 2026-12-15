@@ -90,6 +90,15 @@ public sealed partial class MainViewModel
         return _homeCountry;
     }
 
+    /// <summary>The name for the opening card of a show of what is listed: the album's or the folder's name, else null (the card then describes the photos).</summary>
+    public string? CurrentShowName()
+    {
+        if (IsAlbumView || SelectedFolder is not { } folder)
+            return null;
+        var name = folder.IsAlbum ? AlbumName(folder.FullPath) : null;
+        return string.IsNullOrWhiteSpace(name) ? Path.GetFileName(folder.FullPath.TrimEnd('\\', '/')) : name;
+    }
+
     /// <summary>The music for a show of these slides: the song picked in Settings, else chosen from the photos' places and tags.</summary>
     public MusicPlan MusicFor(IReadOnlyList<Slide> slides)
     {
