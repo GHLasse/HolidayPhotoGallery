@@ -21,7 +21,11 @@ public sealed partial class SlideshowPlayer
     /// <summary>Frames the move is cut into (the print sliding out is quick).</summary>
     private const int PileSamples = 91;
 
-    private readonly List<CompositionPropertySet> _pileMatrices = [];
+    // The property sets that drive the matrices, with the element each one moves. They are kept until the move ends and
+    // then set to the identity, so a matrix expression the compositor keeps running after StopAnimation (Lasse
+    // 2026-12-15: the photo moved from stayed tilted in the top left on every other slide after a pile) leaves the
+    // element as it was.
+    private readonly List<(UIElement Element, CompositionPropertySet Set, ExpressionAnimation Expression)> _pileMatrices = [];
 
     // The matrix's rows, without the third (always 0, 0, 1, 0: the prints are flat).
     private const string MatrixExpression =
@@ -153,10 +157,10 @@ public sealed partial class SlideshowPlayer
                         a.InsertKeyFrame((float)ts[i], row(rows[i]), linear);
                     set.StartAnimation(name, a);
                 }
-                _pileMatrices.Add(set);
                 var expression = compositor.CreateExpressionAnimation(MatrixExpression);
                 expression.SetReferenceParameter("p", set);
                 expression.Target = "TransformMatrix";
+                _pileMatrices.Add((element, set, expression));
                 Start(element, expression);
             }
 
@@ -284,13 +288,7 @@ public sealed partial class SlideshowPlayer
                 _running.Remove(running);
             }
         }
-        foreach (var set in _pileMatrices)
-        {
-            foreach (var name in new[] { "R1", "R2", "R4" })
-                set.StopAnimation(name);
-            set.Dispose();
-        }
-        _pileMatrices.Clear();
+        ResetPileMatrices();
         TableBg.Opacity = 0;
         PileWorld.Opacity = 0;
         PileWorld.Children.Clear();
@@ -304,5 +302,33 @@ public sealed partial class SlideshowPlayer
         }
         if (!ReferenceEquals(outgoing, _front))
             ClearLayer(outgoing);
+        App.Trace("slideshow photo pile: ended, layers flat again");
+    }
+
+    /// <summary>
+    /// Ends every matrix the pile started: the key frames stop, the rows become the identity's (so the expression, if
+    /// the compositor still evaluates it, gives the identity), the element's animation is stopped and its matrix set
+    /// back to the identity.
+    /// </summary>
+    private void ResetPileMatrices()
+    {
+        foreach (var (element, set, expression) in _pileMatrices)
+        {
+            try
+            {
+                foreach (var name in new[] { "R1", "R2", "R4" })
+                    set.StopAnimation(name);
+                set.InsertVector4("R1", new Vector4(1, 0, 0, 0));
+                set.InsertVector4("R2", new Vector4(0, 1, 0, 0));
+                set.InsertVector4("R4", new Vector4(0, 0, 0, 1));
+                element.StopAnimation(expression);
+                element.TransformMatrix = Matrix4x4.Identity;
+            }
+            catch (Exception ex)
+            {
+                App.Trace($"slideshow photo pile reset: {ex.Message}");
+            }
+        }
+        _pileMatrices.Clear();
     }
 }

@@ -165,6 +165,7 @@ public sealed partial class SlideshowPlayer : UserControl
         var layer = ReferenceEquals(_front, _a) ? _b : _a;
         layer.Version = version;
         ClearLayer(layer);
+        Flatten(layer); // whatever a move left on it, the next photo starts flat and centred
         _loading = true;
         try
         {
@@ -359,6 +360,19 @@ public sealed partial class SlideshowPlayer : UserControl
         _finishTransition = Finish;
         _transitionEnd.Interval = transition.Duration + TimeSpan.FromMilliseconds(50);
         _transitionEnd.Start();
+    }
+
+    /// <summary>
+    /// Puts a layer back flat, unturned and centred: the moves turn and project the layers (the photo pile with a matrix,
+    /// the washing line with a turn), and a layer that kept any of it showed its next photo tilted in a corner.
+    /// </summary>
+    private void Flatten(Layer layer)
+    {
+        if (_pileMatrices.Count > 0)
+            ResetPileMatrices();
+        layer.Root.TransformMatrix = Matrix4x4.Identity;
+        layer.Root.Rotation = 0;
+        layer.Root.CenterPoint = new Vector3((float)Stage.ActualWidth / 2, (float)Stage.ActualHeight / 2, 0);
     }
 
     /// <summary>A transition under way ends at once, at its last frame.</summary>
