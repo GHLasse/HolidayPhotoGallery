@@ -107,6 +107,28 @@ public sealed partial class MainViewModel
 
     private static readonly IReadOnlyList<IReadOnlyList<GeoPosition>> NoLines = [];
 
+    /// <summary>
+    /// The recorded way between two photos taken a few kilometres apart (the slideshow's car or boat move): the points of the
+    /// track with the most points between the two times, or empty without a track (the move then draws a plain arc).
+    /// </summary>
+    public async Task<IReadOnlyList<GeoPosition>> TripPathAsync(DateTime? from, DateTime? to)
+    {
+        if (from is not { } a || to is not { } b)
+            return [];
+        var zone = TrackOptions.CameraTimeZone ?? TimeZoneInfo.Local;
+        DateTime Utc(DateTime t)
+        {
+            var unspecified = DateTime.SpecifyKind(t, DateTimeKind.Unspecified);
+            return DateTime.SpecifyKind(unspecified - zone.GetUtcOffset(unspecified), DateTimeKind.Utc);
+        }
+        var (start, end) = (Utc(a), Utc(b));
+        if (end < start)
+            (start, end) = (end, start);
+        var margin = TimeSpan.FromMinutes(5);
+        var best = (await TracksAsync()).Select(t => t.Between(start - margin, end + margin)).OrderByDescending(p => p.Count).FirstOrDefault();
+        return best is { Count: >= 2 } ? best.Select(p => p.Position).ToList() : [];
+    }
+
     // One line per track, so two tracks of the same time (phone and watch) aren't joined into a zigzag.
     private async Task<IReadOnlyList<IReadOnlyList<GeoPosition>>> TrackLinesAsync(DateTime fromUtc, DateTime toUtc) =>
         (await TracksAsync()).Select(t => (IReadOnlyList<GeoPosition>)t.Between(fromUtc, toUtc).Select(p => p.Position).ToList())

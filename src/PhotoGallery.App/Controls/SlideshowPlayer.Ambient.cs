@@ -17,6 +17,9 @@ public sealed partial class SlideshowPlayer
 {
     private AmbientPlanner? _planner;
     private AmbientOptions _options = AmbientOptions.Default;
+
+    /// <summary>Where the recorded track went between two photos (for the car or boat move); set by the window. Without it the way is an arc.</summary>
+    public Func<Slide, Slide, Task<IReadOnlyList<PhotoGallery.Core.Metadata.GeoPosition>>>? TripPath { get; set; }
     private AmbientStage? _stage, _travelStage, _tripStage;
     private static LandMask? s_land;
     private static bool s_landTried;
@@ -217,10 +220,20 @@ public sealed partial class SlideshowPlayer
             var files = await Task.WhenAll(pair.Select(p => stage.PhotoUrlAsync(p.Path, Math.Min(_maxSize, StagePhotoSize))));
             if (files[0] is null || files[1] is null)
                 return null;
+            IReadOnlyList<PhotoGallery.Core.Metadata.GeoPosition> path = [];
+            try
+            {
+                path = TripPath is { } findPath ? await findPath(from, session.Current) : [];
+            }
+            catch (Exception ex)
+            {
+                App.Trace($"trip path: {ex.Message}");
+            }
             return JsonSerializer.Serialize(new
             {
                 seconds = trip.Duration.TotalSeconds,
                 vehicle = trip.Vehicle == TripVehicle.Boat ? "boat" : "car",
+                path = path.Select(p => new[] { p.Latitude, p.Longitude }),
                 from = new { lat = trip.From.Latitude, lon = trip.From.Longitude, name = trip.From.Name ?? "" },
                 to = new { lat = trip.To.Latitude, lon = trip.To.Longitude, name = trip.To.Name ?? "" },
                 theme = MainWindow.TravelTheme(),

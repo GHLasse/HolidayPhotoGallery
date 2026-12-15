@@ -64,8 +64,9 @@ const loadPhoto = url => new Promise((res, rej) => { const i = new Image(); i.on
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
 
 // ---- The map ---------------------------------------------------------------------------------------------------
-// The street map's style cut down to the same abstract look as the globe: flat sea (dark) and land (accent), country
-// borders only, and the names of a handful of the biggest cities. No rivers, lakes, roads, buildings or small places.
+// The street map's style cut down to the same abstract look as the globe: flat sea (dark) and land (accent) and country
+// borders only. The cities and the few big rivers are drawn by the page itself from the map's tile data (buildScene).
+let placeSource = null;
 function recolour(style) {
   const { ocean, land, bright } = TH;
   const layers = [];
@@ -80,11 +81,9 @@ function recolour(style) {
     } else if (l.type === "line" && sl === "boundary") {
       also(l, ["<=", ["to-number", ["get", "admin_level"], 9], 2]);   // countries only
       l.paint["line-color"] = mixHex(land, ocean, .5); l.paint["line-opacity"] = .8; l.paint["line-width"] = 1.3; delete l.paint["line-dasharray"]; layers.push(l);
-    } else if (l.type === "symbol" && /place/.test(id) && /city/.test(id) && !/town|village|country|state|continent/.test(id)) {
-      l.paint["text-color"] = bright; l.paint["text-halo-color"] = ocean; l.paint["text-halo-width"] = 1.5; l.paint["text-opacity"] = .85;
-      l.layout["text-padding"] = 160; l.layout["text-allow-overlap"] = false; l.layout["text-size"] = 13;   // far apart: only a few fit
-      delete l.layout["icon-image"]; layers.push(l);
     }
+    // No map labels at all: the page draws its own few cities as circles (drawScene), picked and spread out by itself.
+    if (l.source && sl === "water") placeSource = l.source;
   }
   style.layers = layers;
   return style;
@@ -135,10 +134,105 @@ async function buildMap() {
       return;
     } catch (e) { /* offline map below */ }
   }
-  mode = "offline";
+  mode = "offline"; placeSource = null;
   const m = makeMap(offlineStyle(bounds), bounds);
   await idle(m, 4000);
   document.getElementById("attr").textContent = "Natural Earth";
+}
+
+// ---- Cities, rivers and the way: picked once per move, projected for every frame --------------------------------
+let scene = { cities: [], rivers: [] };
+const dist = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
+function distToPoly(p, poly) {
+  let best = 1e9;
+  for (let i = 1; i < poly.length; i++) {
+    const a = poly[i - 1], b = poly[i], dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy || 1;
+    const t = clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / l2);
+    best = Math.min(best, Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy)));
+  }
+  return best;
+}
+function simplify(pts, tol) {   // Douglas-Peucker
+  if (pts.length < 3) return pts;
+  let far = 0, at = 0;
+  for (let i = 1; i < pts.length - 1; i++) { const d = distToPoly(pts[i], [pts[0], pts[pts.length - 1]]); if (d > far) { far = d; at = i; } }
+  if (far <= tol) return [pts[0], pts[pts.length - 1]];
+  return simplify(pts.slice(0, at + 1), tol).slice(0, -1).concat(simplify(pts.slice(at), tol));
+}
+function buildScene() {
+  scene = { cities: [], rivers: [] };
+  if (mode !== "online" || !placeSource || !map) return;
+  const W = innerWidth, H = innerHeight, m = Math.min(W, H);
+  const pa = map.project([A.lon, A.lat]), pb = map.project([B.lon, B.lat]), way = wayPoints();
+  const inView = p => p.x > W * .08 && p.x < W * .92 && p.y > H * .12 && p.y < H * .88;
+  // Cities: 3 to 5 spread across the screen, none on top of the start, the end or the way.
+  const seen = new Set(), found = [];
+  try {
+    for (const f of map.querySourceFeatures(placeSource, { sourceLayer: "place", filter: ["in", ["get", "class"], ["literal", ["city", "town", "village", "suburb"]]] })) {
+      const name = f.properties["name:latin"] || f.properties.name;
+      if (!name || seen.has(name) || f.geometry.type !== "Point") continue;
+      seen.add(name);
+      const [lon, lat] = f.geometry.coordinates, p = map.project([lon, lat]);
+      if (inView(p)) found.push({ name, lon, lat, p, big: f.properties.class === "city" || f.properties.class === "town" ? 1 : 0 });
+    }
+  } catch (e) { /* no cities then */ }
+  for (const gap of [.14, .1, .07]) {
+    const chosen = [], taken = [pa, pb];
+    const ok = found.filter(c => dist(c.p, pa) > gap * m && dist(c.p, pb) > gap * m && distToPoly(c.p, way) > gap * m * .6);
+    while (chosen.length < 5 && ok.length) {
+      let best = null, bestD = 0;
+      for (const c of ok) { if (chosen.includes(c)) continue; const d = Math.min(...taken.map(t => dist(c.p, t))) + c.big * m * .02; if (d > bestD) { bestD = d; best = c; } }
+      if (!best || Math.min(...taken.map(t => dist(best.p, t))) < gap * m) break;
+      chosen.push(best); taken.push(best.p);
+    }
+    if (chosen.length >= 3 || gap === .07) { scene.cities = chosen; break; }
+  }
+  // Rivers: the longest few named ones in view, heavily simplified.
+  const byName = new Map();
+  try {
+    for (const f of map.querySourceFeatures(placeSource, { sourceLayer: "waterway", filter: ["==", ["get", "class"], "river"] })) {
+      const name = f.properties["name:latin"] || f.properties.name;
+      if (!name) continue;
+      const lines = f.geometry.type === "LineString" ? [f.geometry.coordinates] : f.geometry.type === "MultiLineString" ? f.geometry.coordinates : [];
+      for (const line of lines) {
+        const pts = line.map(([lon, lat]) => map.project([lon, lat]));
+        let len = 0; for (let i = 1; i < pts.length; i++) len += dist(pts[i - 1], pts[i]);
+        const e = byName.get(name) || { len: 0, lines: [] }; e.len += len; e.lines.push(line); byName.set(name, e);
+      }
+    }
+  } catch (e) { /* no rivers then */ }
+  scene.rivers = [...byName.values()].sort((x, y) => y.len - x.len).slice(0, 3).flatMap(e => e.lines);
+}
+// The way: through 5 evenly spread points of the recorded track (else of the arc), joined by straight lines: a zig-zag.
+function wayPoints() {
+  const pa = map.project([A.lon, A.lat]), pb = map.project([B.lon, B.lat]);
+  let poly;
+  if (Array.isArray(spec.path) && spec.path.length >= 2) poly = [pa, ...spec.path.map(([la, lo]) => map.project([lo, la])), pb];
+  else {
+    const dx = pb.x - pa.x, dy = pb.y - pa.y, len = Math.hypot(dx, dy) || 1;
+    const cx = (pa.x + pb.x) / 2 - dy / len * len * .18, cy = (pa.y + pb.y) / 2 + dx / len * len * .18;
+    poly = []; for (let i = 0; i <= 40; i++) { const u = i / 40, a = 1 - u; poly.push({ x: a * a * pa.x + 2 * a * u * cx + u * u * pb.x, y: a * a * pa.y + 2 * a * u * cy + u * u * pb.y }); }
+  }
+  const zig = [pa];
+  for (let i = 1; i <= 5; i++) zig.push(alongPoly(poly, i / 6));
+  zig.push(pb);
+  return zig;
+}
+function alongPoly(poly, u) {   // the point u (0-1) of the way along a polyline, by length
+  let total = 0; for (let i = 1; i < poly.length; i++) total += dist(poly[i - 1], poly[i]);
+  let want = clamp(u) * total;
+  for (let i = 1; i < poly.length; i++) {
+    const d = dist(poly[i - 1], poly[i]);
+    if (want <= d || i === poly.length - 1) { const k = d ? clamp(want / d) : 0; return { x: lerp(poly[i - 1].x, poly[i].x, k), y: lerp(poly[i - 1].y, poly[i].y, k) }; }
+    want -= d;
+  }
+  return poly[poly.length - 1];
+}
+function drawCircle(p, m, name) {
+  const { ocean, bright } = TH;
+  ctx.fillStyle = ocean; ctx.beginPath(); ctx.arc(p.x, p.y, m * .016, 0, 7); ctx.fill();
+  ctx.fillStyle = bright; ctx.beginPath(); ctx.arc(p.x, p.y, m * .011, 0, 7); ctx.fill();
+  if (name) { ctx.font = `600 ${Math.round(m * .022)}px "Segoe UI Variable","Segoe UI",sans-serif`; ctx.textAlign = "center"; ctx.fillStyle = bright; ctx.shadowColor = "rgba(0,0,0,.6)"; ctx.shadowBlur = 4; ctx.fillText(name, p.x, p.y + m * .06); ctx.shadowBlur = 0; }
 }
 
 // ---- One moment of the move ------------------------------------------------------------------------------------
@@ -173,28 +267,33 @@ function render(time) {
   const W = innerWidth, H = innerHeight, dpr = devicePixelRatio || 1;
   if (fx.width !== Math.round(W * dpr) || fx.height !== Math.round(H * dpr)) { fx.width = Math.round(W * dpr); fx.height = Math.round(H * dpr); }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
-  const pa = map.project([A.lon, A.lat]), pb = map.project([B.lon, B.lat]);
-  const dx = pb.x - pa.x, dy = pb.y - pa.y, len = Math.hypot(dx, dy) || 1;
-  const cx = (pa.x + pb.x) / 2 - dy / len * len * .18, cy = (pa.y + pb.y) / 2 + dx / len * len * .18;   // a smooth arc, bulging to one side
-  const at = u => { const a = 1 - u; return { x: a * a * pa.x + 2 * a * u * cx + u * u * pb.x, y: a * a * pa.y + 2 * a * u * cy + u * u * pb.y }; };
+  const way = wayPoints(), pa = way[0], pb = way[way.length - 1];
+  const at = u => alongPoly(way, u);
   const u = easeInOutCubic(smooth(0.2, 0.8, time));
   const { bright, ocean } = TH, m = Math.min(W, H);
   const show = smooth(0.12, 0.2, time) * (1 - smooth(0.88, 0.94, time));
-  ctx.globalAlpha = show; ctx.lineCap = "round"; ctx.lineJoin = "round";
-  // The way: faint where it is still to come, solid where it has been.
+  ctx.lineCap = "round"; ctx.lineJoin = "round";
+  // A few big rivers for orientation: thin, simple smooth curves in a shade of the palette.
+  ctx.strokeStyle = mixHex(ocean, bright, .4); ctx.lineWidth = Math.max(1.5, m * .003); ctx.globalAlpha = show * .8;
+  for (const line of scene.rivers) {
+    const pts = simplify(line.map(([lon, lat]) => map.project([lon, lat])), m * .012);
+    if (pts.length < 2) continue;
+    ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length - 1; i++) ctx.quadraticCurveTo(pts[i].x, pts[i].y, (pts[i].x + pts[i + 1].x) / 2, (pts[i].y + pts[i + 1].y) / 2);
+    ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y); ctx.stroke();
+  }
+  // The way: faint where it is still to come, solid where it has been; straight pieces between the 5 points.
   ctx.strokeStyle = bright; ctx.lineWidth = Math.max(2, m * .004);
   ctx.globalAlpha = show * .4; ctx.setLineDash([m * .012, m * .014]);
-  ctx.beginPath(); for (let i = 0; i <= 60; i++) { const p = at(i / 60); i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); } ctx.stroke();
+  ctx.beginPath(); way.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.stroke();
   ctx.setLineDash([]); ctx.globalAlpha = show; ctx.lineWidth = Math.max(3, m * .006);
-  ctx.beginPath(); const n = Math.max(2, Math.round(60 * u)); for (let i = 0; i <= n; i++) { const p = at(u * i / n); i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); } ctx.stroke();
-  // The pins.
-  for (const [p, name] of [[pa, A.name], [pb, B.name]]) {
-    ctx.fillStyle = ocean; ctx.beginPath(); ctx.arc(p.x, p.y, m * .016, 0, 7); ctx.fill();
-    ctx.fillStyle = bright; ctx.beginPath(); ctx.arc(p.x, p.y, m * .011, 0, 7); ctx.fill();
-    if (name) { ctx.font = `600 ${Math.round(m * .022)}px "Segoe UI Variable","Segoe UI",sans-serif`; ctx.textAlign = "center"; ctx.shadowColor = "rgba(0,0,0,.6)"; ctx.shadowBlur = 4; ctx.fillText(name, p.x, p.y + m * .06); ctx.shadowBlur = 0; }
-  }
+  ctx.beginPath(); const n = Math.max(2, Math.round(120 * u)); for (let i = 0; i <= n; i++) { const p = at(u * i / n); i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); } ctx.stroke();
+  // The circles: the cities around, then the start and the end.
+  ctx.globalAlpha = show;
+  for (const c of scene.cities) drawCircle(map.project([c.lon, c.lat]), m * .8, c.name);
+  for (const [p, name] of [[pa, A.name], [pb, B.name]]) drawCircle(p, m, name);
   // The vehicle, nose along the way.
-  const p = at(u), p2 = at(Math.min(1, u + .01)), p1 = at(Math.max(0, u - .01));
+  const p = at(u), p2 = at(Math.min(1, u + .03)), p1 = at(Math.max(0, u - .03));
   ctx.globalAlpha = show * smooth(0.2, 0.24, time) * (1 - smooth(0.76, 0.8, time));
   drawVehicle(p.x, p.y, Math.atan2(p2.y - p1.y, p2.x - p1.x), m * .06);
   ctx.globalAlpha = 1;
@@ -234,6 +333,7 @@ window.A = {
       photos.a = a; photos.b = b;
       if (!landData) landData = await (await fetch("land.json")).json();
       await buildMap();
+      buildScene();
       render(0); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); render(0);
       send({ type: "ready" });
     } catch (e) { send({ type: "error", message: String(e && e.message || e) }); }
