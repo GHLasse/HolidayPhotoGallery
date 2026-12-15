@@ -25,9 +25,9 @@ public sealed partial class SlideshowPlayer
     /// <summary>Longest side of the copy of the shown photos the page gets, in pixels.</summary>
     private const uint StagePhotoSize = 2560, NeighbourSize = 640;
 
-    private void StartAmbient(bool ambient, bool animations, IReadOnlyList<Slide> slides)
+    private void StartAmbient(bool ambient, bool animations, IReadOnlyList<Slide> slides, AmbientOptions options)
     {
-        _planner = ambient ? new AmbientPlanner(LoadLand()) : null;
+        _planner = ambient ? new AmbientPlanner(LoadLand(), options: options) : null;
         _prev = null;
         if (!ambient || !animations)
             return;
@@ -35,14 +35,14 @@ public sealed partial class SlideshowPlayer
         _stage.DeletePhotos(); // leftovers of a show that was cut short
         _ = _stage.InitAsync();
         // The plane page is only started when the show has a journey in it (two neighbours far apart).
-        if (Enumerable.Range(1, slides.Count - 1).Any(i => AmbientPlanner.IsFar(slides[i - 1], slides[i])))
+        if (options.IsOn(AmbientOptions.Travel) && Enumerable.Range(1, slides.Count - 1).Any(i => AmbientPlanner.IsFar(slides[i - 1], slides[i])))
         {
             _travelStage ??= new AmbientStage(TravelWeb, "travel", $"travel.html?mode=slide&lang={Uri.EscapeDataString(Language)}");
             _travelStage.DeletePhotos();
             _ = _travelStage.InitAsync();
         }
         // The map page of the trip move (car or boat) likewise only when the show has a short trip in it.
-        if (Enumerable.Range(1, slides.Count - 1).Any(i => AmbientPlanner.IsShortTrip(slides[i - 1], slides[i])))
+        if (options.IsOn(AmbientOptions.Trip) && Enumerable.Range(1, slides.Count - 1).Any(i => AmbientPlanner.IsShortTrip(slides[i - 1], slides[i])))
         {
             _tripStage ??= new AmbientStage(TripWeb, "travel", "trip.html");
             _tripStage.DeletePhotos();

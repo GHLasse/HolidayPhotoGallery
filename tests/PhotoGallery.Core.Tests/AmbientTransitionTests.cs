@@ -51,23 +51,72 @@ public sealed class AmbientTransitionTests
     }
 
     [Fact]
-    public void PlannerUsesLightTableAndAFlightForANewDayAtMostEveryThirdMove()
+    public void PhotosOfOneDayDissolveAndASpecialMoveBreaksThemEveryThreeToFive()
+    {
+        // Picks(0): the shortest gap (3), and the first option of the pool, never the same twice in a row.
+        var planner = new AmbientPlanner(random: new Picks(0));
+        var same = new Slide("b.jpg", false, new DateTime(2024, 7, 1, 18, 0, 0));
+        var keys = Enumerable.Range(0, 9).Select(_ => planner.Choose(Day(1), same, true, true).Key).ToList();
+        Assert.Equal(["fade", "fade", "light-table", "fade", "fade", "washing-line", "fade", "fade", "light-table"], keys);
+        // The longest gap (5).
+        var slow = new AmbientPlanner(random: new Picks(2));
+        Assert.Equal(["fade", "fade", "fade", "fade", "photo-pile"], Enumerable.Range(0, 5).Select(_ => slow.Choose(Day(1), same, true, true).Key).ToList());
+    }
+
+    [Theory]
+    [InlineData(AmbientOptions.Rarely, 5, 8)]
+    [InlineData(AmbientOptions.Sometimes, 3, 5)]
+    [InlineData(AmbientOptions.Often, 2, 3)]
+    public void WhateverTheRandomNumbersTheGapStaysInItsRange(int often, int min, int max)
+    {
+        var planner = new AmbientPlanner(options: new AmbientOptions(null, often));
+        var same = new Slide("b.jpg", false, new DateTime(2024, 7, 1, 18, 0, 0));
+        var gaps = new List<int>();
+        var run = 0;
+        for (var i = 0; i < 400; i++)
+        {
+            run++;
+            if (planner.Choose(Day(1), same, true, true).Key != "fade")
+            {
+                gaps.Add(run);
+                run = 0;
+            }
+        }
+        Assert.NotEmpty(gaps);
+        Assert.All(gaps, gap => Assert.InRange(gap, min, max));
+        Assert.True(gaps.Distinct().Count() > 1 || min == max);
+    }
+
+    [Fact]
+    public void ANewDayBreaksTheRunButNeverTwiceInARow()
     {
         var planner = new AmbientPlanner(random: new Picks(0));
         var keys = new List<string>();
         for (var day = 1; day < 8; day++)
             keys.Add(planner.Choose(Day(day), Day(day + 1), true, true).Key);
-        Assert.Equal(["page-turn", "light-table", "light-table", "washing-line", "light-table", "light-table", "page-turn"], keys);
+        Assert.Equal(["page-turn", "fade", "washing-line", "fade", "page-turn", "fade", "washing-line"], keys);
     }
 
     [Fact]
-    public void SameDayOrUnknownDatesStayCalm()
+    public void MovesSwitchedOffInSettingsAreNeverPicked()
     {
-        var planner = new AmbientPlanner();
-        var sameDay = new Slide("b.jpg", false, new DateTime(2024, 7, 1, 18, 0, 0));
-        for (var i = 0; i < 5; i++)
-            Assert.Equal("light-table", planner.Choose(Day(1), sameDay, true, true).Key);
-        Assert.Equal("light-table", planner.Choose(new Slide("x.jpg", false), Day(3), true, true).Key);
+        var same = new Slide("b.jpg", false, new DateTime(2024, 7, 1, 18, 0, 0));
+        var onlyPile = new AmbientPlanner(random: new Picks(0), options: new AmbientOptions([AmbientOptions.LightTable, AmbientOptions.WashingLine]));
+        var keys = Enumerable.Range(0, 12).Select(_ => onlyPile.Choose(Day(1), same, true, true).Key).Where(k => k != "fade").ToList();
+        Assert.Equal(["photo-pile", "photo-pile", "photo-pile", "photo-pile"], keys);
+        // A new day with every time change off, and a flight with travel off: just dissolves.
+        var none = new AmbientPlanner(options: new AmbientOptions([AmbientOptions.PageTurn, AmbientOptions.WashingLine, AmbientOptions.PhotoPile, AmbientOptions.Travel, AmbientOptions.Trip, AmbientOptions.LightTable]));
+        for (var day = 1; day < 12; day++)
+            Assert.Equal("fade", none.Choose(Day(day), Day(day + 1), true, true).Key);
+        var noTravel = new AmbientPlanner(options: new AmbientOptions([AmbientOptions.Travel]));
+        Assert.NotEqual("travel", noTravel.Choose(At("A", 52.37, 4.9), At("B", 31.23, 121.47), true, true).Key);
+    }
+
+    [Fact]
+    public void UnknownDatesDoNotCountAsANewDay()
+    {
+        var planner = new AmbientPlanner(random: new Picks(0));
+        Assert.Equal("fade", planner.Choose(new Slide("x.jpg", false), Day(3), true, true).Key);
     }
 
     [Fact]
@@ -109,11 +158,11 @@ public sealed class AmbientTransitionTests
         var amsterdam = At("Amsterdam", 52.37, 4.9);
         var shanghai = At("Shanghai", 31.23, 121.47, 2);
         var utrecht = At("Utrecht", 52.09, 5.12);
-        // Calm moves come first (two between flights), then a travel move, then calm again.
+        // A new place always breaks the run, with a dissolve between two flights.
         Assert.Equal("travel", planner.Choose(amsterdam, shanghai, true, true).Key);
-        Assert.Equal("light-table", planner.Choose(shanghai, amsterdam, true, true).Key);
-        Assert.Equal("light-table", planner.Choose(amsterdam, shanghai, true, true).Key);
-        Assert.Equal("travel", planner.Choose(shanghai, amsterdam, true, true).Key);
+        Assert.Equal("fade", planner.Choose(shanghai, amsterdam, true, true).Key);
+        Assert.Equal("travel", planner.Choose(amsterdam, shanghai, true, true).Key);
+        Assert.Equal("fade", planner.Choose(shanghai, amsterdam, true, true).Key);
         // Places a few kilometres to a hundred apart are a short trip (a car), the same spot is no trip: a new day gets the page turn.
         Assert.False(AmbientPlanner.IsFar(amsterdam, utrecht));
         Assert.Equal("trip-car", new AmbientPlanner().Choose(amsterdam, At("Utrecht", 52.09, 5.12, 3), true, true).Key);
@@ -174,7 +223,7 @@ public sealed class AmbientTransitionTests
         Assert.False(AmbientPlanner.IsShortTrip(At(drive), At(new SlidePlace(8, 8))));          // far: a plane
         var planner = new AmbientPlanner(land);
         Assert.IsType<TripTransition>(planner.Choose(At(sea), At(seaTo), true, true));
-        Assert.IsType<LightTableTransition>(planner.Choose(At(drive), At(driveTo), true, true));   // two calm moves between trips
+        Assert.IsType<FadeTransition>(planner.Choose(At(drive), At(driveTo), true, true));   // a dissolve between two trips
     }
 
     [Fact]
@@ -247,12 +296,12 @@ public sealed class AmbientTransitionTests
     [Fact]
     public void WashingLinePlannerPicksFromThePoolAtRandomButNeverTheSameTwice()
     {
-        // Picks: 1 = second option. First pool is both moves.
-        var planner = new AmbientPlanner(random: new Picks(1, 0, 0, 1));
+        // Picks come in pairs: the gap to the next special move, then the option of the pool (1 = second).
+        var planner = new AmbientPlanner(random: new Picks(0, 1, 0, 0, 0, 0));
         var keys = new List<string>();
         for (var day = 1; day < 12; day++)
         {
-            if (planner.Choose(Day(day), Day(day + 1), true, true) is { Key: not "light-table" } move)
+            if (planner.Choose(Day(day), Day(day + 1), true, true) is { Key: not "fade" } move)
                 keys.Add(move.Key);
         }
         Assert.Equal(["washing-line", "page-turn", "washing-line"], keys.Take(3));

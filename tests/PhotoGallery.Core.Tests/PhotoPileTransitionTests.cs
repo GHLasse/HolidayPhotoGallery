@@ -184,7 +184,7 @@ public sealed class PhotoPileTransitionTests
     [Fact]
     public void PlannerDigsDeeperForAYearOrMoreAndNeverPicksThePileTwiceInARow()
     {
-        var planner = new AmbientPlanner(random: new Picks(2, 1));
+        var planner = new AmbientPlanner(random: new Picks(0, 2));
         var later = new Slide("c.jpg", false, new DateTime(2025, 8, 1));
         var move = Assert.IsType<PhotoPileTransition>(planner.Choose(A, later, true, true));
         Assert.Equal(PhotoPileTransition.DeepDepth, move.Picked);
@@ -192,7 +192,7 @@ public sealed class PhotoPileTransitionTests
         for (var day = 3; day < 20; day++)
         {
             var key = planner.Choose(new Slide($"{day}.jpg", false, new DateTime(2024, 7, day)), new Slide($"{day + 1}.jpg", false, new DateTime(2024, 7, day + 1)), true, true).Key;
-            if (key != "light-table")
+            if (key != "fade")
                 keys.Add(key);
         }
         Assert.NotEqual("photo-pile", keys[0]);

@@ -128,6 +128,22 @@ public sealed class FaceToFaceTests
         Assert.Null(SlideFaces.Main(new Slide("d.jpg", false)));
     }
 
+    /// <summary>Photos of one day and place that just dissolve, so the planner has counted them.</summary>
+    private static void Calm(AmbientPlanner planner, int moves)
+    {
+        var a = new Slide("c1.jpg", false, new DateTime(2024, 7, 1, 10, 0, 0));
+        var b = new Slide("c2.jpg", false, new DateTime(2024, 7, 1, 11, 0, 0));
+        for (var i = 0; i < moves; i++)
+            Assert.Equal("fade", planner.Choose(a, b, true, true).Key);
+    }
+
+    private sealed class Picks(params int[] values) : Random
+    {
+        private int _next;
+
+        public override int Next(int maxValue) => Math.Min(values[_next++ % values.Length], maxValue - 1);
+    }
+
     [Fact]
     public void PlannerChoosesFaceToFaceWhenTheMainPersonChangesToALinkedOne()
     {
@@ -136,21 +152,33 @@ public sealed class FaceToFaceTests
         var ann = Photo("c", Face("Ann"));
         var show = new[] { mia, tom, ann };
         var around = new AmbientPlanner.Neighbours([], [], show);
-        var planner = new AmbientPlanner(links: Links(("Mia", "Tom"), ("Tom", "Ann")));
+        var planner = new AmbientPlanner(random: new Picks(2), links: Links(("Mia", "Tom"), ("Tom", "Ann")));
         // Mia -> Tom are linked; Mia -> Ann are not.
-        Assert.Equal("light-table", planner.Choose(mia, ann, true, true, around).Key);
-        var move = Assert.IsType<FaceToFaceTransition>(new AmbientPlanner(links: Links(("Mia", "Tom"), ("Tom", "Ann"))).Choose(mia, tom, true, true, around));
+        Calm(planner, 2);
+        Assert.Equal("fade", planner.Choose(mia, ann, true, true, around).Key);
+        var primed = new AmbientPlanner(random: new Picks(2), links: Links(("Mia", "Tom"), ("Tom", "Ann")));
+        Calm(primed, 2);
+        var move = Assert.IsType<FaceToFaceTransition>(primed.Choose(mia, tom, true, true, around));
         Assert.Equal("Mia", move.FaceA.Name);
         Assert.Equal("Tom", move.FaceB.Name);
         Assert.Equal(["Ann"], move.Others.Select(o => o.Name));
         // Ann is tied to Tom (node 1), so she is linked to him and nobody else.
         Assert.Contains((1, 2), move.Links);
-        // Two calm moves between stories, the same person twice or videos never.
-        var again = new AmbientPlanner(links: Links(("Mia", "Tom")));
+        // Not before the shortest gap (three photos) has passed, then a dissolve until the next one.
+        var again = new AmbientPlanner(random: new Picks(2), links: Links(("Mia", "Tom")));
+        Assert.Equal("fade", again.Choose(mia, tom, true, true, around).Key);
+        Calm(again, 1);
         Assert.Equal("face-to-face", again.Choose(mia, tom, true, true, around).Key);
-        Assert.Equal("light-table", again.Choose(mia, tom, true, true, around).Key);
-        Assert.Equal("light-table", new AmbientPlanner(links: Links(("Mia", "Tom"))).Choose(mia, Photo("e", Face("Mia")), true, true, around).Key);
-        Assert.Equal("fade", new AmbientPlanner(links: Links(("Mia", "Tom"))).Choose(mia, tom, false, true, around).Key);
+        Assert.Equal("fade", again.Choose(mia, tom, true, true, around).Key);
+        // The same person twice or a step back never.
+        var same = new AmbientPlanner(random: new Picks(2), links: Links(("Mia", "Tom")));
+        Calm(same, 2);
+        Assert.Equal("fade", same.Choose(mia, Photo("e", Face("Mia")), true, true, around).Key);
+        Assert.Equal("fade", same.Choose(mia, tom, false, true, around).Key);
+        // Switched off in Settings: no face to face.
+        var off = new AmbientPlanner(random: new Picks(2), links: Links(("Mia", "Tom")), options: new AmbientOptions([AmbientOptions.FaceToFace]));
+        Calm(off, 2);
+        Assert.Equal("fade", off.Choose(mia, tom, true, true, around).Key);
     }
 
     [Fact]
@@ -158,8 +186,11 @@ public sealed class FaceToFaceTests
     {
         var mia = Photo("a", Face("Mia"));
         var tom = Photo("b", Face("Tom"));
-        Assert.Equal("light-table", new AmbientPlanner().Choose(mia, tom, true, true).Key);
-        var planner = new AmbientPlanner { Links = Links(("Mia", "Tom")) };
+        var without = new AmbientPlanner(random: new Picks(2));
+        Calm(without, 2);
+        Assert.Equal("fade", without.Choose(mia, tom, true, true).Key);
+        var planner = new AmbientPlanner(random: new Picks(2)) { Links = Links(("Mia", "Tom")) };
+        Calm(planner, 2);
         Assert.Equal("face-to-face", planner.Choose(mia, tom, true, true).Key);
     }
 

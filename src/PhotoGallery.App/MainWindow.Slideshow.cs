@@ -59,10 +59,10 @@ public sealed partial class MainWindow
             ? new SlideshowMusic(plan, ViewModel.MusicSource, ViewModel.SlideshowMusicVolume, s_animations)
             : null;
         // The opening card: for an album, a folder or the photos listed (not for a Discover shelf).
-        var card = titleCard || titleName is not null || titleCover is not null
+        var card = ViewModel.SlideshowTitleCard && (titleCard || titleName is not null || titleCover is not null)
             ? TitleCards.Build(slides, titleName, titleCover, plan.Tracks.Count > 0 ? plan.Tracks[0] : null)
             : null;
-        SlideshowLayer.Play(slides, ViewModel.SlideshowPhotoTime, s_animations, startAt, ViewModel.SlideshowLightTable, music, card);
+        SlideshowLayer.Play(slides, ViewModel.SlideshowPhotoTime, s_animations, startAt, ViewModel.SlideshowLightTable, music, card, ViewModel.SlideshowMoves);
         if (ViewModel.SlideshowLightTable && s_animations)
             _ = LoadPersonLinksAsync(slides);
     }
