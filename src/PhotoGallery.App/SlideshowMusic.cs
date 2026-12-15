@@ -10,21 +10,23 @@ namespace PhotoGallery.App;
 /// when the last ends), fading in at the start and out at the end, and quiet while a video plays or the show is
 /// paused or muted. Windows' own media player does the sound; nothing here is analysed or sent anywhere.
 /// </summary>
-public sealed class SlideshowMusic : IDisposable
+public sealed class SlideshowMusic : IDisposable, IBeatClock
 {
     private const double FadeStep = 0.04; // per 50 ms: about a second from silent to full
     private readonly MediaPlayer _player = new() { AutoPlay = false, IsLoopingEnabled = false };
     private readonly DispatcherQueueTimer _fader;
     private readonly MusicPlan _plan;
     private readonly ISongSource _source;
+    private readonly BeatCatalogue _beats;
     private readonly double _volume;
     private int _index = -1;
     private double _current;
     private bool _muted, _ducked, _paused, _releasing, _disposed, _animate;
 
-    public SlideshowMusic(MusicPlan plan, ISongSource source, int volumePercent, bool animations)
+    public SlideshowMusic(MusicPlan plan, ISongSource source, int volumePercent, bool animations, BeatCatalogue? beats = null)
     {
         _plan = plan;
+        _beats = beats ?? BeatCatalogue.Empty;
         _source = source;
         _volume = Math.Clamp(volumePercent, 0, 100) / 100.0;
         _animate = animations;
@@ -43,6 +45,29 @@ public sealed class SlideshowMusic : IDisposable
 
     /// <summary>The song playing now.</summary>
     public Song? Current => _index >= 0 && _index < _plan.Tracks.Count ? _plan.Tracks[_index] : null;
+
+    /// <summary>The beats of the song playing, when they are known (built-in songs ship with theirs).</summary>
+    public BeatGrid? Grid => Current is { } song ? _beats.GridOf(song.Id) : null;
+
+    /// <summary>How far the song has played; null before it starts or while it changes.</summary>
+    public TimeSpan? Position
+    {
+        get
+        {
+            if (_disposed || _releasing || _player.Source is null)
+                return null;
+            try
+            {
+                return _player.PlaybackSession.Position;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+            {
+                return null;
+            }
+        }
+    }
+
+    public int Generation { get; private set; }
 
     /// <summary>Stops after the last song instead of starting the first again (a show that ends with its music).</summary>
     public bool PlayOnce { get; init; }
@@ -96,6 +121,7 @@ public sealed class SlideshowMusic : IDisposable
             _index = (_index + 1) % _plan.Tracks.Count;
             if (_source.PathOf(_plan.Tracks[_index]) is not { } path)
                 continue;
+            Generation++;
             var old = _player.Source as MediaSource;
             _player.Source = MediaSource.CreateFromUri(new Uri(path));
             old?.Dispose();

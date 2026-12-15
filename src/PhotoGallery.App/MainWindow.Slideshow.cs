@@ -65,7 +65,7 @@ public sealed partial class MainWindow
         if (fit is { HasMusic: true })
             plan = new MusicPlan(fit.Songs, plan.Reason);
         var music = plan.Tracks.Count > 0
-            ? new SlideshowMusic(plan, ViewModel.MusicSource, ViewModel.SlideshowMusicVolume, s_animations) { PlayOnce = fit is { HasMusic: true } }
+            ? new SlideshowMusic(plan, ViewModel.MusicSource, ViewModel.SlideshowMusicVolume, s_animations, ViewModel.MusicBeats) { PlayOnce = fit is { HasMusic: true } }
             : null;
         var card = wantsCard ? TitleCards.Build(slides, titleName, titleCover, plan.Tracks.Count > 0 ? plan.Tracks[0] : null) : null;
         SlideshowLayer.TripPath = (a, b) => ViewModel.TripPathAsync(a.Taken, b.Taken);

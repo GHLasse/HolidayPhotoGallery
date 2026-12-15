@@ -770,6 +770,8 @@ public sealed partial class SlideshowPlayer : UserControl
     private void StartMusic(SlideshowMusic? music, bool firstIsVideo)
     {
         _music = music;
+        if (_session is not null)
+            _session.Beats = music; // photos change in the song's rhythm when its beats are known
         MuteButton.Visibility = music is null ? Visibility.Collapsed : Visibility.Visible;
         if (music is null)
             return;
