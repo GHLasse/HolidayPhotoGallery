@@ -87,6 +87,11 @@ public sealed partial class MainViewModel
     /// <summary>The songs the slideshow can play (the built-in ones; the folder scan adds its own source later).</summary>
     public ISongSource MusicSource => s_music.Value;
 
+    private static readonly Lazy<BeatCatalogue> s_beats = new(() => BeatCatalogue.Load(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "music")));
+
+    /// <summary>The beats of the built-in songs: photos change in their rhythm.</summary>
+    public BeatCatalogue MusicBeats => s_beats.Value;
+
     public bool SlideshowMusic => _settings.SlideshowMusic;
 
     public int SlideshowMusicVolume => Math.Clamp(_settings.SlideshowMusicVolume, 0, 100);

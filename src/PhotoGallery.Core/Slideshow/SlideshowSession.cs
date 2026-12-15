@@ -1,3 +1,5 @@
+using PhotoGallery.Core.Music;
+
 namespace PhotoGallery.Core.Slideshow;
 
 /// <summary>What a slideshow did after a tick or a key.</summary>
@@ -28,8 +30,16 @@ public sealed class SlideshowSession
 {
     public const int MinSeconds = 1, MaxSeconds = 60, DefaultSeconds = 5;
 
+    /// <summary>A change on the beat may come this far (share of the photo time) before or after the plain time.</summary>
+    public const double BeatWindow = 0.3;
+
+    /// <summary>The slide changes this much before the beat, so the new photo is up when the beat sounds.</summary>
+    public const double BeatLead = 0.04;
+
     private TimeSpan _shown;
     private bool _videoFailed;
+    private double? _dueAt; // song time (seconds) the photo on show is to change at, when it follows the beat
+    private int _dueGeneration;
 
     public SlideshowSession(IReadOnlyList<Slide> slides, TimeSpan photoTime, int startAt = 0)
     {
@@ -51,6 +61,13 @@ public sealed class SlideshowSession
 
     public Slide Current => Slides[Index];
 
+    /// <summary>
+    /// The song playing, when the photos are to change in its rhythm: the change falls on the bar start (or beat)
+    /// nearest to the plain time, never more than <see cref="BeatWindow"/> of the photo time away. Without it, or while
+    /// the song has no usable grid, photos change after the plain time.
+    /// </summary>
+    public IBeatClock? Beats { get; set; }
+
     public bool IsPaused { get; private set; }
 
     public bool IsFinished { get; private set; }
@@ -67,7 +84,24 @@ public sealed class SlideshowSession
         if (IsFinished || IsPaused || WaitsForVideo || elapsed <= TimeSpan.Zero)
             return SlideStep.Stay;
         _shown += elapsed;
+        if (Beats is { Grid: { } grid, Position: { } position } clock)
+            return OnBeat(clock, grid, position.TotalSeconds);
         return _shown >= PhotoTime ? MoveTo(Index + 1) : SlideStep.Stay;
+    }
+
+    private SlideStep OnBeat(IBeatClock clock, BeatGrid grid, double now)
+    {
+        var window = PhotoTime.TotalSeconds * BeatWindow;
+        if (_dueAt is null || _dueGeneration != clock.Generation)
+        {
+            // planned once per photo and song: the plain time, moved to the nearest bar start or beat
+            _dueAt = grid.Snap(now + (PhotoTime - _shown).TotalSeconds, window) - BeatLead;
+            _dueGeneration = clock.Generation;
+        }
+        // the song's clock may stand still (not started, stuck): the photo then changes a little late on the plain time
+        var late = _shown >= PhotoTime + TimeSpan.FromSeconds(window);
+        var early = _shown < PhotoTime - TimeSpan.FromSeconds(window);
+        return late || (!early && now >= _dueAt) ? MoveTo(Index + 1) : SlideStep.Stay;
     }
 
     /// <summary>The video on show played to its end.</summary>
@@ -84,7 +118,13 @@ public sealed class SlideshowSession
     /// Lets the slide on show stay <paramref name="extra"/> longer, e.g. after a long transition so the photo still
     /// rests for a while once it has settled.
     /// </summary>
-    public void Hold(TimeSpan extra) => _shown -= extra > TimeSpan.Zero ? extra : TimeSpan.Zero;
+    public void Hold(TimeSpan extra)
+    {
+        if (extra <= TimeSpan.Zero)
+            return;
+        _shown -= extra;
+        _dueAt = null; // planned again from the song's position at the next tick
+    }
 
     public SlideStep Next() => IsFinished ? SlideStep.Stay : MoveTo(Index + 1);
 
@@ -111,6 +151,7 @@ public sealed class SlideshowSession
             return End();
         Index = index;
         _shown = TimeSpan.Zero;
+        _dueAt = null;
         _videoFailed = false;
         return SlideStep.Moved;
     }

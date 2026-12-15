@@ -56,7 +56,7 @@ public sealed partial class MainWindow
         Native.KeepScreenOn.Set(true);
         var plan = ViewModel.MusicFor(slides);
         var music = plan.Tracks.Count > 0
-            ? new SlideshowMusic(plan, ViewModel.MusicSource, ViewModel.SlideshowMusicVolume, s_animations)
+            ? new SlideshowMusic(plan, ViewModel.MusicSource, ViewModel.SlideshowMusicVolume, s_animations, ViewModel.MusicBeats)
             : null;
         // The opening card: for an album, a folder or the photos listed (not for a Discover shelf).
         var card = ViewModel.SlideshowTitleCard && (titleCard || titleName is not null || titleCover is not null)
