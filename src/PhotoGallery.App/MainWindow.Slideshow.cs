@@ -62,9 +62,13 @@ public sealed partial class MainWindow
         var card = ViewModel.SlideshowTitleCard && (titleCard || titleName is not null || titleCover is not null)
             ? TitleCards.Build(slides, titleName, titleCover, plan.Tracks.Count > 0 ? plan.Tracks[0] : null)
             : null;
+        SlideshowLayer.TripPath = (a, b) => ViewModel.TripPathAsync(a.Taken, b.Taken);
         SlideshowLayer.Play(slides, ViewModel.SlideshowPhotoTime, s_animations, startAt, ViewModel.SlideshowLightTable, music, card, ViewModel.SlideshowMoves);
         if (ViewModel.SlideshowLightTable && s_animations)
+        {
             _ = LoadPersonLinksAsync(slides);
+            _ = LoadSceneCheckAsync();
+        }
     }
 
     /// <summary>
@@ -117,5 +121,18 @@ public sealed partial class MainWindow
     {
         if ((sender as FrameworkElement)?.Tag is AlbumViewModel album)
             await PlayAlbumAsync(album);
+    }
+
+    /// <summary>Loads the picture vectors for the "same scene" test in the background; the show runs on time alone until they are there.</summary>
+    private async Task LoadSceneCheckAsync()
+    {
+        try
+        {
+            SlideshowLayer.SceneCheck = await ViewModel.SceneCheckAsync();
+        }
+        catch (Exception ex)
+        {
+            App.Trace($"slideshow scene check: {ex.Message}");
+        }
     }
 }

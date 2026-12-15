@@ -1,3 +1,4 @@
+using PhotoGallery.Core.Culling;
 using PhotoGallery.Core.Library;
 using PhotoGallery.Core.Music;
 using PhotoGallery.Core.Slideshow;
@@ -30,6 +31,24 @@ public sealed partial class MainViewModel
     /// <summary>The named faces of a photo for the face to face move: upright, the people hidden in Discover left out.</summary>
     internal IReadOnlyList<SlideFace> FacesOf(IndexedPhoto photo) => SlideFaces.Of(photo.People, photo.Orientation, HiddenPeople);
 
+    /// <summary>
+    /// The loose "same scene" test for two neighbouring slides, from the picture vectors and fingerprints kept in the index
+    /// (loaded in the background); the time between the shots is checked first, so only close pairs cost anything.
+    /// </summary>
+    public async Task<Func<Slide, Slide, bool>> SceneCheckAsync()
+    {
+        var vectors = await VectorsAsync();
+        var hashes = await Task.Run(_index.GetPictureHashes);
+        return (a, b) =>
+        {
+            TimeSpan? apart = a.Taken is { } x && b.Taken is { } y ? y - x : null;
+            if (apart is not { } span || span.Duration() > SameScene.MaxGap)
+                return false;
+            int? distance = hashes.GetValueOrDefault(a.Path) is { } ha && hashes.GetValueOrDefault(b.Path) is { } hb ? PhotoGallery.Core.Duplicates.PictureHash.Distance(ha, hb) : null;
+            return SameScene.Alike(apart, SimilarShots.Closeness(vectors.Get(a.Path), vectors.Get(b.Path)), distance);
+        };
+    }
+
     public bool SlideshowLightTable => _settings.SlideshowLightTable;
 
     public bool SlideshowTitleCard => _settings.SlideshowTitleCard;
@@ -39,17 +58,20 @@ public sealed partial class MainViewModel
     public bool SlideshowMoveOn(string key) => !_settings.SlideshowOffMoves.Contains(key, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Which special moves a show may use, and how often (Settings › Slideshow).</summary>
-    public AmbientOptions SlideshowMoves => new(_settings.SlideshowOffMoves, _settings.SlideshowSpecialGap);
+    public AmbientOptions SlideshowMoves => new(_settings.SlideshowOffMoves, _settings.SlideshowSpecialGap, _settings.SlideshowFadeBetween);
 
-    public void SaveSlideshow(int seconds, int minRating, bool lightTable, IReadOnlyCollection<string> offMoves, int gap, bool titleCard)
+    public bool SlideshowFadeBetween => _settings.SlideshowFadeBetween;
+
+    public void SaveSlideshow(int seconds, int minRating, bool lightTable, IReadOnlyCollection<string> offMoves, int gap, bool titleCard, bool fadeBetween)
     {
         var off = AmbientOptions.All.Where(offMoves.Contains).ToList();
         if (seconds == _settings.SlideshowSeconds && minRating == _settings.SlideshowMinRating && lightTable == _settings.SlideshowLightTable &&
-            off.SequenceEqual(_settings.SlideshowOffMoves) && gap == _settings.SlideshowSpecialGap && titleCard == _settings.SlideshowTitleCard)
+            off.SequenceEqual(_settings.SlideshowOffMoves) && gap == _settings.SlideshowSpecialGap && titleCard == _settings.SlideshowTitleCard && fadeBetween == _settings.SlideshowFadeBetween)
             return;
         _settings.SlideshowOffMoves = off;
         _settings.SlideshowSpecialGap = gap;
         _settings.SlideshowTitleCard = titleCard;
+        _settings.SlideshowFadeBetween = fadeBetween;
         _settings.SlideshowLightTable = lightTable;
         _settings.SlideshowSeconds = seconds;
         _settings.SlideshowMinRating = minRating;

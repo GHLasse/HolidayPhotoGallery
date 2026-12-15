@@ -315,9 +315,9 @@ function render(time) {
   sun.position.copy(up.clone().multiplyScalar(0.9).add(right.clone().multiplyScalar(0.35)).sub(fwd.clone().multiplyScalar(0.2)).add(pos));
   sun.target.position.copy(pos);
 
-  // No trail behind the plane (Lasse 2026-12-15): only the dots of the way still ahead are shown, so the plane itself stands out.
+  // No flight path at all (Lasse 2026-12-15): no line, no dots ahead or behind; only the plane and the pins show.
   arcMesh.visible = false;
-  beads.forEach(b => { b.visible = b.userData.u > u + 0.01; });
+  beads.forEach(b => { b.visible = false; });
   pins.forEach(p => { const k = p.userData.kind; const s = k === "from" ? 1 : smooth(0.8, 0.95, raw); p.visible = s > 0.01; p.scale.setScalar(Math.max(0.001, s)); });
 
   // Camera: on the ground it looks at the city from a nearer, tilted view; in flight it pulls back and follows the

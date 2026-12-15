@@ -130,7 +130,7 @@ public sealed class TripTransition(SlidePlace from, SlidePlace to, TripVehicle v
 }
 
 /// <summary>The keys of the special moves a show can use, and which the user switched off in Settings.</summary>
-public sealed class AmbientOptions(IEnumerable<string>? off = null, int breakEvery = AmbientOptions.Sometimes)
+public sealed class AmbientOptions(IEnumerable<string>? off = null, int breakEvery = AmbientOptions.Sometimes, bool fadeBetween = false)
 {
     public const string LightTable = "light-table", PageTurn = "page-turn", WashingLine = "washing-line", PhotoPile = "photo-pile",
         FaceToFace = "face-to-face", Travel = "travel", Trip = "trip";
@@ -144,6 +144,12 @@ public sealed class AmbientOptions(IEnumerable<string>? off = null, int breakEve
     public static readonly AmbientOptions Default = new();
 
     private readonly HashSet<string> _off = new(off ?? [], StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Whether plain steps between photos fade (800 ms) instead of replacing the photo at once, so a cut can follow the beat (Lasse 2026-12-15).</summary>
+    public bool FadeBetween { get; } = fadeBetween;
+
+    /// <summary>The plain step between two photos: an instant replace, or a fade when <see cref="FadeBetween"/>; a cut with animations off too.</summary>
+    public ISlideTransition Plain(bool animations) => animations && FadeBetween ? new FadeTransition(SlideTransitions.FadeTime) : SlideTransitions.Cut;
 
     public int BreakEvery { get; } = Math.Clamp(breakEvery, Rarely, Often);
 
@@ -188,13 +194,33 @@ public sealed class AmbientPlanner(LandMask? land = null, Random? random = null,
     public static readonly IReadOnlyList<string> TimeChangePool = ["page-turn", "washing-line", "photo-pile"];
 
     /// <summary>The moves that can break a run of dissolves on one day in one place (face to face first when it fits).</summary>
-    public static readonly IReadOnlyList<string> BreakPool = ["light-table", "washing-line", "photo-pile"];
+    public static readonly IReadOnlyList<string> BreakPool = ["light-table", "washing-line"];
 
     /// <summary>The photos around the two a move is chosen for: the ones before the first and after the second, the washing line hangs them too, the photo pile lies them in the pile.</summary>
     /// <param name="Show">All the slides of the show: the face to face move takes the people around the two faces from them.</param>
     public sealed record Neighbours(IReadOnlyList<Slide> Before, IReadOnlyList<Slide> After, IReadOnlyList<Slide>? Show = null)
     {
         public static readonly Neighbours None = new([], []);
+    }
+
+    /// <summary>
+    /// Whether two neighbouring photos are one scene (a loose test, see <see cref="SameScene"/>): then no special move comes between
+    /// them. Set by the app once the picture vectors are loaded; until then, and without it, only the time between the shots counts.
+    /// </summary>
+    public Func<Slide, Slide, bool>? SceneCheck { get; set; }
+
+    private bool IsSameScene(Slide from, Slide to) =>
+        SceneCheck is { } check ? check(from, to) : SameScene.Alike(from.Taken is { } a && to.Taken is { } b ? b - a : null, null, null);
+
+    /// <summary>How many scene changes lie between two special moves: a little under the photo gap, as photos of one scene no longer count.</summary>
+    private (int Min, int Max) SceneGap
+    {
+        get
+        {
+            var (min, max) = _options.Gap;
+            var lo = Math.Max(2, min - 1);
+            return (lo, Math.Max(lo, max - 1));
+        }
     }
 
     private void Special()
@@ -209,16 +235,19 @@ public sealed class AmbientPlanner(LandMask? land = null, Random? random = null,
         if (!animations)
             return new FadeTransition(PlainFade);
         if (from.IsVideo || to.IsVideo || !forward)
-            return new FadeTransition(SlideTransitions.FadeTime);
+            return _options.Plain(true);
         around ??= Neighbours.None;
         if (_target == 0)
         {
-            var (min, max) = _options.Gap;
+            var (min, max) = SceneGap;
             _target = min + _random.Next(max - min + 1);
         }
-        _sinceSpecial++;
+        // Only a change of scene counts towards the next special move: photos of one scene follow each other plainly.
+        var same = IsSameScene(from, to);
+        if (!same)
+            _sinceSpecial++;
         // A new place or a new day breaks the run at once, but not straight after another special move.
-        if (!_anySpecial || _sinceSpecial > 1)
+        if (!same && (!_anySpecial || _sinceSpecial > 1))
         {
             if (IsFar(from, to) && _options.IsOn(AmbientOptions.Travel))
             {
@@ -236,9 +265,11 @@ public sealed class AmbientPlanner(LandMask? land = null, Random? random = null,
                 return time;
             }
         }
-        // The same day in the same place: every few photos something special, else just a dissolve. A change to a linked person
+        // The same day in the same place: every few scenes something special, else a plain change. A change to a linked person
         // is the face to face move as soon as the shortest gap has passed.
-        if (_sinceSpecial >= _options.Gap.Min && _options.IsOn(AmbientOptions.FaceToFace) && FaceToFace(from, to, around) is { } faces)
+        if (same)
+            return _options.Plain(true);
+        if (_sinceSpecial >= SceneGap.Min && _options.IsOn(AmbientOptions.FaceToFace) && FaceToFace(from, to, around) is { } faces)
         {
             _lastBreak = AmbientOptions.FaceToFace;
             Special();
@@ -249,10 +280,10 @@ public sealed class AmbientPlanner(LandMask? land = null, Random? random = null,
             Special();
             return special;
         }
-        return new FadeTransition(SlideTransitions.FadeTime);
+        return _options.Plain(true);
     }
 
-    /// <summary>A special move for two photos of the same day and place: light table, washing line or photo pile (never the same twice in a row).</summary>
+    /// <summary>A special move for two photos of the same day and place: light table or washing line (never the same twice in a row). The photo pile is only for time changes.</summary>
     private ISlideTransition? Break(Slide from, Slide to, Neighbours around)
     {
         var keys = BreakPool.Where(_options.IsOn).ToList();
@@ -265,7 +296,6 @@ public sealed class AmbientPlanner(LandMask? land = null, Random? random = null,
         return key switch
         {
             "washing-line" => WashingLine(from, to, around),
-            "photo-pile" => PhotoPile(from, to, around),
             _ => new LightTableTransition(),
         };
     }
@@ -380,7 +410,7 @@ public sealed class AmbientPlanner(LandMask? land = null, Random? random = null,
         var last = prints.Count;
         prints.Add(to);
         prints.AddRange(around.After.Take(WashingLineTransition.Beyond));
-        return new WashingLineTransition(prints, first, last);
+        return new WashingLineTransition(prints, first, last) { ShowTimes = !IsNewDay(from, to) };
     }
 
     /// <summary>Whether both photos have a position and they are at least <see cref="TravelTransition.MinKm"/> apart.</summary>

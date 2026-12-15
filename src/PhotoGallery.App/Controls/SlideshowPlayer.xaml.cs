@@ -146,7 +146,7 @@ public sealed partial class SlideshowPlayer : UserControl
             case SlideStep.Moved:
                 UpdateCount();
                 _music?.SetDucked(_session?.Current.IsVideo ?? false);
-                _ = ShowCurrentAsync(_session is { } moved ? ChooseTransition(moved) : SlideTransitions.Between(_animations));
+                _ = ShowCurrentAsync(_session is { } moved ? ChooseTransition(moved) : _options.Plain(_animations));
                 break;
             case SlideStep.Finished:
                 _ = CloseAsync();
@@ -162,6 +162,7 @@ public sealed partial class SlideshowPlayer : UserControl
         var slide = session.Current;
         UpdateCount();
         FinishTransition(); // a step during a fade: the fade ends at once and the next starts from there
+        ResetFrames(); // a move stepped past while it was being prepared never ran its end: its white print border must not stay behind the next photo
         var layer = ReferenceEquals(_front, _a) ? _b : _a;
         layer.Version = version;
         ClearLayer(layer);
@@ -552,6 +553,32 @@ public sealed partial class SlideshowPlayer : UserControl
         _loading = false;
         ControlBar.Opacity = 0;
         ControlBar.IsHitTestVisible = false;
+    }
+
+    /// <summary>
+    /// Hides the white print borders of both layers and stops what animates them. A move that is stepped past while it prepares
+    /// (before it starts) returns without its end; its border, still sized to the old photo, then showed as a white frame around a
+    /// portrait photo that came after a landscape one (Lasse 2026-12-15).
+    /// </summary>
+    private void ResetFrames()
+    {
+        foreach (var layer in new[] { _a, _b })
+        {
+            foreach (var running in _running.Where(r => ReferenceEquals(r.Element, layer.Frame)).ToList())
+            {
+                try
+                {
+                    running.Element.StopAnimation(running.Animation);
+                }
+                catch (Exception ex)
+                {
+                    App.Trace($"slideshow stop frame animation: {ex.Message}");
+                }
+                _running.Remove(running);
+            }
+            layer.Frame.Visibility = Visibility.Collapsed;
+            layer.Frame.Scale = Vector3.One;
+        }
     }
 
     private static void ClearLayer(Layer layer)
