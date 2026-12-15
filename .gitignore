@@ -32,3 +32,6 @@ desktop.ini
 .DS_Store
 installer/Output/
 installer/art/bmp/
+
+# Slideshow music: the MP3 files come from the music-pack release (scripts/Get-Music.ps1)
+src/PhotoGallery.App/Assets/music/*.mp3
