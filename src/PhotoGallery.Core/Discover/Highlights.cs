@@ -52,6 +52,18 @@ public sealed record HighlightSet(
     int HighlightCount)
 {
     public static readonly HighlightSet Empty = new([], [], [], [], [], [], [], [], 0);
+
+    /// <summary>Every highlight on the page once (by path), for the endless show.</summary>
+    public IReadOnlyList<IndexedPhoto> AllPhotos() =>
+        OnThisDay.SelectMany(g => g.Photos)
+            .Concat(Trips.SelectMany(t => t.Photos))
+            .Concat(BestOfYear.SelectMany(y => y.Photos))
+            .Concat(People.SelectMany(p => p.Photos))
+            .Concat(PeopleLastYear.SelectMany(p => p.Photos))
+            .Concat(Countries.SelectMany(d => d.Photos))
+            .Concat(Cities.SelectMany(d => d.Photos))
+            .DistinctBy(p => p.Path, StringComparer.OrdinalIgnoreCase)
+            .ToList();
 }
 
 /// <summary>

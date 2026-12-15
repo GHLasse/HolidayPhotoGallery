@@ -20,7 +20,6 @@ namespace PhotoGallery.App;
 public sealed partial class MainWindow
 {
     private static readonly int[] s_graphMinChoices = [1, 2, 3, 5, 10];
-    private const int DiscoverGraphPeople = 40, DiscoverGraphHeight = 420;
 
     private PeopleGraphView? _peopleGraphView;
     private ComboBox? _graphMinCombo;
@@ -361,79 +360,5 @@ public sealed partial class MainWindow
         }
         flyout.Content = new ScrollViewer { Content = list, MaxHeight = 420 };
         flyout.ShowAt(at);
-    }
-
-    // ---- The Discover shelf ----
-
-    /// <summary>
-    /// The "Who appears together" shelf on Discover: the graph of the people on the most photos, worked out after
-    /// the other shelves are shown. The wheel scrolls the page (Ctrl + wheel zooms the graph).
-    /// </summary>
-    private async Task AddDiscoverGraphAsync(int discoverVersion, int afterIndex)
-    {
-        PeopleGraphData graph;
-        try
-        {
-            graph = await ViewModel.PeopleGraphAsync();
-        }
-        catch (Exception ex)
-        {
-            App.Trace($"discover graph: {ex}");
-            return;
-        }
-        var shown = graph.Limit(DiscoverGraphPeople, minShared: 2);
-        if (shown.People.Count < 3)
-            shown = graph.Limit(DiscoverGraphPeople);
-        if (shown.People.Count < 2 || discoverVersion != _discoverVersion)
-            return;
-        var layout = await ViewModel.LayOutAsync(shown, 2.4);
-        if (discoverVersion != _discoverVersion)
-            return;
-
-        var view = NewGraphView();
-        view.WheelZooms = false;
-        var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
-        header.Children.Add(new TextBlock
-        {
-            Text = Tr("Who appears together"),
-            Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"],
-            FontSize = 18,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        var open = new Button { Content = Tr("Open in People"), VerticalAlignment = VerticalAlignment.Center };
-        ToolTipService.SetToolTip(open, Tr("Show everyone on the People page, with filters"));
-        open.Click += (_, _) =>
-        {
-            ViewModel.PeopleSortIndex = 2;
-            PeopleSortCombo.SelectedIndex = 2;
-            ShowWorkspace(Workspace.People);
-        };
-        header.Children.Add(open);
-        var card = new Grid
-        {
-            Height = DiscoverGraphHeight,
-            Background = ThemeBrush("CardBackgroundFillColorDefaultBrush"),
-            BorderBrush = ThemeBrush("CardStrokeColorDefaultBrush"),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Children = { view },
-        };
-        var shelf = new StackPanel
-        {
-            Spacing = 8,
-            Children =
-            {
-                header,
-                card,
-                new TextBlock
-                {
-                    Text = Tr("Click a face for their photos, a line for the photos of both. Ctrl + wheel zooms."),
-                    FontSize = 12,
-                    Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
-                },
-            },
-        };
-        DiscoverShelves.Children.Insert(Math.Min(afterIndex, DiscoverShelves.Children.Count), shelf);
-        view.Show(shown.Strongest(), layout);
     }
 }

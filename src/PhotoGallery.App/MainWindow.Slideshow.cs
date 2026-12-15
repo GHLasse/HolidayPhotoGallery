@@ -39,7 +39,7 @@ public sealed partial class MainWindow
         }
     }
 
-    private void StartSlideshow(IReadOnlyList<Slide> slides, int startAt = 0, string? titleName = null, string? titleCover = null, bool titleCard = false)
+    private void StartSlideshow(IReadOnlyList<Slide> slides, int startAt = 0, string? titleName = null, string? titleCover = null, bool titleCard = false, bool chronological = true)
     {
         if (IsSlideshowOn)
             return;
@@ -63,7 +63,7 @@ public sealed partial class MainWindow
             ? TitleCards.Build(slides, titleName, titleCover, plan.Tracks.Count > 0 ? plan.Tracks[0] : null)
             : null;
         SlideshowLayer.TripPath = (a, b) => ViewModel.TripPathAsync(a.Taken, b.Taken);
-        SlideshowLayer.Play(slides, ViewModel.SlideshowPhotoTime, s_animations, startAt, ViewModel.SlideshowLightTable, music, card, ViewModel.SlideshowMoves);
+        SlideshowLayer.Play(slides, ViewModel.SlideshowPhotoTime, s_animations, startAt, ViewModel.SlideshowLightTable, music, card, ViewModel.SlideshowMoves, chronological);
         if (ViewModel.SlideshowLightTable && s_animations)
         {
             _ = LoadPersonLinksAsync(slides);

@@ -1166,6 +1166,13 @@
             <controls:WrapPanel>
                 <TextBlock Text="{local:Loc Text='Discover'}" Style="{ThemeResource SubtitleTextBlockStyle}" VerticalAlignment="Center" Margin="0,0,16,0" />
                 <TextBlock x:Name="DiscoverSummary" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Button x:Name="DiscoverEndlessButton" Click="DiscoverEndless_Click" Margin="16,0,0,0" VerticalAlignment="Center"
+                        ToolTipService.ToolTip="{local:Loc Text='Plays your highlights in random order, again and again'}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE768;" FontSize="12" />
+                        <TextBlock Text="{local:Loc Text='Endless slideshow'}" />
+                    </StackPanel>
+                </Button>
             </controls:WrapPanel>
             <ScrollViewer x:Name="DiscoverScroll" Grid.Row="1">
                 <StackPanel x:Name="DiscoverShelves" Spacing="20" Padding="0,0,8,24" />
