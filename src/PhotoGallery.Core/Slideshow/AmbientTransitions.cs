@@ -203,6 +203,26 @@ public sealed class AmbientPlanner(LandMask? land = null, Random? random = null,
         public static readonly Neighbours None = new([], []);
     }
 
+    /// <summary>
+    /// Whether two neighbouring photos are one scene (a loose test, see <see cref="SameScene"/>): then no special move comes between
+    /// them. Set by the app once the picture vectors are loaded; until then, and without it, only the time between the shots counts.
+    /// </summary>
+    public Func<Slide, Slide, bool>? SceneCheck { get; set; }
+
+    private bool IsSameScene(Slide from, Slide to) =>
+        SceneCheck is { } check ? check(from, to) : SameScene.Alike(from.Taken is { } a && to.Taken is { } b ? b - a : null, null, null);
+
+    /// <summary>How many scene changes lie between two special moves: a little under the photo gap, as photos of one scene no longer count.</summary>
+    private (int Min, int Max) SceneGap
+    {
+        get
+        {
+            var (min, max) = _options.Gap;
+            var lo = Math.Max(2, min - 1);
+            return (lo, Math.Max(lo, max - 1));
+        }
+    }
+
     private void Special()
     {
         _sinceSpecial = 0;
@@ -219,12 +239,15 @@ public sealed class AmbientPlanner(LandMask? land = null, Random? random = null,
         around ??= Neighbours.None;
         if (_target == 0)
         {
-            var (min, max) = _options.Gap;
+            var (min, max) = SceneGap;
             _target = min + _random.Next(max - min + 1);
         }
-        _sinceSpecial++;
+        // Only a change of scene counts towards the next special move: photos of one scene follow each other plainly.
+        var same = IsSameScene(from, to);
+        if (!same)
+            _sinceSpecial++;
         // A new place or a new day breaks the run at once, but not straight after another special move.
-        if (!_anySpecial || _sinceSpecial > 1)
+        if (!same && (!_anySpecial || _sinceSpecial > 1))
         {
             if (IsFar(from, to) && _options.IsOn(AmbientOptions.Travel))
             {
@@ -242,9 +265,11 @@ public sealed class AmbientPlanner(LandMask? land = null, Random? random = null,
                 return time;
             }
         }
-        // The same day in the same place: every few photos something special, else just a dissolve. A change to a linked person
+        // The same day in the same place: every few scenes something special, else a plain change. A change to a linked person
         // is the face to face move as soon as the shortest gap has passed.
-        if (_sinceSpecial >= _options.Gap.Min && _options.IsOn(AmbientOptions.FaceToFace) && FaceToFace(from, to, around) is { } faces)
+        if (same)
+            return _options.Plain(true);
+        if (_sinceSpecial >= SceneGap.Min && _options.IsOn(AmbientOptions.FaceToFace) && FaceToFace(from, to, around) is { } faces)
         {
             _lastBreak = AmbientOptions.FaceToFace;
             Special();

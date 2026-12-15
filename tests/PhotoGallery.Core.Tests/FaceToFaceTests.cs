@@ -8,7 +8,7 @@ public sealed class FaceToFaceTests
 {
     private static SlideFace Face(string name, double x = 0.4, double y = 0.3, double size = 0.2) => new(name, new FaceBox(x, y, size * 0.75, size));
 
-    private static Slide Photo(string name, params SlideFace[] faces) => new($"{name}.jpg", false, new DateTime(2024, 7, 1), Faces: faces);
+    private static Slide Photo(string name, params SlideFace[] faces) => new($"{name}.jpg", false, new DateTime(2024, 7, 1, 6 + name[0] % 10, 0, 0), Faces: faces);   // hours apart: never one scene
 
     private static PeopleTie Tie(string a, string b) => new(a, b, 3, 0, 3, [], []);
 

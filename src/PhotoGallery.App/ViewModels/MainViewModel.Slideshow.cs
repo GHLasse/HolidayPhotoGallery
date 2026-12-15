@@ -1,3 +1,4 @@
+using PhotoGallery.Core.Culling;
 using PhotoGallery.Core.Library;
 using PhotoGallery.Core.Music;
 using PhotoGallery.Core.Slideshow;
@@ -29,6 +30,24 @@ public sealed partial class MainViewModel
 
     /// <summary>The named faces of a photo for the face to face move: upright, the people hidden in Discover left out.</summary>
     internal IReadOnlyList<SlideFace> FacesOf(IndexedPhoto photo) => SlideFaces.Of(photo.People, photo.Orientation, HiddenPeople);
+
+    /// <summary>
+    /// The loose "same scene" test for two neighbouring slides, from the picture vectors and fingerprints kept in the index
+    /// (loaded in the background); the time between the shots is checked first, so only close pairs cost anything.
+    /// </summary>
+    public async Task<Func<Slide, Slide, bool>> SceneCheckAsync()
+    {
+        var vectors = await VectorsAsync();
+        var hashes = await Task.Run(_index.GetPictureHashes);
+        return (a, b) =>
+        {
+            TimeSpan? apart = a.Taken is { } x && b.Taken is { } y ? y - x : null;
+            if (apart is not { } span || span.Duration() > SameScene.MaxGap)
+                return false;
+            int? distance = hashes.GetValueOrDefault(a.Path) is { } ha && hashes.GetValueOrDefault(b.Path) is { } hb ? PhotoGallery.Core.Duplicates.PictureHash.Distance(ha, hb) : null;
+            return SameScene.Alike(apart, SimilarShots.Closeness(vectors.Get(a.Path), vectors.Get(b.Path)), distance);
+        };
+    }
 
     public bool SlideshowLightTable => _settings.SlideshowLightTable;
 

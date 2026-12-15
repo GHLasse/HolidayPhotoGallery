@@ -18,6 +18,20 @@ public sealed partial class SlideshowPlayer
     private AmbientPlanner? _planner;
     private AmbientOptions _options = AmbientOptions.Default;
 
+    private Func<Slide, Slide, bool>? _sceneCheck;
+
+    /// <summary>The "same scene" test (picture vectors and fingerprints), set by the window once they are loaded; until then only the time between two photos counts.</summary>
+    public Func<Slide, Slide, bool>? SceneCheck
+    {
+        get => _sceneCheck;
+        set
+        {
+            _sceneCheck = value;
+            if (_planner is { } planner)
+                planner.SceneCheck = value;
+        }
+    }
+
     /// <summary>Where the recorded track went between two photos (for the car or boat move); set by the window. Without it the way is an arc.</summary>
     public Func<Slide, Slide, Task<IReadOnlyList<PhotoGallery.Core.Metadata.GeoPosition>>>? TripPath { get; set; }
     private AmbientStage? _stage, _travelStage, _tripStage;
@@ -33,6 +47,7 @@ public sealed partial class SlideshowPlayer
     {
         _options = options;
         _planner = ambient ? new AmbientPlanner(LoadLand(), options: options) : null;
+        _sceneCheck = null; // the one of the show before may not fit these photos
         _prev = null;
         if (!ambient || !animations)
             return;
