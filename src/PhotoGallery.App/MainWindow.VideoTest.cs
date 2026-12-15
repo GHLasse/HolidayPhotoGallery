@@ -21,7 +21,7 @@ public sealed partial class MainWindow
 {
     private bool _savingTestVideo;
 
-    private async void SaveTestVideo()
+    private async void SaveTestVideo(bool withGlobe = true)
     {
         if (_savingTestVideo)
             return;
@@ -35,22 +35,29 @@ public sealed partial class MainWindow
         var stopwatch = Stopwatch.StartNew();
         try
         {
-            var environment = await CoreWebView2Environment.CreateWithOptionsAsync(null, Path.Combine(LibrarySettings.DefaultDataFolder, "WebView2"),
-                                                                                  new CoreWebView2EnvironmentOptions());
-            await web.EnsureCoreWebView2Async(environment);
-            var core = web.CoreWebView2;
-            core.SetVirtualHostNameToFolderMapping(TravelPageHost, Path.Combine(AppContext.BaseDirectory, "Assets", "travel"), CoreWebView2HostResourceAccessKind.Allow);
-            core.Settings.AreDevToolsEnabled = false;
-            core.Settings.IsStatusBarEnabled = false;
-            core.Settings.AreDefaultContextMenusEnabled = false;
-            core.Settings.IsZoomControlEnabled = false;
             var ready = new TaskCompletionSource();
-            core.WebMessageReceived += (_, args) =>
+            CoreWebView2? core = null;
+            if (withGlobe)
             {
-                if (args.WebMessageAsJson.Contains("\"ready\"", StringComparison.Ordinal))
-                    ready.TrySetResult();
-            };
-            web.Source = new Uri($"https://{TravelPageHost}/travel.html?bare=1&autoplay=0&lang={Uri.EscapeDataString(PhotoGallery.Core.Localization.Strings.Language)}&theme={Uri.EscapeDataString(System.Text.Json.JsonSerializer.Serialize(TravelTheme()))}");
+                var environment = await CoreWebView2Environment.CreateWithOptionsAsync(null, Path.Combine(LibrarySettings.DefaultDataFolder, "WebView2"),
+                                                                                      new CoreWebView2EnvironmentOptions());
+                await web.EnsureCoreWebView2Async(environment);
+                core = web.CoreWebView2;
+                core.SetVirtualHostNameToFolderMapping(TravelPageHost, Path.Combine(AppContext.BaseDirectory, "Assets", "travel"), CoreWebView2HostResourceAccessKind.Allow);
+                core.Settings.AreDevToolsEnabled = false;
+                core.Settings.IsStatusBarEnabled = false;
+                core.Settings.AreDefaultContextMenusEnabled = false;
+                core.Settings.IsZoomControlEnabled = false;
+                core.WebMessageReceived += (_, args) =>
+                {
+                    if (args.WebMessageAsJson.Contains("\"ready\"", StringComparison.Ordinal))
+                        ready.TrySetResult();
+                };
+                web.Source = new Uri($"https://{TravelPageHost}/travel.html?bare=1&autoplay=0&lang={Uri.EscapeDataString(PhotoGallery.Core.Localization.Strings.Language)}&theme={Uri.EscapeDataString(System.Text.Json.JsonSerializer.Serialize(TravelTheme()))}");
+
+            }
+            else
+                web.Visibility = Visibility.Collapsed;
 
             var panel = new StackPanel();
             panel.Children.Add(web);
@@ -67,11 +74,17 @@ public sealed partial class MainWindow
             var dialogTask = dialog.ShowThemedAsync();   // stays open while the video is made; Cancel closes it and stops the work
             _ = dialogTask.AsTask().ContinueWith(_ => { try { cancel.Cancel(); } catch (ObjectDisposedException) { } }, TaskScheduler.Default);
 
-            await Task.WhenAny(ready.Task, Task.Delay(TimeSpan.FromSeconds(20)));
+            if (withGlobe)
+                await Task.WhenAny(ready.Task, Task.Delay(TimeSpan.FromSeconds(20)));
+            App.Trace($"save test video: start, globe {withGlobe}");
             var device = CanvasDevice.GetSharedDevice();
 
             async Task<CanvasBitmap?> GlobeFrame(double t)
             {
+                if (core is null)
+                    return null;
+                if (t < 0.0001)
+                    App.Trace("save test video: first globe picture");
                 // The page draws the picture for t; two animation frames later it is on screen and can be taken.
                 var expression = $"window.travel.setTime({t.ToString("0.#####", System.Globalization.CultureInfo.InvariantCulture)}); new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))";
                 await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", System.Text.Json.JsonSerializer.Serialize(new { expression, awaitPromise = true }));
@@ -85,10 +98,13 @@ public sealed partial class MainWindow
             var encoder = new VideoEncoder(format, TestVideoTimeline.Length, renderer.RenderAsync);
             var progress = new Progress<int>(frame =>
             {
+                if (frame % 60 == 0)
+                    App.Trace($"save test video: frame {frame} of {encoder.FrameCount}");
                 progressBar.Value = frame / (double)encoder.FrameCount;
                 progressText.Text = Tr("{0}: {1} of {2}", Tr("Saving video"), frame, encoder.FrameCount);
             });
             await encoder.SaveAsync(path, progress, cancel.Token);
+            App.Trace("save test video: done");
             dialog.Hide();
 
             var seconds = (int)Math.Round(stopwatch.Elapsed.TotalSeconds);
