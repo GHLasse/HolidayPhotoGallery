@@ -686,8 +686,29 @@ public sealed partial class SlideshowPlayer : UserControl
         if (version != _titleVersion || _session is null)
             return;
         TitleCardView.Visibility = Visibility.Visible;
+        FitTitle();
         _titleLeft = TitleTime;
         FadeTitle(1);
+    }
+
+    /// <summary>Sizes the card's title to a fifth to two fifths of the display's width (longer titles wrap at two fifths).</summary>
+    private void FitTitle()
+    {
+        var display = Stage.ActualWidth > 0 ? Stage.ActualWidth : ActualWidth;
+        if (display <= 0)
+            return;
+        const double baseSize = 56;
+        TitleText.FontSize = baseSize;
+        TitleText.MaxWidth = double.PositiveInfinity;
+        TitleText.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        var natural = TitleText.DesiredSize.Width;
+        if (natural <= 0)
+            return;
+        var width = TitleCards.TitleWidth(natural, display);
+        // Shorter than a fifth: bigger letters; longer than two fifths: the base size scaled to the display, wrapped.
+        TitleText.FontSize = natural <= width ? Math.Clamp(baseSize * width / natural, baseSize, 220)
+                                              : Math.Max(baseSize, display / 34);
+        TitleText.MaxWidth = display * TitleCards.TitleMaxShare;
     }
 
     /// <summary>Cuts or fades the card (animations off: just shown or gone, which is a plain change).</summary>
