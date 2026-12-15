@@ -500,8 +500,16 @@ public sealed partial class SlideshowPlayer : UserControl
     private void Root_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         var center = new Vector3((float)e.NewSize.Width / 2, (float)e.NewSize.Height / 2, 0);
-        LayerA.CenterPoint = center;
-        LayerB.CenterPoint = center;
+        try
+        {
+            LayerA.CenterPoint = center;
+            LayerB.CenterPoint = center;
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            // WinUI refuses a CenterPoint while an element's composition visual is in use (a move running while the size changes).
+            App.Trace($"slideshow centre point: {ex.Message}");
+        }
         TableBg.Width = e.NewSize.Width;
         TableBg.Height = e.NewSize.Height;
         // Photos are decoded at the screen's size, not the camera's.
