@@ -33,6 +33,12 @@ public static class MusicChooser
 {
     public const double OccasionShare = 0.25, RegionShare = 0.40, SceneryShare = 0.20, OldPhotoYears = 20;
 
+    /// <summary>A show spanning more than this many days is a long trip: a few photos of an occasion don't make its character.</summary>
+    public const int LongShowDays = 21;
+
+    /// <summary>What share of a long show an occasion needs (it has to be most of what the trip is about).</summary>
+    public const double LongOccasionShare = 0.50;
+
     public static MusicPlan Choose(IReadOnlyList<Slide> slides, IEnumerable<Song> tracks, Func<Song, bool> available,
                                    string? homeCountry = null, int seed = 0, DateTime? today = null)
     {
@@ -40,9 +46,10 @@ public static class MusicChooser
         if (slides.Count == 0 || pool.Count == 0)
             return MusicPlan.None;
         var shares = pool.ToDictionary(t => t, t => Share(slides, t));
+        var needed = RequiredOccasionShare(slides);
 
         // 1. An occasion.
-        var occasion = pool.Where(t => t.Role is { } r && MusicRoles.Occasions.Contains(r) && shares[t] >= OccasionShare)
+        var occasion = pool.Where(t => t.Role is { } r && MusicRoles.Occasions.Contains(r) && shares[t] >= needed)
                            .OrderByDescending(t => shares[t]).ThenBy(t => pool.IndexOf(t)).ToList();
         if (occasion.Count > 0)
             return Plan(occasion, pool, MusicReason.Occasion, seed, shares);
@@ -50,7 +57,7 @@ public static class MusicChooser
         var country = DominantCountry(slides, homeCountry);
 
         // 2. A party, in the region's style when there is a song for it.
-        var party = pool.Where(t => t.Role == MusicRoles.Party && shares[t] >= OccasionShare)
+        var party = pool.Where(t => t.Role == MusicRoles.Party && shares[t] >= needed)
                         .OrderByDescending(t => shares[t]).ThenBy(t => pool.IndexOf(t)).ToList();
         if (party.Count > 0)
         {
@@ -92,6 +99,17 @@ public static class MusicChooser
     /// <summary>A show with one song the user picked: it plays first, the others follow like for an automatic show.</summary>
     public static MusicPlan Picked(Song track, IEnumerable<Song> others, Func<Song, bool> available) =>
         new([track, .. others.Where(t => t != track && !t.Pending && available(t) && t.Role is null or MusicRoles.Fallback)], MusicReason.Picked);
+
+    /// <summary>
+    /// How much of the show an occasion (wedding, party, birthday...) must cover to decide the music: a quarter,
+    /// or half for a long show (more than <see cref="LongShowDays"/> days between its first and last photo), where
+    /// a birthday party on one afternoon says little about the whole trip.
+    /// </summary>
+    public static double RequiredOccasionShare(IReadOnlyList<Slide> slides)
+    {
+        var days = slides.Where(s => s.Taken is not null).Select(s => s.Taken!.Value).ToList();
+        return days.Count > 1 && (days.Max() - days.Min()).TotalDays > LongShowDays ? LongOccasionShare : OccasionShare;
+    }
 
     /// <summary>The share of the slides (0 to 1) that carry any of a song's tags.</summary>
     public static double Share(IReadOnlyList<Slide> slides, Song track)

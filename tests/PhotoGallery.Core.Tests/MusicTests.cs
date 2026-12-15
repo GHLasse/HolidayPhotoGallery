@@ -14,6 +14,7 @@ public sealed class MusicTests
         Track("india", countries: ["IN"]),
         Track("india-party", MusicRoles.Party, ["IN"], ["party", "wedding", "festival"]),
         Track("party", MusicRoles.Party, tags: ["party", "club"]),
+        Track("kids", MusicRoles.Kids, tags: ["birthday", "Geburtstag"]),
         Track("wedding", MusicRoles.Wedding, tags: ["wedding", "Hochzeit"]),
         Track("winter", MusicRoles.Winter, tags: ["snow", "christmas"]),
         Track("remember", MusicRoles.Remembering, tags: ["memorial"]),
@@ -51,6 +52,24 @@ public sealed class MusicTests
     {
         var slides = new[] { S("JP", ["snow"]) }.Concat(Enumerable.Range(0, 9).Select(_ => S("JP"))).ToList();
         Assert.Equal("japan", Choose(slides).First!.Id);
+    }
+
+    [Fact]
+    public void AFewOccasionPhotosDoNotDecideALongTrip()
+    {
+        // A year in Africa: a third of the photos are from a birthday party, but the trip is months long.
+        var start = new DateTime(2025, 1, 1);
+        var slides = Enumerable.Range(0, 30)
+            .Select(i => S("KE", i % 3 == 0 ? ["birthday"] : [], start.AddDays(i * 12))).ToList();
+        var long_ = MusicChooser.Choose(slides, Songs.Append(Track("africa", countries: ["KE"])), t => t.File is not null, "DE", 0, new DateTime(2026, 12, 1));
+        Assert.Equal("africa", long_.First!.Id);
+        Assert.Equal(MusicReason.Region, long_.Reason);
+        // The same share on a weekend is a birthday.
+        var weekend = slides.Select((s, i) => s with { Taken = start.AddHours(i) }).ToList();
+        Assert.Equal("kids", Choose(weekend).First!.Id);
+        // A long trip that really is mostly a wedding still gets the wedding song.
+        var wedding = Enumerable.Range(0, 10).Select(i => S("IN", ["wedding"], start.AddDays(i * 5))).ToList();
+        Assert.Equal("wedding", Choose(wedding).First!.Id);
     }
 
     [Fact]
