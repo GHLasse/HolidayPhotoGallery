@@ -117,7 +117,7 @@ public sealed class VideoEncoder
         var result = new byte[topDown.Length];
         var rows = topDown.Length / stride;
         for (var row = 0; row < rows; row++)
-            Buffer.BlockCopy(topDown, row * stride, result, (rows - 1 - row) * stride, stride);
+            System.Buffer.BlockCopy(topDown, row * stride, result, (rows - 1 - row) * stride, stride);
         return result;
     }
 
