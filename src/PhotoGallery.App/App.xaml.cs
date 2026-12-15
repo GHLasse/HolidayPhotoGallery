@@ -39,6 +39,7 @@ public partial class App : Application
     private static readonly System.Diagnostics.Stopwatch _startup = new();
     private static readonly Lock _logLock = new();
     private static int _exceptionCount;
+    private static int _benignConnectionAborts;
     // Written last when the app ends properly; a log without it belongs to a run that crashed or was killed.
     private const string EndMarker = "app ended";
     private const string StartMarker = "app started";
@@ -114,6 +115,13 @@ public partial class App : Application
     // During startup with the full call stack; later just what was thrown where, and not without end.
     private static void LogException(object? sender, System.Runtime.ExceptionServices.FirstChanceExceptionEventArgs e)
     {
+        if (PhotoGallery.Core.BenignExceptions.IsAbortedConnectionRead(e.Exception))
+        {
+            // .NET's connection pool closing an idle HTTPS connection; handled inside the framework. Noted once, then counted.
+            if (Interlocked.Increment(ref _benignConnectionAborts) == 1)
+                Write("Idle network connection closed by the connection pool (harmless; further ones are not logged).");
+            return;
+        }
         var count = Interlocked.Increment(ref _exceptionCount);
         if (count > 1000)
             return;
