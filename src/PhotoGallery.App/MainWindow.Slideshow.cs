@@ -1,6 +1,7 @@
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using PhotoGallery.App.ViewModels;
+using PhotoGallery.Core.Music;
 using PhotoGallery.Core.Slideshow;
 
 namespace PhotoGallery.App;
@@ -39,7 +40,7 @@ public sealed partial class MainWindow
         }
     }
 
-    private void StartSlideshow(IReadOnlyList<Slide> slides, int startAt = 0, string? titleName = null, string? titleCover = null, bool titleCard = false, bool chronological = true)
+    private void StartSlideshow(IReadOnlyList<Slide> slides, int startAt = 0, string? titleName = null, string? titleCover = null, bool titleCard = false, bool chronological = true, bool fitToMusic = true)
     {
         if (IsSlideshowOn)
             return;
@@ -55,15 +56,20 @@ public sealed partial class MainWindow
             AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
         Native.KeepScreenOn.Set(true);
         var plan = ViewModel.MusicFor(slides);
-        var music = plan.Tracks.Count > 0
-            ? new SlideshowMusic(plan, ViewModel.MusicSource, ViewModel.SlideshowMusicVolume, s_animations, ViewModel.MusicBeats)
-            : null;
         // The opening card: for an album, a folder or the photos listed (not for a Discover shelf).
-        var card = ViewModel.SlideshowTitleCard && (titleCard || titleName is not null || titleCover is not null)
-            ? TitleCards.Build(slides, titleName, titleCover, plan.Tracks.Count > 0 ? plan.Tracks[0] : null)
+        var wantsCard = ViewModel.SlideshowTitleCard && (titleCard || titleName is not null || titleCover is not null);
+        // The show ends with the song: songs are taken until they last as long as the photos want (not endless shows, not from the middle).
+        var fit = fitToMusic && startAt == 0 && ViewModel.SlideshowEndWithMusic && plan.Tracks.Count > 0
+            ? MusicFit.Fit(slides, plan, plan.Reason == MusicReason.Picked, wantsCard && !slides[0].IsVideo)
             : null;
+        if (fit is { HasMusic: true })
+            plan = new MusicPlan(fit.Songs, plan.Reason);
+        var music = plan.Tracks.Count > 0
+            ? new SlideshowMusic(plan, ViewModel.MusicSource, ViewModel.SlideshowMusicVolume, s_animations, ViewModel.MusicBeats) { PlayOnce = fit is { HasMusic: true } }
+            : null;
+        var card = wantsCard ? TitleCards.Build(slides, titleName, titleCover, plan.Tracks.Count > 0 ? plan.Tracks[0] : null) : null;
         SlideshowLayer.TripPath = (a, b) => ViewModel.TripPathAsync(a.Taken, b.Taken);
-        SlideshowLayer.Play(slides, ViewModel.SlideshowPhotoTime, s_animations, startAt, ViewModel.SlideshowLightTable, music, card, ViewModel.SlideshowMoves, chronological);
+        SlideshowLayer.Play(slides, ViewModel.SlideshowPhotoTime, s_animations, startAt, ViewModel.SlideshowLightTable, music, card, ViewModel.SlideshowMoves, chronological, fit is { HasMusic: true } ? fit.SongSeconds : null);
         if (ViewModel.SlideshowLightTable && s_animations)
         {
             _ = LoadPersonLinksAsync(slides);

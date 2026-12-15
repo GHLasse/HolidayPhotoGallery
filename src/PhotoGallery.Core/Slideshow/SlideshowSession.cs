@@ -36,6 +36,9 @@ public sealed class SlideshowSession
     /// <summary>The slide changes this much before the beat, so the new photo is up when the beat sounds.</summary>
     public const double BeatLead = 0.04;
 
+    private readonly TimeSpan _plainTime;
+    private TimeSpan? _budget;
+    private TimeSpan _real, _slideTime;
     private TimeSpan _shown;
     private bool _videoFailed;
     private double? _dueAt; // song time (seconds) the photo on show is to change at, when it follows the beat
@@ -46,7 +49,7 @@ public sealed class SlideshowSession
         if (slides.Count == 0)
             throw new ArgumentException("A slideshow needs at least one slide.", nameof(slides));
         Slides = slides;
-        PhotoTime = PhotoTimeOf((int)Math.Round(photoTime.TotalSeconds));
+        _plainTime = PhotoTimeOf((int)Math.Round(photoTime.TotalSeconds));
         Index = Math.Clamp(startAt, 0, slides.Count - 1);
     }
 
@@ -55,7 +58,23 @@ public sealed class SlideshowSession
 
     public IReadOnlyList<Slide> Slides { get; }
 
-    public TimeSpan PhotoTime { get; }
+    /// <summary>How long the photo on show stays: the time per photo, or in a show that ends with its music the time its turn gets.</summary>
+    public TimeSpan PhotoTime => _budget is null ? _plainTime : _slideTime;
+
+    /// <summary>Whether the show is spread over a time (the music's) instead of a fixed time per photo.</summary>
+    public bool IsFitted => _budget is not null;
+
+    /// <summary>
+    /// Spreads the show over <paramref name="budget"/> (the music's length less any title card): each photo gets what is
+    /// left divided by the photos still to come (<see cref="MusicFit.PhotoSeconds"/>), so the show ends with the music
+    /// however long loading, holds and skips took. Videos are cut to <see cref="MusicFit.MaxVideo"/> seconds.
+    /// </summary>
+    public void FitTo(TimeSpan budget)
+    {
+        _budget = budget;
+        _real = TimeSpan.Zero;
+        Refit();
+    }
 
     public int Index { get; private set; }
 
@@ -81,8 +100,17 @@ public sealed class SlideshowSession
     /// <summary>Time passed while the slide was on show (e.g. since the last tick).</summary>
     public SlideStep Tick(TimeSpan elapsed)
     {
-        if (IsFinished || IsPaused || WaitsForVideo || elapsed <= TimeSpan.Zero)
+        if (IsFinished || IsPaused || elapsed <= TimeSpan.Zero)
             return SlideStep.Stay;
+        if (_budget is not null)
+            _real += elapsed;
+        if (WaitsForVideo)
+        {
+            if (_budget is null)
+                return SlideStep.Stay;
+            _shown += elapsed; // in a show that ends with its music a long video is cut
+            return _shown >= TimeSpan.FromSeconds(MusicFit.MaxVideo) ? MoveTo(Index + 1) : SlideStep.Stay;
+        }
         _shown += elapsed;
         if (Beats is { Grid: { } grid, Position: { } position } clock)
             return OnBeat(clock, grid, position.TotalSeconds);
@@ -153,6 +181,23 @@ public sealed class SlideshowSession
         _shown = TimeSpan.Zero;
         _dueAt = null;
         _videoFailed = false;
+        Refit();
         return SlideStep.Moved;
+    }
+
+    /// <summary>Works out the time of the slide now on show from what is left of the budget.</summary>
+    private void Refit()
+    {
+        if (_budget is not { } budget)
+            return;
+        int photos = 0, videos = 0;
+        for (var i = Index; i < Slides.Count; i++)
+        {
+            if (!Slides[i].IsVideo)
+                photos++;
+            else if (i > Index)
+                videos++;
+        }
+        _slideTime = TimeSpan.FromSeconds(MusicFit.PhotoSeconds((budget - _real).TotalSeconds, Math.Max(photos, 1), videos));
     }
 }

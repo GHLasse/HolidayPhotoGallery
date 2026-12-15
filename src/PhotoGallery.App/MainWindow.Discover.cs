@@ -103,7 +103,7 @@ public sealed partial class MainWindow
             return;
         }
         var slides = ViewModel.SlidesOf(EndlessShow.Order(photos, Random.Shared));
-        StartSlideshow(slides, chronological: false);
+        StartSlideshow(slides, chronological: false, fitToMusic: false); // endless: a fixed time per photo
     }
 
     private UIElement EmptyDiscoverCard(int min) => new Border

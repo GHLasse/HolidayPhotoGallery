@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using PhotoGallery.App.Imaging;
+using PhotoGallery.Core.Music;
 using PhotoGallery.Core.Slideshow;
 using Windows.Media.Core;
 using Windows.Media.Playback;
@@ -96,12 +97,15 @@ public sealed partial class SlideshowPlayer : UserControl
     /// <paramref name="animations"/> is Windows' "Animation effects": off, slides change without fading.
     /// </summary>
     public void Play(IReadOnlyList<Slide> slides, TimeSpan photoTime, bool animations, int startAt = 0, bool ambient = false,
-                     SlideshowMusic? music = null, TitleCard? card = null, AmbientOptions? options = null, bool chronological = true)
+                     SlideshowMusic? music = null, TitleCard? card = null, AmbientOptions? options = null, bool chronological = true, double? musicSeconds = null)
     {
         if (slides.Count == 0)
             return;
         StopEverything();
         _session = new SlideshowSession(slides, photoTime, startAt);
+        var titleShown = card is not null && startAt == 0 && !slides[0].IsVideo;
+        if (musicSeconds is > 0) // the show ends with the song: the title card's time is part of it
+            _session.FitTo(TimeSpan.FromSeconds(Math.Max(musicSeconds.Value - (titleShown ? MusicFit.TitleSeconds : 0), MusicFit.MinPhoto)));
         _animations = animations;
         StartAmbient(ambient, animations, slides, options ?? AmbientOptions.Default, chronological);
         StartMusic(music, slides[Math.Clamp(startAt, 0, slides.Count - 1)].IsVideo);
@@ -109,7 +113,7 @@ public sealed partial class SlideshowPlayer : UserControl
         UpdatePauseButton();
         Visibility = Visibility.Visible;
         Focus(FocusState.Programmatic);
-        App.Trace($"slideshow: {slides.Count} slides, {_session.PhotoTime.TotalSeconds:0} s each");
+        App.Trace($"slideshow: {slides.Count} slides, {_session.PhotoTime.TotalSeconds:0.0} s each{(_session.IsFitted ? " (fitted to the music)" : "")}");
         _clock.Restart();
         _lastTick = TimeSpan.Zero;
         _ticker.Start();
@@ -682,7 +686,7 @@ public sealed partial class SlideshowPlayer : UserControl
 
     // ---- Title card ----
 
-    private static readonly TimeSpan TitleTime = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan TitleTime = TimeSpan.FromSeconds(MusicFit.TitleSeconds);
     private TimeSpan _titleLeft;
     private int _titleVersion;
 

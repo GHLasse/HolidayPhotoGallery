@@ -94,6 +94,8 @@ public sealed partial class MainViewModel
 
     public bool SlideshowMusic => _settings.SlideshowMusic;
 
+    public bool SlideshowEndWithMusic => _settings.SlideshowEndWithMusic;
+
     public int SlideshowMusicVolume => Math.Clamp(_settings.SlideshowMusicVolume, 0, 100);
 
     public string? SlideshowMusicTrack => _settings.SlideshowMusicTrack;
@@ -102,11 +104,13 @@ public sealed partial class MainViewModel
     public IReadOnlyList<Song> PlayableSongs =>
         MusicSource.Tracks.Where(t => !t.Pending && MusicSource.PathOf(t) is not null).ToList();
 
-    public void SaveSlideshowMusic(bool on, int volume, string? trackId)
+    public void SaveSlideshowMusic(bool on, int volume, string? trackId, bool endWithMusic)
     {
-        if (on == _settings.SlideshowMusic && volume == _settings.SlideshowMusicVolume && trackId == _settings.SlideshowMusicTrack)
+        if (on == _settings.SlideshowMusic && volume == _settings.SlideshowMusicVolume && trackId == _settings.SlideshowMusicTrack &&
+            endWithMusic == _settings.SlideshowEndWithMusic)
             return;
         _settings.SlideshowMusic = on;
+        _settings.SlideshowEndWithMusic = endWithMusic;
         _settings.SlideshowMusicVolume = volume;
         _settings.SlideshowMusicTrack = trackId;
         _settings.Save(SettingsPath);
