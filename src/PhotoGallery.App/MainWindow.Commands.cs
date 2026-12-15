@@ -99,7 +99,7 @@ public sealed partial class MainWindow
             new() { Label = Tr("Preview plane animation"), Also = Tr("travel flight globe map animation"), Glyph = "\uE709", Group = CommandGroup.Look, InViewer = false,
                     Tip = Tr("Fly a plane around the globe from Amsterdam to Shanghai (a first test of the travel animations)"), Run = PreviewTravelAnimation },
             new() { Label = Tr("Save test video"), Also = Tr("slideshow video export mp4 encoder"), Glyph = "\uE714", Group = CommandGroup.Look, InViewer = false,
-                    Tip = Tr("Make a 20 second test video (a fade, a light table and the plane flight) to try out saving slideshows as video"), Run = SaveTestVideo },
+                    Tip = Tr("Make a 20 second test video (a fade, a light table and the plane flight) to try out saving slideshows as video"), Run = () => SaveTestVideo(true) },
             new() { Label = Tr("Save test video without the globe"), Also = Tr("slideshow video export mp4 encoder"), Glyph = "\uE714", Group = CommandGroup.Look, InViewer = false,
                     Tip = Tr("Make the 20 second test video with a colour fade and a light table only, to find out what stops the plane flight from being saved"), Run = () => SaveTestVideo(false) },
             new() { Label = Tr("Find similar photos"), Also = Tr("alike look-alikes same"), Glyph = AppIcons.FindSimilar, Group = CommandGroup.Look, Enabled = One, Gated = true,
