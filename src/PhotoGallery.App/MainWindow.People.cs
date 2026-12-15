@@ -294,12 +294,37 @@ public sealed partial class MainWindow
             {
                 FocusPhoto();
                 _typingFaces.Remove(face.Id);
-                await ViewModel.NameFacesAsync((FoundFace[])[face], name);
+                // Nobody is on a photo twice unless the user says so (a mirror shows the same person again).
+                var onOther = (await ViewModel.GetFacesAsync(face.Path))
+                    .Any(f => f.Id != face.Id && string.Equals(f.Person, name.Trim(), StringComparison.CurrentCultureIgnoreCase));
+                var again = onOther && await AskSecondFaceAsync(name.Trim());
+                if (onOther && !again)
+                    return;
+                await ViewModel.NameFacesAsync((FoundFace[])[face], name, again);
             }, likely);
             content = nameBox;
             action = HideFaceButton(face);
         }
         return Row(FacePicture(face.Thumbnail, FaceSize), content, action);
+    }
+
+    /// <summary>Asks whether a person already named on another face of this photo is on it a second time.</summary>
+    private async Task<bool> AskSecondFaceAsync(string name)
+    {
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot,
+            Title = Tr("{0} is already on this photo", name),
+            Content = new TextBlock
+            {
+                Text = Tr("{0} is named on another face of this photo. Is {0} on it twice, for example in a mirror?", name),
+                TextWrapping = TextWrapping.Wrap,
+            },
+            PrimaryButtonText = Tr("Yes, twice"),
+            CloseButtonText = Tr("Cancel"),
+            DefaultButton = ContentDialogButton.Close,
+        };
+        return await dialog.ShowThemedAsync() == ContentDialogResult.Primary;
     }
 
     /// <summary>Hides the face with one click; its menu hides the faces that look like it too.</summary>

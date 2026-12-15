@@ -405,4 +405,34 @@ public sealed class FaceIndexTests : IAsyncLifetime
         PersonTag[] twice = [new("Oma", face), new("Oma", new FaceBox(0.2, 0.6, 0.1, 0.1)), new("Opa", new FaceBox(0.7, 0.3, 0.1, 0.12))];
         Assert.Equal(["Opa"], FaceLinks.Unname(twice, face).Select(p => p.Name));
     }
+
+    [Fact]
+    public void A_person_can_be_named_on_a_second_face_when_asked_for()
+    {
+        // Lasse, 2026-12-15: the same person seen again in a mirror.
+        var first = new FaceBox(0.1, 0.1, 0.1, 0.12);
+        var mirror = new FaceBox(0.7, 0.2, 0.1, 0.12);
+        PersonTag[] people = [new("Oma", first), new("Opa", new FaceBox(0.4, 0.5, 0.1, 0.1))];
+
+        // By default the other tag goes (nobody is on a photo twice).
+        Assert.Equal(["Opa", "Oma"], FaceLinks.Name(people, mirror, "Oma").Select(p => p.Name));
+        Assert.Equal([first], FaceLinks.Name(people, mirror, "Oma", allowSecondFace: true).Where(p => p.Name == "Oma" && p.Box == first).Select(p => p.Box));
+        var twice = FaceLinks.Name(people, mirror, "Oma", allowSecondFace: true);
+        Assert.Equal(2, twice.Count(p => p.Name == "Oma"));
+
+        // A whole-photo tag of her is still replaced by the face.
+        PersonTag[] wholePhoto = [new("Oma", new FaceBox(0, 0, 1, 1))];
+        Assert.Single(FaceLinks.Name(wholePhoto, mirror, "Oma", allowSecondFace: true));
+
+        // Taking the name off the mirror face leaves the first one.
+        Assert.Equal(["Opa", "Oma"], FaceLinks.Unname(twice, mirror, onlyThisFace: true).Select(p => p.Name).OrderByDescending(n => n));
+    }
+
+    [Fact]
+    public void Suggestions_still_leave_out_people_on_other_faces()
+    {
+        var matcher = new FaceMatcher([("Oma", Vector(1, 0, 0))]);
+        var hints = new SuggestionHints([], ["Oma"], new Dictionary<string, double>());
+        Assert.Null(matcher.Suggest(Vector(1, 0, 0), null, hints));
+    }
 }
