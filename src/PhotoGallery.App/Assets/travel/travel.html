@@ -315,11 +315,9 @@ function render(time) {
   sun.position.copy(up.clone().multiplyScalar(0.9).add(right.clone().multiplyScalar(0.35)).sub(fwd.clone().multiplyScalar(0.2)).add(pos));
   sun.target.position.copy(pos);
 
-  // Arc grows with the plane; beads appear as it passes them; pins pulse gently.
-  const total = arcMesh.geometry.index.count;
-  arcMesh.geometry.setDrawRange(0, Math.floor(u * total / 3) * 3);
-  arcMesh.visible = u > 0.002;
-  beads.forEach(b => { b.visible = b.userData.u <= u - 0.004; });
+  // No trail behind the plane (Lasse 2026-12-15): only the dots of the way still ahead are shown, so the plane itself stands out.
+  arcMesh.visible = false;
+  beads.forEach(b => { b.visible = b.userData.u > u + 0.01; });
   pins.forEach(p => { const k = p.userData.kind; const s = k === "from" ? 1 : smooth(0.8, 0.95, raw); p.visible = s > 0.01; p.scale.setScalar(Math.max(0.001, s)); });
 
   // Camera: on the ground it looks at the city from a nearer, tilted view; in flight it pulls back and follows the
@@ -370,11 +368,23 @@ function addCityLabels() {
 
 // ---- Time: live playback, scrubbing, frame stepping ------------------------------------------------------------
 let playing = false, startedAt = 0, startedT = 0, ended = false;
+// Frame statistics of a slideshow move (sent to the app's log): long gaps between frames look like flicker.
+let lastNow = 0, stats = null;
+function statsText() {
+  const s = stats; stats = null; lastNow = 0;
+  return s ? `frames ${s.n}, longest gap ${s.max.toFixed(0)} ms at t=${s.at.toFixed(2)}, gaps over 40 ms: ${s.slow}, slowest draw ${s.rmax.toFixed(0)} ms at t=${s.rat.toFixed(2)}, start to first frame ${s.first.toFixed(0)} ms` : "";
+}
 function tick(now) {
   if (playing) {
-    const next = startedT + (now - startedAt) / 1000 / leg.seconds;
-    if (next >= 1) { render(1); playing = false; ended = true; syncPlay(); send({ type: SLIDE ? "settled" : "ended" }); }
+    if (SLIDE) {
+      if (!stats) stats = { n: 0, max: 0, at: 0, slow: 0, rmax: 0, rat: 0, first: performance.now() - startedAt };
+      if (lastNow) { const g = now - lastNow; stats.n++; if (g > stats.max) { stats.max = g; stats.at = t; } if (g > 40) stats.slow++; }
+      lastNow = now;
+    }
+    const next = startedT + (now - startedAt) / 1000 / leg.seconds, r0 = performance.now();
+    if (next >= 1) { render(1); playing = false; ended = true; syncPlay(); if (SLIDE) send({ type: "stats", text: statsText() }); send({ type: SLIDE ? "settled" : "ended" }); }
     else render(next);
+    if (SLIDE && stats) { const r = performance.now() - r0; if (r > stats.rmax) { stats.rmax = r; stats.rat = t; } }
     if (!SLIDE) send({ type: "time", t });
   }
   requestAnimationFrame(tick);
@@ -432,7 +442,7 @@ function applyTheme(th) {
   redrawSpace();
 }
 function loadPhoto(url) {
-  return new Promise((res, rej) => { const i = new Image(); i.onload = () => res({ url, w: i.naturalWidth, h: i.naturalHeight }); i.onerror = () => rej(new Error("photo " + url)); i.src = url; });
+  return new Promise((res, rej) => { const i = new Image(); i.onload = () => (i.decode ? i.decode().catch(() => {}) : Promise.resolve()).then(() => res({ url, w: i.naturalWidth, h: i.naturalHeight })); i.onerror = () => rej(new Error("photo " + url)); i.src = url; });
 }
 function placeSnap(el, p, W, H, cx, cy, scale, border, opacity, tip) {
   const f = fitBox(p, W, H), b = BORDER * Math.min(f.w, f.h) * border;
@@ -468,7 +478,7 @@ function slideRender(time) {
     let cx = lerp(pinB.x, tx1, r1), cy = lerp(pinB.y, ty1, r1), s = lerp(s1 * 0.04, s1, r1);
     cx = lerp(cx, W / 2, r2); cy = lerp(cy, H / 2, r2); s = lerp(s, 1, r2);
     placeSnap(document.getElementById("snapB"), photos.b, W, H, cx, cy, s, r1 * (1 - r2), smooth(0.8, 0.83, time), smooth(0.7, 1, r1) * (1 - r2));
-  } else document.getElementById("snapB").style.display = "none";
+  } else placeSnap(document.getElementById("snapB"), photos.b, W, H, W / 2, H / 2, 1, 0, 0.004, 0);   // painted unseen from the start, so the arriving photo is decoded and ready
   // The curtain: black around the full screen photos, lifted while the globe is on show.
   cur.style.opacity = time < 0.5 ? 1 - smooth(0, 0.07, time) : smooth(0.94, 1, time);
 }

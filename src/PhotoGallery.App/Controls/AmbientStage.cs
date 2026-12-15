@@ -104,6 +104,9 @@ internal sealed class AmbientStage(WebView2 web, string assetFolder = "ambient",
                 case "ready":
                     _ready?.TrySetResult(true);
                     break;
+                case "stats":
+                    App.Trace("ambient frames: " + (doc.RootElement.TryGetProperty("text", out var x) ? x.GetString() : ""));
+                    break;
                 case "settled":
                     _done?.TrySetResult(true);
                     break;
