@@ -79,7 +79,20 @@ public sealed partial class MainWindow
             App.Trace($"save test video: start, globe {withGlobe}");
             var device = CanvasDevice.GetSharedDevice();
 
-            async Task<CanvasBitmap?> GlobeFrame(double t)
+            // The encoder asks for frames on its own thread, but a WebView2 may only be used on the UI thread.
+            Task<CanvasBitmap?> GlobeFrame(double t)
+            {
+                var done = new TaskCompletionSource<CanvasBitmap?>();
+                if (!DispatcherQueue.TryEnqueue(async () =>
+                    {
+                        try { done.SetResult(await GlobeFrameOnUiThread(t)); }
+                        catch (Exception ex) { done.SetException(ex); }
+                    }))
+                    done.SetException(new InvalidOperationException("The window is closing."));
+                return done.Task;
+            }
+
+            async Task<CanvasBitmap?> GlobeFrameOnUiThread(double t)
             {
                 if (core is null)
                     return null;
