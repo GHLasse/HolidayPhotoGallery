@@ -44,6 +44,9 @@ public sealed class SlideshowMusic : IDisposable
     /// <summary>The song playing now.</summary>
     public Song? Current => _index >= 0 && _index < _plan.Tracks.Count ? _plan.Tracks[_index] : null;
 
+    /// <summary>Stops after the last song instead of starting the first again (a show that ends with its music).</summary>
+    public bool PlayOnce { get; init; }
+
     public bool IsMuted => _muted;
 
     public event Action? MutedChanged;
@@ -86,6 +89,8 @@ public sealed class SlideshowMusic : IDisposable
 
     private void PlayNext()
     {
+        if (PlayOnce && _index >= 0 && _index + 1 >= _plan.Tracks.Count)
+            return;
         for (var tries = 0; tries < _plan.Tracks.Count; tries++)
         {
             _index = (_index + 1) % _plan.Tracks.Count;
