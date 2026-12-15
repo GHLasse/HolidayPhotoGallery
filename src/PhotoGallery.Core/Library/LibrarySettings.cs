@@ -108,6 +108,9 @@ public sealed class LibrarySettings
     /// <summary>Slideshows play music (built-in songs chosen from the photos' places and tags).</summary>
     public bool SlideshowMusic { get; set; } = true;
 
+    /// <summary>A slideshow with music ends with the music: each photo gets 2-5 seconds, whatever the "time per photo" says. Off: the same time for every photo.</summary>
+    public bool SlideshowEndWithMusic { get; set; } = true;
+
     /// <summary>The music's volume, 0 to 100.</summary>
     public int SlideshowMusicVolume { get; set; } = 50;
 

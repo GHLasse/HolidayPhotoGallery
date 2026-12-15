@@ -2257,6 +2257,7 @@ public sealed partial class MainWindow : Window
         animationOptions.Opacity = slideLightTable.IsOn ? 1 : 0.5;
         // Slideshow music: on or off, how loud, and one song or chosen from the photos.
         var slideMusic = new ToggleSwitch { Header = Tr("Music"), OnContent = Tr("On"), OffContent = Tr("Off"), IsOn = ViewModel.SlideshowMusic };
+        var endWithMusic = new ToggleSwitch { Header = Tr("Show ends with the song"), OnContent = Tr("On"), OffContent = Tr("Off"), IsOn = ViewModel.SlideshowEndWithMusic };
         var musicVolume = new Slider { Header = Tr("Music volume"), Minimum = 10, Maximum = 100, StepFrequency = 5, MinWidth = 320, Value = Math.Clamp(ViewModel.SlideshowMusicVolume, 10, 100) };
         var musicSongs = ViewModel.PlayableSongs;
         var musicSong = new ComboBox { Header = Tr("Song"), MinWidth = 320 };
@@ -2302,6 +2303,7 @@ public sealed partial class MainWindow : Window
                 new TextBlock { Text = Tr("Music"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], Margin = new Thickness(0, 8, 0, 0) },
                 slideMusic,
                 musicSong,
+                endWithMusic,
                 musicVolume,
                 new TextBlock
                 {
@@ -2700,7 +2702,7 @@ public sealed partial class MainWindow : Window
         ViewModel.SaveAutoAdvance(autoAdvance.IsOn);
         ViewModel.SaveSlideshow(MainViewModel.SlideshowSecondChoices[Math.Max(0, slideSeconds.SelectedIndex)], Math.Max(0, slideRating.SelectedIndex), slideLightTable.IsOn,
             moveBoxes.Where(m => m.Value.IsChecked != true).Select(m => m.Key).ToList(), Math.Max(0, slideGap.SelectedIndex), titleCardBox.IsChecked == true, slideBetween.SelectedIndex == 1);
-        ViewModel.SaveSlideshowMusic(slideMusic.IsOn, (int)musicVolume.Value, musicSong.SelectedIndex > 0 && musicSong.SelectedIndex <= musicSongs.Count ? musicSongs[musicSong.SelectedIndex - 1].Id : null);
+        ViewModel.SaveSlideshowMusic(slideMusic.IsOn, (int)musicVolume.Value, musicSong.SelectedIndex > 0 && musicSong.SelectedIndex <= musicSongs.Count ? musicSongs[musicSong.SelectedIndex - 1].Id : null, endWithMusic.IsOn);
         ViewModel.SaveDiscoverMinRating(Math.Max(0, discoverRating.SelectedIndex) + 1);
         ViewModel.SaveDiscoverPlayCount(SlideSampler.CountChoices[Math.Max(0, discoverCount.SelectedIndex)]);
         if (_workspace == Workspace.Discover)
