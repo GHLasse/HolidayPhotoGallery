@@ -102,6 +102,9 @@ public sealed class LibrarySettings
     /// <summary>A slideshow of an album or a folder opens with a title card.</summary>
     public bool SlideshowTitleCard { get; set; } = true;
 
+    /// <summary>Between photos without a special move: false = the next photo replaces the one before at once (default), true = a fade.</summary>
+    public bool SlideshowFadeBetween { get; set; }
+
     /// <summary>Slideshows play music (built-in songs chosen from the photos' places and tags).</summary>
     public bool SlideshowMusic { get; set; } = true;
 

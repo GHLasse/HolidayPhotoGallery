@@ -16,6 +16,7 @@ namespace PhotoGallery.App.Controls;
 public sealed partial class SlideshowPlayer
 {
     private AmbientPlanner? _planner;
+    private AmbientOptions _options = AmbientOptions.Default;
     private AmbientStage? _stage, _travelStage, _tripStage;
     private static LandMask? s_land;
     private static bool s_landTried;
@@ -27,6 +28,7 @@ public sealed partial class SlideshowPlayer
 
     private void StartAmbient(bool ambient, bool animations, IReadOnlyList<Slide> slides, AmbientOptions options)
     {
+        _options = options;
         _planner = ambient ? new AmbientPlanner(LoadLand(), options: options) : null;
         _prev = null;
         if (!ambient || !animations)
@@ -76,7 +78,7 @@ public sealed partial class SlideshowPlayer
     private ISlideTransition ChooseTransition(SlideshowSession session)
     {
         if (_planner is null || _prev is not { } from)
-            return SlideTransitions.Between(_animations);
+            return _options.Plain(_animations);
         var transition = _planner.Choose(from, session.Current, session.Index > _prevIndex, _animations, NeighboursOf(session));
         App.Trace($"ambient choice: {transition.Key} (taken {from.Taken:yyyy-MM-dd HH:mm} -> {session.Current.Taken:yyyy-MM-dd HH:mm})");
         session.Hold(AmbientPlanner.ExtraHold(transition, session.PhotoTime));

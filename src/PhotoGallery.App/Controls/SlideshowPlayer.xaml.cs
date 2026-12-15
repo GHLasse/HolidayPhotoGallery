@@ -146,7 +146,7 @@ public sealed partial class SlideshowPlayer : UserControl
             case SlideStep.Moved:
                 UpdateCount();
                 _music?.SetDucked(_session?.Current.IsVideo ?? false);
-                _ = ShowCurrentAsync(_session is { } moved ? ChooseTransition(moved) : SlideTransitions.Between(_animations));
+                _ = ShowCurrentAsync(_session is { } moved ? ChooseTransition(moved) : _options.Plain(_animations));
                 break;
             case SlideStep.Finished:
                 _ = CloseAsync();

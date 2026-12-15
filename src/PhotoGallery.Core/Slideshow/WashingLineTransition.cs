@@ -63,6 +63,13 @@ public sealed class WashingLineTransition : ISlideTransition
 
     public IReadOnlyList<Slide> Prints { get; }
 
+    /// <summary>Whether the prints are labelled with the local time (14:35) instead of the date: a move within one day, not a date switch.</summary>
+    public bool ShowTimes { get; init; }
+
+    /// <summary>The label under a print: the local time of day for <see cref="ShowTimes"/>, else the date.</summary>
+    public string LabelOf(DateTime taken, System.Globalization.CultureInfo culture) =>
+        ShowTimes ? taken.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture) : taken.ToString("ddd d MMM", culture);
+
     public int From { get; }
 
     public int To { get; }

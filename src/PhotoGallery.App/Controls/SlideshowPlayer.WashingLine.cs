@@ -244,7 +244,7 @@ public sealed partial class SlideshowPlayer
             {
                 var date = new TextBlock
                 {
-                    Text = taken.ToString("ddd d MMM", culture),
+                    Text = line.LabelOf(taken, culture),
                     Width = 2 * half,
                     TextAlignment = TextAlignment.Center,
                     FontFamily = new FontFamily("Ink Free, Segoe Print, Segoe UI"),

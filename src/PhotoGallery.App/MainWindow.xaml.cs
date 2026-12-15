@@ -2220,6 +2220,10 @@ public sealed partial class MainWindow : Window
         for (var minStars = 2; minStars <= 5; minStars++)
             slideRating.Items.Add(minStars == 5 ? Tr("5 stars only") : Tr("{0} stars or more", minStars));
         slideRating.SelectedIndex = ViewModel.SlideshowMinRating;
+        var slideBetween = new ComboBox { Header = Tr("Between photos"), MinWidth = 320 };
+        slideBetween.Items.Add(Tr("Instant"));
+        slideBetween.Items.Add(Tr("Fade"));
+        slideBetween.SelectedIndex = ViewModel.SlideshowFadeBetween ? 1 : 0;
         var slideLightTable = new ToggleSwitch
         {
             Header = Tr("Special animations"),
@@ -2279,6 +2283,7 @@ public sealed partial class MainWindow : Window
                 new TextBlock { Text = Tr("Photos"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] },
                 slideSeconds,
                 slideRating,
+                slideBetween,
                 new TextBlock
                 {
                     Text = Tr("Videos play to their end. Rejected photos are never shown, and similar shots only once."),
@@ -2694,7 +2699,7 @@ public sealed partial class MainWindow : Window
             ViewModel.SaveDefaultSort(defaultSort.SelectedIndex);
         ViewModel.SaveAutoAdvance(autoAdvance.IsOn);
         ViewModel.SaveSlideshow(MainViewModel.SlideshowSecondChoices[Math.Max(0, slideSeconds.SelectedIndex)], Math.Max(0, slideRating.SelectedIndex), slideLightTable.IsOn,
-            moveBoxes.Where(m => m.Value.IsChecked != true).Select(m => m.Key).ToList(), Math.Max(0, slideGap.SelectedIndex), titleCardBox.IsChecked == true);
+            moveBoxes.Where(m => m.Value.IsChecked != true).Select(m => m.Key).ToList(), Math.Max(0, slideGap.SelectedIndex), titleCardBox.IsChecked == true, slideBetween.SelectedIndex == 1);
         ViewModel.SaveSlideshowMusic(slideMusic.IsOn, (int)musicVolume.Value, musicSong.SelectedIndex > 0 && musicSong.SelectedIndex <= musicSongs.Count ? musicSongs[musicSong.SelectedIndex - 1].Id : null);
         ViewModel.SaveDiscoverMinRating(Math.Max(0, discoverRating.SelectedIndex) + 1);
         ViewModel.SaveDiscoverPlayCount(SlideSampler.CountChoices[Math.Max(0, discoverCount.SelectedIndex)]);

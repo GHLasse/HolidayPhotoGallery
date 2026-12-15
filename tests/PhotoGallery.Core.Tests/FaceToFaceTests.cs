@@ -134,7 +134,7 @@ public sealed class FaceToFaceTests
         var a = new Slide("c1.jpg", false, new DateTime(2024, 7, 1, 10, 0, 0));
         var b = new Slide("c2.jpg", false, new DateTime(2024, 7, 1, 11, 0, 0));
         for (var i = 0; i < moves; i++)
-            Assert.Equal("fade", planner.Choose(a, b, true, true).Key);
+            Assert.Equal("cut", planner.Choose(a, b, true, true).Key);
     }
 
     private sealed class Picks(params int[] values) : Random
@@ -155,7 +155,7 @@ public sealed class FaceToFaceTests
         var planner = new AmbientPlanner(random: new Picks(2), links: Links(("Mia", "Tom"), ("Tom", "Ann")));
         // Mia -> Tom are linked; Mia -> Ann are not.
         Calm(planner, 2);
-        Assert.Equal("fade", planner.Choose(mia, ann, true, true, around).Key);
+        Assert.Equal("cut", planner.Choose(mia, ann, true, true, around).Key);
         var primed = new AmbientPlanner(random: new Picks(2), links: Links(("Mia", "Tom"), ("Tom", "Ann")));
         Calm(primed, 2);
         var move = Assert.IsType<FaceToFaceTransition>(primed.Choose(mia, tom, true, true, around));
@@ -166,19 +166,19 @@ public sealed class FaceToFaceTests
         Assert.Contains((1, 2), move.Links);
         // Not before the shortest gap (three photos) has passed, then a dissolve until the next one.
         var again = new AmbientPlanner(random: new Picks(2), links: Links(("Mia", "Tom")));
-        Assert.Equal("fade", again.Choose(mia, tom, true, true, around).Key);
+        Assert.Equal("cut", again.Choose(mia, tom, true, true, around).Key);
         Calm(again, 1);
         Assert.Equal("face-to-face", again.Choose(mia, tom, true, true, around).Key);
-        Assert.Equal("fade", again.Choose(mia, tom, true, true, around).Key);
+        Assert.Equal("cut", again.Choose(mia, tom, true, true, around).Key);
         // The same person twice or a step back never.
         var same = new AmbientPlanner(random: new Picks(2), links: Links(("Mia", "Tom")));
         Calm(same, 2);
-        Assert.Equal("fade", same.Choose(mia, Photo("e", Face("Mia")), true, true, around).Key);
-        Assert.Equal("fade", same.Choose(mia, tom, false, true, around).Key);
+        Assert.Equal("cut", same.Choose(mia, Photo("e", Face("Mia")), true, true, around).Key);
+        Assert.Equal("cut", same.Choose(mia, tom, false, true, around).Key);
         // Switched off in Settings: no face to face.
         var off = new AmbientPlanner(random: new Picks(2), links: Links(("Mia", "Tom")), options: new AmbientOptions([AmbientOptions.FaceToFace]));
         Calm(off, 2);
-        Assert.Equal("fade", off.Choose(mia, tom, true, true, around).Key);
+        Assert.Equal("cut", off.Choose(mia, tom, true, true, around).Key);
     }
 
     [Fact]
@@ -188,7 +188,7 @@ public sealed class FaceToFaceTests
         var tom = Photo("b", Face("Tom"));
         var without = new AmbientPlanner(random: new Picks(2));
         Calm(without, 2);
-        Assert.Equal("fade", without.Choose(mia, tom, true, true).Key);
+        Assert.Equal("cut", without.Choose(mia, tom, true, true).Key);
         var planner = new AmbientPlanner(random: new Picks(2)) { Links = Links(("Mia", "Tom")) };
         Calm(planner, 2);
         Assert.Equal("face-to-face", planner.Choose(mia, tom, true, true).Key);
