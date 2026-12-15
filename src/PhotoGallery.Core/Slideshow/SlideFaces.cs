@@ -24,15 +24,28 @@ public static class SlideFaces
             if (string.IsNullOrWhiteSpace(person.Name) || skip.Contains(person.Name))
                 continue;
             var box = person.Box.ToUpright(orientation);
-            if (box.Width > 0 && box.Height > 0 && box.X >= -0.01 && box.Y >= -0.01 && box.Right <= 1.01 && box.Bottom <= 1.01)
+            if (IsUsableBox(box))
                 faces.Add(new SlideFace(person.Name, box));
         }
         return faces;
     }
 
+    /// <summary>The largest share of the photo a face box may cover: a box round the whole photo is a tag without a drawn face.</summary>
+    public const double MaxFaceArea = 0.8;
+
+    /// <summary>
+    /// Whether a box really marks a face: it has a size, lies on the photo and doesn't cover (nearly) all of it. A person
+    /// tagged without a face box (e.g. named in a program that doesn't draw the face) comes with an empty or whole-photo
+    /// box, and the move must not circle the whole photo for them.
+    /// </summary>
+    public static bool IsUsableBox(FaceBox box) =>
+        double.IsFinite(box.X) && double.IsFinite(box.Y) && double.IsFinite(box.Width) && double.IsFinite(box.Height) &&
+        box.Width >= 0.01 && box.Height >= 0.01 && box.X >= -0.01 && box.Y >= -0.01 && box.Right <= 1.01 && box.Bottom <= 1.01 &&
+        box.Area <= MaxFaceArea;
+
     /// <summary>The largest named face, if it is at least <see cref="MinMainHeight"/> of the photo's height.</summary>
     public static SlideFace? Main(Slide slide) =>
-        slide.Faces is { Count: > 0 } faces && faces.MaxBy(f => f.Box.Area) is { } best && best.Box.Height >= MinMainHeight ? best : null;
+        slide.Faces is { Count: > 0 } faces && faces.Where(f => IsUsableBox(f.Box)).MaxBy(f => f.Box.Area) is { } best && best.Box.Height >= MinMainHeight ? best : null;
 }
 
 /// <summary>
