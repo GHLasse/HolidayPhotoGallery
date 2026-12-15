@@ -96,7 +96,7 @@ public sealed partial class SlideshowPlayer : UserControl
     /// <paramref name="animations"/> is Windows' "Animation effects": off, slides change without fading.
     /// </summary>
     public void Play(IReadOnlyList<Slide> slides, TimeSpan photoTime, bool animations, int startAt = 0, bool ambient = false,
-                     SlideshowMusic? music = null)
+                     SlideshowMusic? music = null, TitleCard? card = null)
     {
         if (slides.Count == 0)
             return;
@@ -114,6 +114,8 @@ public sealed partial class SlideshowPlayer : UserControl
         _lastTick = TimeSpan.Zero;
         _ticker.Start();
         _ = ShowCurrentAsync(SlideTransitions.Opening(animations));
+        if (card is not null && startAt == 0 && !slides[0].IsVideo) // a video would play its sound under the card
+            _ = ShowTitleAsync(card);
         ShowBar(true); // a moment, so the controls can be found; it hides after a few seconds
     }
 
@@ -125,6 +127,13 @@ public sealed partial class SlideshowPlayer : UserControl
         var now = _clock.Elapsed;
         var elapsed = now - _lastTick;
         _lastTick = now;
+        if (_titleLeft > TimeSpan.Zero)
+        {
+            _titleLeft -= elapsed; // the card holds the show: the first photo's time starts when it is gone
+            if (_titleLeft <= TimeSpan.Zero)
+                HideTitle();
+            return;
+        }
         if (_session is null || _loading)
             return; // a photo still being decoded doesn't lose its time
         Apply(_session.Tick(elapsed));
@@ -446,6 +455,10 @@ public sealed partial class SlideshowPlayer : UserControl
     {
         FinishTransition();
         StopAmbient();
+        _titleVersion++;
+        _titleLeft = TimeSpan.Zero;
+        TitleCardView.Opacity = 0;
+        TitleCardView.Visibility = Visibility.Collapsed;
         _music?.Release();
         _music = null;
         MuteButton.Visibility = Visibility.Collapsed;
@@ -481,6 +494,8 @@ public sealed partial class SlideshowPlayer : UserControl
     private void TogglePause()
     {
         if (_session is not { } session)
+            return;
+        if (SkipTitle())
             return;
         session.TogglePause();
         _music?.SetPaused(session.IsPaused);
@@ -544,13 +559,92 @@ public sealed partial class SlideshowPlayer : UserControl
     }
 
     // The buttons take no focus (IsTabStop off), so Space always pauses rather than pressing the last one clicked.
-    private void Back_Click(object sender, RoutedEventArgs e) => Apply(_session?.Back() ?? SlideStep.Stay);
+    private void Back_Click(object sender, RoutedEventArgs e)
+    {
+        if (!SkipTitle())
+            Apply(_session?.Back() ?? SlideStep.Stay);
+    }
 
-    private void Next_Click(object sender, RoutedEventArgs e) => Apply(_session?.Next() ?? SlideStep.Stay);
+    private void Next_Click(object sender, RoutedEventArgs e)
+    {
+        if (!SkipTitle())
+            Apply(_session?.Next() ?? SlideStep.Stay);
+    }
 
     private void Pause_Click(object sender, RoutedEventArgs e) => TogglePause();
 
     private void Close_Click(object sender, RoutedEventArgs e) => End();
+
+    // ---- Title card ----
+
+    private static readonly TimeSpan TitleTime = TimeSpan.FromSeconds(5);
+    private TimeSpan _titleLeft;
+    private int _titleVersion;
+
+    /// <summary>Shows the opening card over the first photo for a few seconds; the photo's own time starts after it.</summary>
+    private async Task ShowTitleAsync(TitleCard card)
+    {
+        var version = ++_titleVersion;
+        TitleText.Text = card.Title;
+        TitleDates.Text = card.Dates ?? "";
+        TitleDates.Visibility = card.Dates is null ? Visibility.Collapsed : Visibility.Visible;
+        TitleSong.Text = card.Song ?? "";
+        TitleSongRow.Visibility = card.Song is null ? Visibility.Collapsed : Visibility.Visible;
+        TitleCover.Source = null;
+        if (card.CoverPath is { } cover)
+        {
+            try
+            {
+                var image = await ImageLoader.DecodeAsync(cover, _maxSize);
+                if (version != _titleVersion)
+                    return;
+                TitleCover.Source = image;
+            }
+            catch (Exception ex)
+            {
+                App.Trace($"slideshow title cover: {ex.Message}");
+            }
+        }
+        if (version != _titleVersion || _session is null)
+            return;
+        TitleCardView.Visibility = Visibility.Visible;
+        _titleLeft = TitleTime;
+        FadeTitle(1);
+    }
+
+    /// <summary>Cuts or fades the card (animations off: just shown or gone, which is a plain change).</summary>
+    private void FadeTitle(double to)
+    {
+        TitleCardView.OpacityTransition = _animations ? new ScalarTransition { Duration = TimeSpan.FromMilliseconds(to > 0 ? 600 : 800) } : null;
+        TitleCardView.Opacity = to;
+    }
+
+    private void HideTitle()
+    {
+        _titleLeft = TimeSpan.Zero;
+        FadeTitle(0);
+        var version = _titleVersion;
+        // Collapse once faded, so the card is not laid out behind the photos.
+        var delay = _animations ? TimeSpan.FromMilliseconds(850) : TimeSpan.Zero;
+        var timer = DispatcherQueue.CreateTimer();
+        timer.Interval = delay == TimeSpan.Zero ? TimeSpan.FromMilliseconds(1) : delay;
+        timer.IsRepeating = false;
+        timer.Tick += (_, _) =>
+        {
+            if (version == _titleVersion && _titleLeft <= TimeSpan.Zero)
+                TitleCardView.Visibility = Visibility.Collapsed;
+        };
+        timer.Start();
+    }
+
+    /// <summary>A key or button while the card shows takes the card away instead; true when it did.</summary>
+    private bool SkipTitle()
+    {
+        if (_titleLeft <= TimeSpan.Zero)
+            return false;
+        HideTitle();
+        return true;
+    }
 
     // ---- Music ----
 
@@ -646,9 +740,13 @@ public sealed partial class SlideshowPlayer : UserControl
                 TogglePause();
                 break;
             case VirtualKey.Right or VirtualKey.PageDown or VirtualKey.D or VirtualKey.Down:
+                if (SkipTitle())
+                    break;
                 Apply(_session?.Next() ?? SlideStep.Stay);
                 break;
             case VirtualKey.Left or VirtualKey.PageUp or VirtualKey.A or VirtualKey.Up:
+                if (SkipTitle())
+                    break;
                 Apply(_session?.Back() ?? SlideStep.Stay);
                 break;
         }

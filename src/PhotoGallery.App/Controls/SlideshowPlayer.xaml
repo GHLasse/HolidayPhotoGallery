@@ -39,6 +39,28 @@
         <!-- The face to face move (DS-2): the other faces and their links, with the rings and the line drawn by the compositor above them; filled in code for each move. -->
         <Canvas x:Name="FaceWorld" Canvas.ZIndex="3" Opacity="0" IsHitTestVisible="False" Width="1" Height="1" HorizontalAlignment="Left" VerticalAlignment="Top" />
 
+        <!-- The title card: the cover behind the name, the dates and, at the bottom, the song. Shown for a few seconds before the first photo. -->
+        <Grid x:Name="TitleCardView" Canvas.ZIndex="5" Opacity="0" Visibility="Collapsed" IsHitTestVisible="False" Background="Black">
+            <Image x:Name="TitleCover" Stretch="UniformToFill" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            <Rectangle>
+                <Rectangle.Fill>
+                    <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
+                        <GradientStop Color="#99000000" Offset="0" />
+                        <GradientStop Color="#55000000" Offset="0.5" />
+                        <GradientStop Color="#CC000000" Offset="1" />
+                    </LinearGradientBrush>
+                </Rectangle.Fill>
+            </Rectangle>
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="16" Margin="64,0">
+                <TextBlock x:Name="TitleText" FontSize="56" FontWeight="SemiBold" Foreground="White" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="1200" />
+                <TextBlock x:Name="TitleDates" FontSize="26" Foreground="#E6FFFFFF" TextAlignment="Center" />
+            </StackPanel>
+            <StackPanel x:Name="TitleSongRow" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="48,0,48,48">
+                <FontIcon Glyph="&#xE8D6;" FontSize="18" Foreground="#CCFFFFFF" />
+                <TextBlock x:Name="TitleSong" FontSize="18" Foreground="#CCFFFFFF" TextTrimming="CharacterEllipsis" MaxWidth="1000" />
+            </StackPanel>
+        </Grid>
+
         <!-- Shows while the mouse moves and while paused. -->
         <Border x:Name="ControlBar" Canvas.ZIndex="10" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="24,0,24,32"
                 Padding="8" CornerRadius="8" Background="#B3202020" Opacity="0" IsHitTestVisible="False"
