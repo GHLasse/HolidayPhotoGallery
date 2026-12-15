@@ -23,14 +23,14 @@ public sealed partial class MainWindow
         var items = selected.Count > 1
             ? ViewModel.Photos.Where(new HashSet<PhotoItemViewModel>(selected).Contains).ToList() // in the grid's order
             : ViewModel.Photos.ToList();
-        StartSlideshow(ViewModel.SlidesOf(items));
+        StartSlideshow(ViewModel.SlidesOf(items), titleName: ViewModel.CurrentShowName(), titleCard: true);
     }
 
     private async Task PlayAlbumAsync(AlbumViewModel album)
     {
         try
         {
-            StartSlideshow(await ViewModel.AlbumSlidesAsync(album.Folder));
+            StartSlideshow(await ViewModel.AlbumSlidesAsync(album.Folder), titleName: album.Name, titleCover: album.Album.CoverPath);
         }
         catch (Exception ex)
         {
@@ -39,7 +39,7 @@ public sealed partial class MainWindow
         }
     }
 
-    private void StartSlideshow(IReadOnlyList<Slide> slides, int startAt = 0)
+    private void StartSlideshow(IReadOnlyList<Slide> slides, int startAt = 0, string? titleName = null, string? titleCover = null, bool titleCard = false)
     {
         if (IsSlideshowOn)
             return;
@@ -58,7 +58,11 @@ public sealed partial class MainWindow
         var music = plan.Tracks.Count > 0
             ? new SlideshowMusic(plan, ViewModel.MusicSource, ViewModel.SlideshowMusicVolume, s_animations)
             : null;
-        SlideshowLayer.Play(slides, ViewModel.SlideshowPhotoTime, s_animations, startAt, ViewModel.SlideshowLightTable, music);
+        // The opening card: for an album, a folder or the photos listed (not for a Discover shelf).
+        var card = titleCard || titleName is not null || titleCover is not null
+            ? TitleCards.Build(slides, titleName, titleCover, plan.Tracks.Count > 0 ? plan.Tracks[0] : null)
+            : null;
+        SlideshowLayer.Play(slides, ViewModel.SlideshowPhotoTime, s_animations, startAt, ViewModel.SlideshowLightTable, music, card);
         if (ViewModel.SlideshowLightTable && s_animations)
             _ = LoadPersonLinksAsync(slides);
     }
