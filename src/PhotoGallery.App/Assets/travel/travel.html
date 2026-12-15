@@ -499,13 +499,17 @@ window.A = {
       const key = JSON.stringify(spec.theme || {});
       if (key !== themeKey) { themeKey = key; buildEarth(await landData); }   // the globe in this theme's colours
       render(0); await slideWait(); render(0); await slideWait();
+      // In a show the page already shows the photo you are on, exactly as the app does: reveal it here without a fade, so the
+      // photo never drops out and fades in again at the start of the move (Lasse 2026-12-15).
+      if (document.body.classList.contains("slide")) { wrap.style.opacity = 1; await slideWait(); }
       send({ type: "ready" });
     } catch (e) { send({ type: "error", message: String(e && e.message || e) }); }
   },
   async go() {
     try {
       const wrap = document.getElementById("wrap");
-      await wrap.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, fill: "forwards" }).finished;
+      if (!document.body.classList.contains("slide"))
+        await wrap.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, fill: "forwards" }).finished;
       wrap.style.opacity = 1; play();
     } catch (e) { send({ type: "error", message: String(e && e.message || e) }); }
   },

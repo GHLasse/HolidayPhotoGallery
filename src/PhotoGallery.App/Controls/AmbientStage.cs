@@ -219,8 +219,12 @@ internal sealed class AmbientStage(WebView2 web, string assetFolder = "ambient",
                 await Task.Delay(280);
                 if (shown == _shown)
                 {
-                    Hide();
+                    // Empty the page first and give it a moment to paint empty, then take it away: a window hidden while it still
+                    // holds the last picture shows that picture for a moment when it comes back for the next move.
                     await web.CoreWebView2.ExecuteScriptAsync("A.reset()");
+                    await Task.Delay(80);
+                    if (shown == _shown)
+                        Hide();
                 }
             }
         }
