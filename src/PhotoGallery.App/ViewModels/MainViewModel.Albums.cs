@@ -47,8 +47,8 @@ public sealed partial class MainViewModel
 
     private bool _albumsLoaded;
 
-    // "No albums yet" only once the albums have been looked for (U-9): on start it showed for a moment.
-    public bool HasNoAlbums => IsAlbumView && _albumsLoaded && _loadedAlbums.Count == 0;
+    // Not while the welcome card shows (no folders yet): the two overlapped. "No albums yet" only once the albums have been looked for (U-9): on start it showed for a moment.
+    public bool HasNoAlbums => IsAlbumView && !HasNoFolders && _albumsLoaded && _loadedAlbums.Count == 0;
 
     private string _albumFilter = "";
 

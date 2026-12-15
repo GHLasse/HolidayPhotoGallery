@@ -135,5 +135,6 @@ public sealed partial class MainViewModel
                 Folders.Add(new FolderNodeViewModel(folder, isRoot: true));
         }
         OnPropertyChanged(nameof(HasNoFolders));
+        OnPropertyChanged(nameof(HasNoAlbums));
     }
 }
