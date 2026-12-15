@@ -232,7 +232,7 @@ public sealed partial class SlideshowPlayer
         var behind = flight ? 7 : 0;
         for (var k = 0; k < behind; k++)
             photos.Add(NearPhoto(slides, session.Index - 2 - k, to));
-        for (var k = 0; k < 4; k++)
+        for (var k = 0; k < (flight ? 7 : 4); k++)
             photos.Add(NearPhoto(slides, session.Index + 1 + k, to));
         var size = Math.Min(_maxSize, StagePhotoSize);
         var urls = await Task.WhenAll(photos.Select((p, i) => stage.PhotoUrlAsync(p.Path, i < 2 ? size : NeighbourSize)));

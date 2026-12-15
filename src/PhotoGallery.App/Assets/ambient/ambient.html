@@ -82,7 +82,7 @@ function prepareTable(s,ph){
 
 /* ---- Page-turn flight: 4.8 s camera flight over an open album ---- */
 function prepareFlight(s,ph){
-  const from=ph[0],to=ph[1],behind=ph.slice(2,9),ahead=ph.slice(9);
+  const from=ph[0],to=ph[1],behind=ph.slice(2,9),ahead=ph.slice(9);   // the album reads in order: the old spread ends on `from` (bottom right), the new page starts with `to` (top left)
   const w=W,h=H,S=.2,pw=S*w,phh=S*h,g=.03*w,m=.035*w,PW=2*pw+g+2*m,PH=2*phh+g+2*m;
   const cam=el('cam');cam.style.perspective=1.6*w+'px';const world=el('world');cam.append(world);stage.append(cam);
   const slot=(c,r)=>[m+c*(pw+g),m+r*(phh+g)];
@@ -92,17 +92,17 @@ function prepareFlight(s,ph){
   const B=i=>behind[i]||behind[behind.length-1]||from,A=i=>ahead[i]||to;
   world.innerHTML=`<div class="tbl" style="left:${-1.7*w}px;top:${-1.7*w}px;width:${3.4*w}px;height:${3.4*w}px;transform:translateZ(-6px)"></div>
    <div class="cover" style="left:${-PW-.018*w}px;top:${-PH/2-.018*w}px;width:${2*PW+.036*w}px;height:${PH+.036*w}px;transform:translateZ(-3px)"></div>
-   <div class="pg l" style="left:${-PW}px;top:${-PH/2}px;width:${PW}px;height:${PH}px">${lab(B(0))}${prints([B(3),B(2),B(1),B(0)])}</div>
-   <div class="pg r" style="left:0;top:${-PH/2}px;width:${PW}px;height:${PH}px">${lab(to,1)}${prints([A(1),A(2),A(3),to],[0,0,0,'tg'])}</div>
-   <div class="turn" style="left:0;top:${-PH/2}px;width:${PW}px;height:${PH}px;transform:translateZ(.3px)"><div class="front">${lab(from,1)}${prints([from,B(4),B(5),B(6)],['cur'])}<div class="sh"></div></div><div class="back">${lab(A(0))}${prints([A(0),A(1),A(2),A(3)])}<div class="sh"></div></div></div>`;
+   <div class="pg l" style="left:${-PW}px;top:${-PH/2}px;width:${PW}px;height:${PH}px">${lab(B(6))}${prints([B(6),B(5),B(4),B(3)])}</div>
+   <div class="pg r" style="left:0;top:${-PH/2}px;width:${PW}px;height:${PH}px">${lab(A(3),1)}${prints([A(3),A(4),A(5),A(6)])}</div>
+   <div class="turn" style="left:0;top:${-PH/2}px;width:${PW}px;height:${PH}px;transform:translateZ(.3px)"><div class="front">${lab(from,1)}${prints([B(2),B(1),B(0),from],['','','','cur'])}<div class="sh"></div></div><div class="back">${lab(to)}${prints([to,A(0),A(1),A(2)],['tg'])}<div class="sh"></div></div></div>`;
   const turn=world.querySelector('.turn'),shF=turn.querySelector('.front .sh'),shB=turn.querySelector('.back .sh'),cur=world.querySelector('.cur .ph'),tg=world.querySelector('.tg .ph');
   const ff=fit(from,w,h),ft=fit(to,w,h);
   const fS=fit(from,pw,phh),tS=fit(to,pw,phh),bFrom=bOf(fS),bTo=bOf(tS);
   const setIns=(e,v)=>{e.style.inset=v+'px'};
   const m0=el('mask','',`left:${(w-ff.w)/2}px;top:${(h-ff.h)/2}px;width:${ff.w}px;height:${ff.h}px`),m1=el('mask','',`left:${(w-ft.w)/2}px;top:${(h-ft.h)/2}px;width:${ft.w}px;height:${ft.h}px`);
   stage.append(m0,m1);
-  const c0=[(m+pw/2)/w,(-PH/2+m+phh/2)/w],c1=[(m+pw+g+pw/2)/w,(-PH/2+m+phh+g+phh/2)/w];
-  const K=[[c0[0],c0[1],0,0,Math.log(1/S)],[.12,-.01,30,-9,Math.log(1.45)],[0,.035,44,7,Math.log(.93)],[.27,.05,13,2,Math.log(2.3)],[c1[0],c1[1],0,0,Math.log(1/S)]];
+  const c0=[(m+pw+g+pw/2)/w,(-PH/2+m+phh+g+phh/2)/w],c1=[(-PW+m+pw/2)/w,(-PH/2+m+phh/2)/w];
+  const K=[[c0[0],c0[1],0,0,Math.log(1/S)],[.12,-.01,30,-9,Math.log(1.45)],[0,.035,44,7,Math.log(.93)],[-.27,-.04,13,-2,Math.log(2.3)],[c1[0],c1[1],0,0,Math.log(1/S)]];
   const cr=(a,b,c,d,t)=>.5*(2*b+(-a+c)*t+(2*a-5*b+4*c-d)*t*t+(-a+3*b-3*c+d)*t*t*t);
   const camAt=u=>{const n=K.length-1,sg=Math.min(n-1,Math.floor(u*n)),f=u*n-sg;return K[0].map((_,j)=>cr(K[Math.max(sg-1,0)][j],K[sg][j],K[sg+1][j],K[Math.min(sg+2,n)][j],f))};
   const io=t=>t<.5?4*t*t*t:1-(-2*t+2)**3/2;
@@ -120,7 +120,7 @@ function prepareFlight(s,ph){
 }
 
 window.A={
-  // spec: {kind:'table'|'flight', photos:[{url,date}...]}; table: from,to,ahead x4; flight: from,to,behind x7,ahead x4.
+  // spec: {kind:'table'|'flight', photos:[{url,date}...]}; table: from,to,ahead x4; flight: from,to,behind x7,ahead x7.
   async prepare(spec){
     try{
       fadeGen++;clear();theme(spec.theme);stage.style.opacity=0;
