@@ -570,19 +570,25 @@ public sealed partial class MainViewModel
     }
 
     /// <summary>Names faces and writes the names into their photos. Returns how many photos were changed.</summary>
-    public async Task<int> NameFacesAsync(IReadOnlyList<FoundFace> faces, string name)
+    /// <param name="allowSecondFace">The person is already on another face of the photo (a mirror): keep that tag.</param>
+    public async Task<int> NameFacesAsync(IReadOnlyList<FoundFace> faces, string name, bool allowSecondFace = false)
     {
         name = name.Trim();
         if (string.IsNullOrEmpty(name))
             return 0;
-        return await ChangePeopleAsync(faces, (people, face) => FaceLinks.Name(people, face.Box, name),
+        return await ChangePeopleAsync(faces, (people, face) => FaceLinks.Name(people, face.Box, name, allowSecondFace),
             (n, total) => ProgressLabel.Of(Tr("Naming {0}", name), n, total));
     }
 
     /// <summary>Takes the name off a face, in the file too.</summary>
-    public Task<int> UnnameFaceAsync(FoundFace face) =>
-        ChangePeopleAsync((FoundFace[])[face], (people, f) => FaceLinks.Unname(people, f.Box),
+    public async Task<int> UnnameFaceAsync(FoundFace face)
+    {
+        // Someone on two faces of the photo (a mirror) loses the name from this face only.
+        var twice = face.Person is { } who && (await GetFacesAsync(face.Path))
+            .Any(f => f.Id != face.Id && string.Equals(f.Person, who, StringComparison.CurrentCultureIgnoreCase));
+        return await ChangePeopleAsync((FoundFace[])[face], (people, f) => FaceLinks.Unname(people, f.Box, twice),
             (n, total) => ProgressLabel.Of(Tr("Removing the name"), n, total));
+    }
 
     /// <summary>Removes a person named in the file of a photo, e.g. one tagged without a found face.</summary>
     public async Task RemovePersonAsync(PhotoItemViewModel item, PersonTag person)
