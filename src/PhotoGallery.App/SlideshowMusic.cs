@@ -12,6 +12,8 @@ namespace PhotoGallery.App;
 /// </summary>
 public sealed class SlideshowMusic : IDisposable, IBeatClock
 {
+    /// <summary>While a video plays its own sound, the music keeps this share of its volume.</summary>
+    private const double DuckShare = 0.20;
     private const double FadeStep = 0.04; // per 50 ms: about a second from silent to full
     private readonly MediaPlayer _player = new() { AutoPlay = false, IsLoopingEnabled = false };
     private readonly DispatcherQueueTimer _fader;
@@ -111,7 +113,7 @@ public sealed class SlideshowMusic : IDisposable, IBeatClock
 
     public void ToggleMuted() => SetMuted(!_muted);
 
-    /// <summary>Quiet while a video plays its own sound.</summary>
+    /// <summary>Much quieter (a fifth of the volume, not silent) while a video plays its own sound.</summary>
     public void SetDucked(bool ducked) => _ducked = ducked;
 
     public void SetPaused(bool paused)
@@ -157,7 +159,7 @@ public sealed class SlideshowMusic : IDisposable, IBeatClock
     {
         if (_disposed)
             return;
-        var target = _releasing || _muted || _ducked || _paused ? 0 : _volume;
+        var target = _releasing || _muted || _paused ? 0 : _ducked ? _volume * DuckShare : _volume;
         if (_paused && !_releasing)
             target = _current; // a paused show keeps the volume it had
         if (!_animate)
