@@ -34,7 +34,11 @@ public static class PcmDecoder
                 await reader.LoadAsync((uint)stream.Size);
                 reader.ReadBytes(bytes);
             }
-            return WavReader.Parse(bytes);
+            var clip = WavReader.Parse(bytes);
+            App.Trace(clip is null
+                ? $"decode {Path.GetFileName(path)}: the converted sound is not 16-bit PCM ({bytes.Length} bytes)"
+                : $"decode {Path.GetFileName(path)}: {clip.Length.TotalSeconds:0.0} s");
+            return clip;
         }
         catch (Exception ex)
         {

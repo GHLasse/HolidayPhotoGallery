@@ -20,6 +20,11 @@ public sealed class ShowVideoExport
 
     public ShowTimeline Timeline { get; }
 
+    /// <summary>How many songs could not be decoded and are missing from the soundtrack (known after saving).</summary>
+    public int SongsMissing { get; private set; }
+
+    public bool HasMusic => _withMusic;
+
     public int FrameCount => _format.FrameCount(Timeline.Length);
 
     /// <summary>The photo (counted from 1) a frame belongs to, for progress texts.</summary>
@@ -29,7 +34,14 @@ public sealed class ShowVideoExport
     {
         using var images = new SlideImages(CanvasDevice.GetSharedDevice(), _format.Width, _format.Height);
         using var renderer = new ShowRenderer(Timeline, images, _format);
-        var audio = _withMusic ? AudioMix.For(_script, PcmDecoder.Decode) : null;
+        var audio = _withMusic ? AudioMix.For(_script, path =>
+        {
+            var clip = PcmDecoder.Decode(path);
+            if (clip is null)
+                SongsMissing++;
+            return clip;
+        }) : null;
+        App.Trace($"save video: {_script.Steps.Count} slides, {Timeline.Length.TotalSeconds:0} s, songs {(_withMusic ? _script.Songs.Count : 0)}");
         var encoder = new VideoEncoder(_format, Timeline.Length, renderer.RenderAsync, audio);
         await encoder.SaveAsync(path, progress, cancel);
     }
