@@ -1,6 +1,7 @@
 using System.Numerics;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Brushes;
+using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.Graphics.Canvas.Text;
 using PhotoGallery.Core.Slideshow;
 using PhotoGallery.Core.Video;
@@ -9,6 +10,9 @@ using Windows.UI;
 
 namespace PhotoGallery.App.Video;
 
+/// <summary>The colours and language the drawn moves take from the app: the palette's table and line colours, and the dates' language.</summary>
+public sealed record MoveStyle(Func<(Color Centre, Color Edge)> TableColours, Func<(Color Accent, Color Light)> LineColours, System.Globalization.CultureInfo Culture);
+
 /// <summary>
 /// Draws the frames of a video made from a recorded show (<see cref="ShowScript"/>) with Win2D: the slide on show, the
 /// slide going out during a move, the opening title card and the fade to black at the end. This step draws the simple
@@ -16,12 +20,12 @@ namespace PhotoGallery.App.Video;
 /// frames; any other move (light table, washing line, trip, …) is shown as a plain fade until its own drawing is built
 /// (steps 4 and 5).
 /// </summary>
-public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, VideoFormat format, Func<(Color Centre, Color Edge)>? tableColours = null) : IDisposable
+public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, VideoFormat format, MoveStyle? style = null, SlideImages? thumbs = null) : IDisposable
 {
     /// <summary>What a move without a drawing of its own is shown as.</summary>
     public static readonly ISlideTransition Fallback = new FadeTransition(SlideTransitions.FadeTime);
 
-    private static readonly HashSet<string> Native = ["fade", "cut", "fade-in", "fade-out", "light-table"];
+    private static readonly HashSet<string> Native = ["fade", "cut", "fade-in", "fade-out", "light-table", "washing-line"];
 
     private readonly Dictionary<string, SlideImage?> _covers = [];
 
@@ -31,6 +35,8 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
     public async Task RenderAsync(int frame, TimeSpan time, CanvasRenderTarget target)
     {
         var moment = timeline.At(time);
+        if (moment.Previous is not null && moment.Step.Transition is WashingLineTransition lineMove)
+            await FitLineAsync(lineMove);
         var current = await images.GetAsync(moment.Step.Slide);
         SlideImage? outgoing = null;
         TransitionFrame frames;
@@ -65,6 +71,12 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
             outgoing = null;
             current = null;
         }
+        if (inMove && moment.Step.Transition is WashingLineTransition washing)
+        {
+            await DrawWashingLineAsync(ds, washing, moment.MoveT, frames, outgoing, current);
+            outgoing = null;
+            current = null;
+        }
         if (outgoing is not null)
             DrawLayer(ds, outgoing, frames.Outgoing);
         if (current is not null)
@@ -77,12 +89,122 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
             ds.FillRectangle(0, 0, W, H, Color.FromArgb((byte)Math.Clamp(255 * (1 - left), 0, 255), 0, 0, 0));
     }
 
+
+    private readonly HashSet<WashingLineTransition> _fitted = [];
+
+    /// <summary>Tells a washing line the real shapes of its prints (the live show did that for its own window; the video has its own screen).</summary>
+    private async Task FitLineAsync(WashingLineTransition line)
+    {
+        if (!_fitted.Add(line))
+            return;
+        var aspects = new List<double>();
+        foreach (var print in line.Prints)
+        {
+            var image = thumbs is null ? null : await thumbs.GetAsync(print);
+            aspects.Add(image is { Height: > 0 } ? image.Width / image.Height : 1.5);
+        }
+        line.Fit(aspects, W / H);
+    }
+
+    private async Task DrawWashingLineAsync(CanvasDrawingSession ds, WashingLineTransition line, double t, TransitionFrame frames, SlideImage? outgoing, SlideImage? incoming)
+    {
+        var props = (float)WashingLineTransition.Props(t);
+        var (centre, edge) = style?.TableColours() ?? (Color.FromArgb(255, 30, 70, 70), Color.FromArgb(255, 10, 30, 30));
+        var (accent, light) = style?.LineColours() ?? (Color.FromArgb(255, 255, 122, 61), Color.FromArgb(255, 255, 244, 230));
+        if (props > 0.002f)
+        {
+            using var table = new CanvasLinearGradientBrush(ds, [new CanvasGradientStop { Position = 0, Color = centre }, new CanvasGradientStop { Position = 1, Color = edge }])
+            { StartPoint = new Vector2(W / 2, 0), EndPoint = new Vector2(W / 2, H), Opacity = props };
+            ds.FillRectangle(0, 0, W, H, table);
+        }
+        // The two photo layers are the main prints, swung about their own centre; the border grows with the props.
+        var grow = props;
+        if (outgoing is not null)
+            DrawLayer(ds, outgoing, frames.Outgoing, (float)(line.Angle(line.From, t) * 180 / Math.PI), grow);
+        if (incoming is not null)
+            DrawLayer(ds, incoming, frames.Incoming, (float)(line.Angle(line.To, t) * 180 / Math.PI), grow);
+        if (props <= 0.002f)
+            return;
+
+        // The world: the line, the pegs, the dates and the other prints, in screen heights, moved by the camera.
+        var cam = line.Camera(t);
+        var u = H;
+        var world = Matrix3x2.CreateScale((float)cam.Zoom) * Matrix3x2.CreateTranslation((float)(W / 2 - cam.Zoom * cam.X * u), (float)(H / 2 - cam.Zoom * cam.Y * u));
+        using var layer = ds.CreateLayer(props);
+        ds.Transform = world;
+        var points = line.LinePoints();
+        using (var path = new CanvasPathBuilder(ds))
+        {
+            path.BeginFigure((float)(points[0].X * u), (float)(points[0].Y * u));
+            for (var k = 1; k < points.Count; k++)
+            {
+                var from = new Vector2((float)(points[k - 1].X * u), (float)(points[k - 1].Y * u));
+                var to = new Vector2((float)(points[k].X * u), (float)(points[k].Y * u));
+                if (k % 2 == 1)
+                {
+                    // the line sags between two prints: a quadratic curve, written as the equal cubic one
+                    var q = new Vector2((from.X + to.X) / 2, (from.Y + to.Y) / 2 + (float)(2 * WashingLineTransition.Sag * u));
+                    path.AddCubicBezier(from + 2f / 3f * (q - from), to + 2f / 3f * (q - to), to);
+                }
+                else
+                    path.AddLine(to);
+            }
+            path.EndFigure(CanvasFigureLoop.Open);
+            using var geometry = CanvasGeometry.CreatePath(path);
+            ds.DrawGeometry(geometry, Color.FromArgb(190, 255, 255, 255), Math.Max(2f, (float)(u * 0.0035)), new CanvasStrokeStyle { LineJoin = CanvasLineJoin.Round });
+        }
+
+        var card = Color.FromArgb(255, 0xFB, 0xFA, 0xF6);
+        var band = Color.FromArgb(255, 0xD9, 0xDD, 0xE0);
+        for (var i = 0; i < line.Prints.Count; i++)
+        {
+            var print = line.Layout[i];
+            var main = i == line.From || i == line.To;
+            var half = (float)(print.HalfWidth * u);
+            ds.Transform = Matrix3x2.CreateRotation((float)line.Angle(i, t)) * Matrix3x2.CreateTranslation((float)(print.X * u), 0) * world;
+            if (!main)
+            {
+                ds.FillRectangle(-half, 0, 2 * half, (float)(print.Height * u), card);
+                var picture = thumbs is null ? null : await thumbs.GetAsync(line.Prints[i]);
+                var pw = (float)(print.Aspect * u);
+                var top = (float)(print.Border * u);
+                if (picture is not null)
+                {
+                    var stored = picture.Bitmap.SizeInPixels;
+                    ds.Transform = Matrix3x2.CreateTranslation(-stored.Width / 2f, -stored.Height / 2f) * picture.Upright
+                                 * Matrix3x2.CreateScale(pw / picture.Width, (float)u / picture.Height)
+                                 * Matrix3x2.CreateTranslation(0, top + (float)u / 2)
+                                 * Matrix3x2.CreateRotation((float)line.Angle(i, t)) * Matrix3x2.CreateTranslation((float)(print.X * u), 0) * world;
+                    ds.DrawImage(picture.Bitmap, new Rect(0, 0, stored.Width, stored.Height), new Rect(0, 0, stored.Width, stored.Height), 1f, CanvasImageInterpolation.Linear);
+                    ds.Transform = Matrix3x2.CreateRotation((float)line.Angle(i, t)) * Matrix3x2.CreateTranslation((float)(print.X * u), 0) * world;
+                }
+                else
+                    ds.FillRectangle(-pw / 2, top, pw, (float)u, Color.FromArgb(255, 70, 70, 76));
+            }
+            var pegHeight = (float)(0.11 * u);
+            var pegWidth = pegHeight * 0.32f;
+            foreach (var side in new[] { -1, 1 })
+            {
+                var x = (float)(side * half * WashingLineTransition.PegPosition);
+                ds.FillRoundedRectangle(x - pegWidth / 2, -pegHeight * 0.4f, pegWidth, pegHeight, pegWidth * 0.3f, pegWidth * 0.3f, accent);
+                ds.FillRectangle(x - pegWidth * 0.62f, -pegHeight * 0.12f, pegWidth * 1.24f, pegHeight * 0.09f, band);
+            }
+            if (line.Prints[i].Taken is { } taken)
+            {
+                using var labelFormat = new CanvasTextFormat { FontSize = (float)(0.07 * u), FontFamily = "Ink Free", HorizontalAlignment = CanvasHorizontalAlignment.Center };
+                ds.DrawText(line.LabelOf(taken, style?.Culture ?? System.Globalization.CultureInfo.CurrentCulture),
+                            new Rect(-half, (print.Height + 0.02) * u, 2 * half, 0.12 * u), light, labelFormat);
+            }
+        }
+        ds.Transform = Matrix3x2.Identity;
+    }
+
     private const float PrintBorder = 0.055f;
 
     /// <summary>The light table as the player draws it: a table behind two white-bordered prints that roll a little as they move.</summary>
     private void DrawLightTable(CanvasDrawingSession ds, double t, TransitionFrame frames, SlideImage? outgoing, SlideImage? incoming)
     {
-        var (centre, edge) = tableColours?.Invoke() ?? (Color.FromArgb(255, 30, 70, 70), Color.FromArgb(255, 10, 30, 30));
+        var (centre, edge) = style?.TableColours() ?? (Color.FromArgb(255, 30, 70, 70), Color.FromArgb(255, 10, 30, 30));
         var tableAlpha = (float)(t < .18 ? t / .18 : t < .72 ? 1 : t < .99 ? 1 - (t - .72) / .27 : 0);
         if (tableAlpha > 0.002f)
         {

@@ -21,9 +21,8 @@ public sealed record SlideImage(CanvasBitmap Bitmap, Matrix3x2 Upright, float Wi
 /// extension, PNG, TIFF, …) at no more than the video's size, and keeps the last few so that two frames in a row
 /// do not decode twice. A video file in a show is shown as its thumbnail until videos inside shows are supported.
 /// </summary>
-public sealed class SlideImages(CanvasDevice device, int maxWidth, int maxHeight) : IDisposable
+public sealed class SlideImages(CanvasDevice device, int maxWidth, int maxHeight, int keep = 4) : IDisposable
 {
-    private const int Keep = 4;
     private readonly List<(string Path, SlideImage? Image)> _cache = [];
 
     public async Task<SlideImage?> GetAsync(Slide slide)
@@ -46,7 +45,7 @@ public sealed class SlideImages(CanvasDevice device, int maxWidth, int maxHeight
             App.Trace($"video slide {Path.GetFileName(slide.Path)}: {ex.Message}");
         }
         _cache.Add((slide.Path, image));
-        while (_cache.Count > Keep)
+        while (_cache.Count > keep)
         {
             _cache[0].Image?.Dispose();
             _cache.RemoveAt(0);
