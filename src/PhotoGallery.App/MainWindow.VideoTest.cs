@@ -108,7 +108,17 @@ public sealed partial class MainWindow
             }
 
             var renderer = new TestVideoRenderer(format, GlobeFrame);
-            var encoder = new VideoEncoder(format, TestVideoTimeline.Length, renderer.RenderAsync);
+            // The sound: the first built-in song, to prove that songs can be decoded and mixed into the video.
+            AudioMix? audio = null;
+            var source = ViewModel.MusicSource;
+            if (source.Tracks.FirstOrDefault(t => !t.Pending && source.PathOf(t) is not null) is { } song)
+            {
+                var songPath = source.PathOf(song)!;
+                audio = new AudioMix([new MixTrack(() => PcmDecoder.Decode(songPath), TimeSpan.Zero, TestVideoTimeline.Length, 0.8, TimeSpan.FromSeconds(1.5), TimeSpan.FromSeconds(2))],
+                                     TestVideoTimeline.Length);
+            }
+            App.Trace($"save test video: sound {(audio is null ? "none (no built-in song found)" : "from a built-in song")}");
+            var encoder = new VideoEncoder(format, TestVideoTimeline.Length, renderer.RenderAsync, audio);
             var progress = new Progress<int>(frame =>
             {
                 if (frame % 60 == 0)

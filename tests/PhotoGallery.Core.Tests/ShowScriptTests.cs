@@ -1,0 +1,241 @@
+using PhotoGallery.Core.Music;
+using PhotoGallery.Core.Slideshow;
+using PhotoGallery.Core.Video;
+using Xunit;
+
+namespace PhotoGallery.Core.Tests;
+
+public class ShowScriptTests
+{
+    private static Slide S(string name) => new(name + ".jpg", false);
+    private static readonly TimeSpan Sec = TimeSpan.FromSeconds(1);
+
+    private static ShowScript Script(bool title = false)
+    {
+        var r = new ShowRecorder();
+        r.Step(S("a"), new FadeInTransition(TimeSpan.FromSeconds(0.4)), 4 * Sec);
+        r.Step(S("b"), new FadeTransition(TimeSpan.FromSeconds(0.8)), 4 * Sec);
+        r.Step(S("c"), new CutTransition(), 2 * Sec);
+        if (title)
+            r.Title(new TitleCard("Trip", "May 2024", null, null), 5 * Sec);
+        return r.Finish();
+    }
+
+    [Fact]
+    public void A_hold_is_never_shorter_than_its_move()
+    {
+        var r = new ShowRecorder();
+        r.Step(S("a"), new FadeTransition(TimeSpan.FromSeconds(0.8)), TimeSpan.FromSeconds(0.2));
+        Assert.Equal(TimeSpan.FromSeconds(0.8), r.Finish().Steps[0].Hold);
+    }
+
+    [Fact]
+    public void The_length_is_the_card_plus_every_hold()
+    {
+        Assert.Equal(10 * Sec, Script().Length);
+        Assert.Equal(15 * Sec, Script(title: true).Length);
+    }
+
+    [Fact]
+    public void The_timeline_finds_the_slide_and_the_move()
+    {
+        var t = new ShowTimeline(Script());
+        Assert.Equal(10 * Sec, t.Length);
+        var first = t.At(TimeSpan.Zero);
+        Assert.Equal(0, first.Index);
+        Assert.Equal(0, first.MoveT, 6);
+        Assert.Null(first.Previous);
+        Assert.False(first.InMove);
+
+        var mid = t.At(4 * Sec + TimeSpan.FromSeconds(0.4));
+        Assert.Equal(1, mid.Index);
+        Assert.Equal("a.jpg", mid.Previous!.Slide.Path);
+        Assert.Equal(0.5, mid.MoveT, 6);
+        Assert.True(mid.InMove);
+
+        var still = t.At(6 * Sec);
+        Assert.Equal(1, still.Index);
+        Assert.Equal(1, still.MoveT, 6);
+        Assert.False(still.InMove);
+
+        Assert.Equal(2, t.At(9 * Sec).Index);
+        Assert.Equal(1, t.At(9 * Sec).MoveT, 6); // a cut is over at once
+        Assert.Equal(2, t.At(TimeSpan.FromHours(1)).Index); // past the end stays on the last slide
+    }
+
+    [Fact]
+    public void The_title_card_holds_the_first_slide()
+    {
+        var t = new ShowTimeline(Script(title: true));
+        Assert.Equal(0, t.At(2.5 * Sec).Index);
+        Assert.Equal(0.5, t.At(2.5 * Sec).TitleT!.Value, 6);
+        Assert.Equal(0, t.At(8 * Sec).Index); // the first photo's own time starts when the card is gone
+        Assert.Null(t.At(8 * Sec).TitleT);
+        Assert.Equal(1, t.At(9 * Sec + TimeSpan.FromSeconds(0.1)).Index);
+        Assert.Equal(TimeSpan.Zero, t.StartOf(0));
+        Assert.Equal(9 * Sec, t.StartOf(1));
+    }
+
+    [Fact]
+    public void Times_are_a_pure_function_so_frames_can_come_in_any_order()
+    {
+        var t = new ShowTimeline(Script(title: true));
+        var a = t.At(7 * Sec);
+        t.At(1 * Sec);
+        Assert.Equal(a, t.At(7 * Sec));
+    }
+
+    [Fact]
+    public void A_show_without_slides_is_refused()
+        => Assert.Throws<ArgumentException>(() => new ShowTimeline(new ShowRecorder().Finish()));
+
+    [Fact]
+    public void Songs_follow_each_other()
+    {
+        var r = new ShowRecorder();
+        var song = new Song("x", MusicSources.Lyria, null, "t", "T", "C", "l", 10, [], [], [], null);
+        r.Song(song, "a.mp3", 10 * Sec);
+        r.Song(song, "b.mp3", 5 * Sec);
+        var script = r.Finish();
+        Assert.Equal(TimeSpan.Zero, script.Songs[0].Start);
+        Assert.Equal(10 * Sec, script.Songs[1].Start);
+        Assert.True(script.HasMusic);
+    }
+}
+
+public class AudioMixTests
+{
+    private static PcmClip Constant(short value, double seconds)
+    {
+        var samples = new short[(int)(seconds * AudioMix.SampleRate) * AudioMix.Channels];
+        Array.Fill(samples, value);
+        return new PcmClip(samples);
+    }
+
+    private static short[] Render(AudioMix mix, long from, int frames)
+    {
+        var buffer = new short[frames * 2];
+        var n = mix.Render(from, frames, buffer);
+        Assert.Equal(frames, n);
+        return buffer;
+    }
+
+    [Fact]
+    public void A_track_is_placed_at_its_start_with_volume()
+    {
+        var clip = Constant(10000, 3);
+        var mix = new AudioMix([new MixTrack(() => clip, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(3), 0.5, TimeSpan.Zero, TimeSpan.Zero)], TimeSpan.FromSeconds(10));
+        Assert.Equal(0, Render(mix, 0, 100)[0]); // before it starts
+        Assert.Equal(5000, Render(mix, AudioMix.SampleRate + 500, 10)[0]);
+        Assert.Equal(0, Render(mix, 5 * AudioMix.SampleRate, 10)[0]); // after it
+    }
+
+    [Fact]
+    public void Fades_ramp_the_volume()
+    {
+        var clip = Constant(10000, 4);
+        var mix = new AudioMix([new MixTrack(() => clip, TimeSpan.Zero, TimeSpan.FromSeconds(4), 1, TimeSpan.FromSeconds(1), TimeSpan.Zero)], TimeSpan.FromSeconds(20));
+        var half = Render(mix, AudioMix.SampleRate / 2, 1)[0];
+        Assert.InRange(half, 4900, 5100);
+        Assert.Equal(10000, Render(mix, 2 * AudioMix.SampleRate, 1)[0]);
+    }
+
+    [Fact]
+    public void The_end_of_the_video_always_fades_out()
+    {
+        var clip = Constant(10000, 20);
+        var mix = new AudioMix([new MixTrack(() => clip, TimeSpan.Zero, TimeSpan.FromSeconds(20), 1, TimeSpan.Zero, TimeSpan.Zero)], TimeSpan.FromSeconds(10));
+        Assert.Equal(10000, Render(mix, 5 * AudioMix.SampleRate, 1)[0]);
+        Assert.InRange(Render(mix, 9 * AudioMix.SampleRate, 1)[0], 4900, 5100);
+        Assert.InRange(Math.Abs((int)Render(mix, mix.TotalFrames - 1, 1)[0]), 0, 10); // silent at the very end
+    }
+
+    [Fact]
+    public void Tracks_add_up_and_stay_within_range()
+    {
+        var a = Constant(30000, 2);
+        var b = Constant(30000, 2);
+        var mix = new AudioMix([
+            new MixTrack(() => a, TimeSpan.Zero, TimeSpan.FromSeconds(2), 1, TimeSpan.Zero, TimeSpan.Zero),
+            new MixTrack(() => b, TimeSpan.Zero, TimeSpan.FromSeconds(2), 1, TimeSpan.Zero, TimeSpan.Zero)], TimeSpan.FromSeconds(20));
+        Assert.Equal(short.MaxValue, Render(mix, 1000, 1)[0]);
+    }
+
+    [Fact]
+    public void Render_stops_at_the_end_and_loads_a_track_once()
+    {
+        var loads = 0;
+        var clip = Constant(1000, 1);
+        var mix = new AudioMix([new MixTrack(() => { loads++; return clip; }, TimeSpan.Zero, TimeSpan.FromSeconds(1), 1, TimeSpan.Zero, TimeSpan.Zero)], TimeSpan.FromSeconds(1));
+        var buffer = new short[2000];
+        Assert.Equal(1000, mix.Render(mix.TotalFrames - 1000, 1000, buffer));
+        Assert.Equal(0, mix.Render(mix.TotalFrames, 1000, buffer));
+        mix.Render(0, 1000, buffer);
+        mix.Render(1000, 1000, buffer);
+        Assert.Equal(1, loads);
+    }
+
+    [Fact]
+    public void A_track_that_cannot_be_loaded_is_silent()
+    {
+        var mix = new AudioMix([new MixTrack(() => null, TimeSpan.Zero, TimeSpan.FromSeconds(1), 1, TimeSpan.Zero, TimeSpan.Zero)], TimeSpan.FromSeconds(1));
+        Assert.Equal(0, Render(mix, 100, 10)[0]);
+    }
+
+    [Fact]
+    public void A_song_shorter_than_its_slot_ends_with_its_samples()
+    {
+        var clip = Constant(8000, 1);
+        var mix = new AudioMix([new MixTrack(() => clip, TimeSpan.Zero, TimeSpan.FromSeconds(5), 1, TimeSpan.Zero, TimeSpan.Zero)], TimeSpan.FromSeconds(10));
+        Assert.Equal(0, Render(mix, 2 * AudioMix.SampleRate, 1)[0]);
+    }
+}
+
+public class WavReaderTests
+{
+    private static byte[] Wav(int channels, int rate, int bits, short[] samples, bool openSize = false, bool listChunk = false)
+    {
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write("RIFF"u8.ToArray()); w.Write(0); w.Write("WAVE"u8.ToArray());
+        if (listChunk)
+        {
+            w.Write("LIST"u8.ToArray()); w.Write(3); w.Write(new byte[] { 1, 2, 3 }); w.Write((byte)0); // odd size, padded
+        }
+        w.Write("fmt "u8.ToArray()); w.Write(16); w.Write((short)1); w.Write((short)channels); w.Write(rate);
+        w.Write(rate * channels * bits / 8); w.Write((short)(channels * bits / 8)); w.Write((short)bits);
+        w.Write("data"u8.ToArray()); w.Write(openSize ? -1 : samples.Length * 2);
+        foreach (var s in samples)
+            w.Write(s);
+        return ms.ToArray();
+    }
+
+    [Fact]
+    public void Reads_16_bit_stereo_44k()
+    {
+        var clip = WavReader.Parse(Wav(2, 44100, 16, [1, -2, 3, -4]));
+        Assert.NotNull(clip);
+        Assert.Equal([1, -2, 3, -4], clip!.Samples);
+        Assert.Equal(2, clip.Frames);
+    }
+
+    [Fact]
+    public void Skips_other_chunks_and_accepts_an_open_data_size()
+    {
+        Assert.Equal([5, 6], WavReader.Parse(Wav(2, 44100, 16, [5, 6], openSize: true, listChunk: true))!.Samples);
+    }
+
+    [Theory]
+    [InlineData(1, 44100, 16)]
+    [InlineData(2, 48000, 16)]
+    [InlineData(2, 44100, 8)]
+    public void Other_formats_are_refused(int channels, int rate, int bits)
+        => Assert.Null(WavReader.Parse(Wav(channels, rate, bits, [1, 2])));
+
+    [Fact]
+    public void Garbage_is_refused()
+    {
+        Assert.Null(WavReader.Parse([1, 2, 3]));
+        Assert.Null(WavReader.Parse(new byte[100]));
+    }
+}

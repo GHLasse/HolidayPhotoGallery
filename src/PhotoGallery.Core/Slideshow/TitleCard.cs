@@ -17,6 +17,16 @@ public sealed record TitleCard(string Title, string? Dates, string? Song, string
 
 public static class TitleCards
 {
+    /// <summary>The share of the display width a card's title covers: at least this much, at most that much.</summary>
+    public const double TitleMinShare = 0.20, TitleMaxShare = 0.40;
+
+    /// <summary>
+    /// How wide the card's title is laid out, for a title of <paramref name="naturalWidth"/> on one line at the
+    /// base size: scaled up to a fifth of the display, and at most two fifths (longer titles wrap).
+    /// </summary>
+    public static double TitleWidth(double naturalWidth, double displayWidth) =>
+        Math.Clamp(naturalWidth, displayWidth * TitleMinShare, displayWidth * TitleMaxShare);
+
     /// <summary>
     /// Builds the card for a show. <paramref name="name"/> is the album's or folder's name when there is one;
     /// <paramref name="cover"/> the album's cover when it has one and is among the slides' photos' folder.

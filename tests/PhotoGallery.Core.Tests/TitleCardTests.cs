@@ -12,6 +12,14 @@ public class TitleCardTests
         new("x", source, "x.mp3", "t", "Pond", composer, "", 100, [], [], [], null);
 
     [Fact]
+    public void The_title_is_a_fifth_to_two_fifths_of_the_display_wide()
+    {
+        Assert.Equal(384, TitleCards.TitleWidth(200, 1920));  // short: scaled up to a fifth
+        Assert.Equal(500, TitleCards.TitleWidth(500, 1920));  // in between: as it is
+        Assert.Equal(768, TitleCards.TitleWidth(1500, 1920)); // long: at most two fifths (it wraps)
+    }
+
+    [Fact]
     public void Dates_one_day_one_month_one_year_and_across_years()
     {
         Assert.Equal("12 March 2024", TitleCards.DateText([new DateTime(2024, 3, 12, 9, 0, 0), new DateTime(2024, 3, 12, 18, 0, 0)], En));

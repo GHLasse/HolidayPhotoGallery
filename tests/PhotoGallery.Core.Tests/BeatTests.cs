@@ -20,12 +20,46 @@ public sealed class BeatTests
     private static IReadOnlyList<Slide> Slides(int n) => Enumerable.Range(0, n).Select(i => new Slide($"{i}.jpg", false)).ToList();
 
     [Fact]
-    public void SnapPrefersBarStartThenBeatThenPlainTime()
+    public void SnapPrefersBarStartsThenMiddleOfBarThenAnyBeat()
+    {
+        var grid = Steady(); // beats every 0.5 s, bars of 2 s
+        Assert.Equal(4.0, grid.Snap(0, 3.5)); // the bar start at 4 is near enough: a main beat
+        Assert.Equal(3.0, grid.Snap(0, 3.0)); // the middle of the bar on the plain time beats a bar start 1 s away
+        Assert.Equal(1.0, grid.Snap(0, 1.2)); // only beats lie in reach
+        Assert.Equal(5.0, grid.Snap(1.0, 4.0)); // a photo that came up on a half bar: next change on the plain time, a half bar
+        Assert.Equal(6.0, grid.Snap(2.0, 3.7)); // bar start preferred to the beat at 5.5 (0.2 s further off)
+    }
+
+    [Fact]
+    public void ChangesMostlyOnBarStartsAndPhotosVaryInLength()
     {
         var grid = Steady();
-        Assert.Equal(6.0, grid.Snap(5.3, 1.5)); // the bar start at 6 is within 1.5 s
-        Assert.Equal(5.5, grid.Snap(5.4, 0.2)); // the bar is out of reach, the beat at 5.5 is not
-        Assert.Equal(5.3, grid.Snap(5.3, 0.1)); // nothing close
+        var t = 0.0;
+        var changes = new List<double>();
+        for (var i = 0; i < 20; i++)
+        {
+            t = grid.Snap(t, 3.5);
+            changes.Add(t);
+        }
+        Assert.True(changes.Count(grid.IsBarStart) >= 17, "most changes are on a main beat");
+        var stays = changes.Zip(changes.Skip(1), (a, b) => b - a).ToList();
+        Assert.All(stays, d => Assert.InRange(d, 0.5 * 3.5, 1.6 * 3.5));
+    }
+
+    [Fact]
+    public void ShortBeatsFollowTheBeatWhenNoBarFitsTheTime()
+    {
+        // 1 s photos in bars of 2 s: bar starts only every second photo, the others on the beat between
+        var grid = Steady();
+        var t = 0.0;
+        var starts = 0;
+        for (var i = 0; i < 20; i++)
+        {
+            t = grid.Snap(t, 1.0);
+            if (grid.IsBarStart(t))
+                starts++;
+        }
+        Assert.InRange(starts, 8, 12);
     }
 
     [Fact]
@@ -89,7 +123,7 @@ public sealed class BeatTests
         var steps = 0;
         while (session.Tick(TimeSpan.FromMilliseconds(100)) != SlideStep.Moved && steps++ < 1000) { }
         Assert.Equal(1, session.Index);
-        Assert.InRange(steps * 0.1, 6.4, 6.6); // plain time + the window (1.5 s) - the safety net
+        Assert.InRange(steps * 0.1, 8.4, 8.6); // longest stay + half a second: the safety net
     }
 
     [Fact]

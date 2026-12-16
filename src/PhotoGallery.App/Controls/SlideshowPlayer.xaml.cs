@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Media;
 using PhotoGallery.App.Imaging;
 using PhotoGallery.Core.Music;
 using PhotoGallery.Core.Slideshow;
+using PhotoGallery.Core.Video;
 using Windows.Media.Core;
 using Windows.Media.Playback;
 using Windows.Storage;
@@ -90,6 +91,36 @@ public sealed partial class SlideshowPlayer : UserControl
     /// <summary>The show ended (Esc, the close button, or past the last slide), with the path of the last slide shown.</summary>
     public event Action<string?>? Ended;
 
+    private ShowRecorder _recorder = new();
+    private TitleCard? _recordedCard;
+
+    /// <summary>
+    /// The show as it was played so far (slides, moves, holds, title card, songs), for saving it as a video. The songs are
+    /// the show's songs in order, as many as the show is long.
+    /// </summary>
+    public ShowScript RecordedScript()
+    {
+        var script = _recorder.Finish();
+        if (_music is not { } music || script.Steps.Count == 0)
+            return script;
+        var songs = music.Songs();
+        var recorder = new ShowRecorder();
+        foreach (var step in script.Steps)
+            recorder.Step(step.Slide, step.Transition, step.Hold);
+        if (_recordedCard is { } card)
+            recorder.Title(card, script.TitleLength);
+        var length = script.Length;
+        var total = TimeSpan.Zero;
+        for (var i = 0; songs.Count > 0 && total < length && i < MusicFit.MaxSongs; i++)
+        {
+            var (song, path) = songs[i % songs.Count];
+            var songLength = TimeSpan.FromSeconds(song.DurationSec);
+            recorder.Song(song, path, songLength);
+            total += songLength;
+        }
+        return recorder.Finish();
+    }
+
     public bool IsPlaying => _session is { IsFinished: false };
 
     /// <summary>
@@ -103,6 +134,8 @@ public sealed partial class SlideshowPlayer : UserControl
             return;
         StopEverything();
         _session = new SlideshowSession(slides, photoTime, startAt);
+        _recorder = new ShowRecorder();
+        _recordedCard = null;
         var titleShown = card is not null && startAt == 0 && !slides[0].IsVideo;
         if (musicSeconds is > 0) // the show ends with the song: the title card's time is part of it
             _session.FitTo(TimeSpan.FromSeconds(Math.Max(musicSeconds.Value - (titleShown ? MusicFit.TitleSeconds : 0), MusicFit.MinPhoto)));
@@ -119,7 +152,11 @@ public sealed partial class SlideshowPlayer : UserControl
         _ticker.Start();
         _ = ShowCurrentAsync(SlideTransitions.Opening(animations));
         if (card is not null && startAt == 0 && !slides[0].IsVideo) // a video would play its sound under the card
-            _ = ShowTitleAsync(card);
+            {
+                _recordedCard = card;
+                _recorder.Title(card, TimeSpan.FromSeconds(MusicFit.TitleSeconds));
+                _ = ShowTitleAsync(card);
+            }
         ShowBar(true); // a moment, so the controls can be found; it hides after a few seconds
     }
 
@@ -162,6 +199,7 @@ public sealed partial class SlideshowPlayer : UserControl
     {
         if (_session is not { } session)
             return;
+        _recorder.Step(session.Current, transition, session.PhotoTime);
         var version = ++_version;
         var slide = session.Current;
         UpdateCount();
@@ -725,8 +763,29 @@ public sealed partial class SlideshowPlayer : UserControl
         if (version != _titleVersion || _session is null)
             return;
         TitleCardView.Visibility = Visibility.Visible;
+        FitTitle();
         _titleLeft = TitleTime;
         FadeTitle(1);
+    }
+
+    /// <summary>Sizes the card's title to a fifth to two fifths of the display's width (longer titles wrap at two fifths).</summary>
+    private void FitTitle()
+    {
+        var display = Stage.ActualWidth > 0 ? Stage.ActualWidth : ActualWidth;
+        if (display <= 0)
+            return;
+        const double baseSize = 56;
+        TitleText.FontSize = baseSize;
+        TitleText.MaxWidth = double.PositiveInfinity;
+        TitleText.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        var natural = TitleText.DesiredSize.Width;
+        if (natural <= 0)
+            return;
+        var width = TitleCards.TitleWidth(natural, display);
+        // Shorter than a fifth: bigger letters; longer than two fifths: the base size scaled to the display, wrapped.
+        TitleText.FontSize = natural <= width ? Math.Clamp(baseSize * width / natural, baseSize, 220)
+                                              : Math.Max(baseSize, display / 34);
+        TitleText.MaxWidth = display * TitleCards.TitleMaxShare;
     }
 
     /// <summary>Cuts or fades the card (animations off: just shown or gone, which is a plain change).</summary>
