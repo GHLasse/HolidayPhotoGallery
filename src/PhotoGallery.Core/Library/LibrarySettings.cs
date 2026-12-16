@@ -117,6 +117,9 @@ public sealed class LibrarySettings
     /// <summary>The music's volume, 0 to 100.</summary>
     public int SlideshowMusicVolume { get; set; } = 50;
 
+    /// <summary>Which songs slideshows play: 0 only the built-in ones, 1 built-in for occasions, parties and regions and the user's own music otherwise, 2 only the user's own.</summary>
+    public int SlideshowOwnMusic { get; set; } = 1;
+
     /// <summary>The id of the one song to play, or null to choose from the photos.</summary>
     public string? SlideshowMusicTrack { get; set; }
 

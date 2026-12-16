@@ -5,7 +5,7 @@ namespace PhotoGallery.Core.Music;
 /// <summary>Why a song was chosen, for a tooltip and for tests.</summary>
 public enum MusicReason
 {
-    Occasion, RegionalParty, Party, Region, Scenery, OldPhotos, Fallback, Picked,
+    Occasion, RegionalParty, Party, Region, Scenery, OldPhotos, Fallback, Picked, OwnMusic,
 }
 
 /// <summary>The songs for a show in playing order, and why the first one was chosen.</summary>

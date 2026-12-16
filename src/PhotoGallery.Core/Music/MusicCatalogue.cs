@@ -22,6 +22,8 @@ public sealed class MusicCatalogue : ISongSource
     {
         if (track.File is not { Length: > 0 } file)
             return null;
+        if (track.Source == MusicSources.Folder) // the user's own song: its file is a full path anywhere
+            return System.IO.File.Exists(file) ? file : null;
         var path = Path.GetFullPath(Path.Combine(_folder, file));
         return path.StartsWith(Path.GetFullPath(_folder), StringComparison.OrdinalIgnoreCase) && System.IO.File.Exists(path) ? path : null;
     }

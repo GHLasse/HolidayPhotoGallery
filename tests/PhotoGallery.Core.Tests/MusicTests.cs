@@ -182,3 +182,65 @@ public sealed class MusicTests
         Assert.Fail("tracks.json not found");
     }
 }
+
+public sealed class OwnMusicTests
+{
+    private static MusicTrack Own(string path, int seconds = 200) =>
+        new(path, "root", 1, 1, Path.GetFileNameWithoutExtension(path), "Artist", "Album", "Pop", 2020, seconds, 0, null, MusicSkip.None);
+
+    [Fact]
+    public void Own_songs_become_slideshow_songs_with_their_file_as_identity()
+    {
+        var song = OwnMusic.ToSong(Own("E:\\Music\\a.m4a"));
+        Assert.False(song.IsBuiltIn);
+        Assert.Equal("E:\\Music\\a.m4a", song.File);
+        Assert.Equal("folder:E:\\Music\\a.m4a", song.Id);
+        Assert.Equal("Artist", song.Composer);
+        Assert.Equal(200, song.DurationSec);
+    }
+
+    [Fact]
+    public void The_plan_is_shuffled_by_the_seed_and_skips_missing_files()
+    {
+        var songs = Enumerable.Range(0, 100).Select(i => Own($"song{i}.mp3")).ToList();
+        var a = OwnMusic.Plan(songs, 1, _ => true);
+        var b = OwnMusic.Plan(songs, 1, _ => true);
+        var c = OwnMusic.Plan(songs, 2, _ => true);
+        Assert.Equal(OwnMusic.Candidates, a.Tracks.Count);
+        Assert.Equal(a.Tracks.Select(t => t.Id), b.Tracks.Select(t => t.Id));
+        Assert.NotEqual(a.Tracks.Select(t => t.Id), c.Tracks.Select(t => t.Id));
+        Assert.Equal(MusicReason.OwnMusic, a.Reason);
+        var missing = OwnMusic.Plan(songs, 1, path => path == "song7.mp3");
+        Assert.Equal(["folder:song7.mp3"], missing.Tracks.Select(t => t.Id));
+        Assert.Empty(OwnMusic.Plan([], 1, _ => true).Tracks);
+        Assert.Empty(OwnMusic.Plan(songs, 1, _ => false).Tracks);
+    }
+
+    [Fact]
+    public void Built_in_songs_keep_what_they_really_fit()
+    {
+        Assert.True(OwnMusic.BuiltInFits(MusicReason.Occasion));
+        Assert.True(OwnMusic.BuiltInFits(MusicReason.Region));
+        Assert.True(OwnMusic.BuiltInFits(MusicReason.RegionalParty));
+        Assert.False(OwnMusic.BuiltInFits(MusicReason.Scenery));
+        Assert.False(OwnMusic.BuiltInFits(MusicReason.Fallback));
+        Assert.False(OwnMusic.BuiltInFits(MusicReason.OldPhotos));
+    }
+
+    [Fact]
+    public void The_catalogue_finds_an_own_song_by_its_full_path()
+    {
+        var file = Path.Combine(Path.GetTempPath(), "own-song-" + Guid.NewGuid().ToString("N") + ".mp3");
+        File.WriteAllBytes(file, [0]);
+        try
+        {
+            var catalogue = new MusicCatalogue(Path.GetTempPath() + "elsewhere", []);
+            Assert.Equal(file, catalogue.PathOf(OwnMusic.ToSong(Own(file))));
+            Assert.Null(catalogue.PathOf(OwnMusic.ToSong(Own(file + ".gone"))));
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+}
