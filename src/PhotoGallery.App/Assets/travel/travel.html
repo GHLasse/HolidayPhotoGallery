@@ -315,9 +315,9 @@ function render(time) {
   sun.position.copy(up.clone().multiplyScalar(0.9).add(right.clone().multiplyScalar(0.35)).sub(fwd.clone().multiplyScalar(0.2)).add(pos));
   sun.target.position.copy(pos);
 
-  // No trail behind the plane (Lasse 2026-12-15): only the dots of the way still ahead are shown, so the plane itself stands out.
+  // No flight path at all (Lasse 2026-12-15): no line, no dots ahead or behind; only the plane and the pins show.
   arcMesh.visible = false;
-  beads.forEach(b => { b.visible = b.userData.u > u + 0.01; });
+  beads.forEach(b => { b.visible = false; });
   pins.forEach(p => { const k = p.userData.kind; const s = k === "from" ? 1 : smooth(0.8, 0.95, raw); p.visible = s > 0.01; p.scale.setScalar(Math.max(0.001, s)); });
 
   // Camera: on the ground it looks at the city from a nearer, tilted view; in flight it pulls back and follows the
@@ -499,13 +499,17 @@ window.A = {
       const key = JSON.stringify(spec.theme || {});
       if (key !== themeKey) { themeKey = key; buildEarth(await landData); }   // the globe in this theme's colours
       render(0); await slideWait(); render(0); await slideWait();
+      // In a show the page already shows the photo you are on, exactly as the app does: reveal it here without a fade, so the
+      // photo never drops out and fades in again at the start of the move (Lasse 2026-12-15).
+      if (document.body.classList.contains("slide")) { wrap.style.opacity = 1; await slideWait(); }
       send({ type: "ready" });
     } catch (e) { send({ type: "error", message: String(e && e.message || e) }); }
   },
   async go() {
     try {
       const wrap = document.getElementById("wrap");
-      await wrap.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, fill: "forwards" }).finished;
+      if (!document.body.classList.contains("slide"))
+        await wrap.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, fill: "forwards" }).finished;
       wrap.style.opacity = 1; play();
     } catch (e) { send({ type: "error", message: String(e && e.message || e) }); }
   },

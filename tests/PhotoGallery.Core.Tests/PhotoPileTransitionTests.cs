@@ -192,7 +192,7 @@ public sealed class PhotoPileTransitionTests
         for (var day = 3; day < 20; day++)
         {
             var key = planner.Choose(new Slide($"{day}.jpg", false, new DateTime(2024, 7, day)), new Slide($"{day + 1}.jpg", false, new DateTime(2024, 7, day + 1)), true, true).Key;
-            if (key != "fade")
+            if (key != "cut")
                 keys.Add(key);
         }
         Assert.NotEqual("photo-pile", keys[0]);

@@ -93,7 +93,9 @@ public sealed class FaceToFaceTransition : ISlideTransition
         var faPos = (X: xA + fa.CenterX * wA, Y: yA + fa.CenterY * hA);
         var faceR = 0.5 * Math.Max(fa.Width * wA, fa.Height * hA);
         var ring = faceR * RingOverFace;
-        var zF = Math.Clamp(RingScreenHeight / ring, 0.9, 3.4);
+        // Small faces are zoomed in on, big ones (a portrait whose face fills the frame) zoomed out from, so the ring is always
+        // about the same size on the screen; the photo is cropped to the ring's circle either way.
+        var zF = Math.Clamp(RingScreenHeight / ring, 0.08, 3.4);
         var side = faPos.X < sa / 2 ? 1.0 : -1.0;
         var fbPos = (X: faPos.X + side * 0.56 * sa / zF, Y: faPos.Y + 0.04 / zF);
         var mid = ((faPos.X + fbPos.X) / 2, (faPos.Y + fbPos.Y) / 2);

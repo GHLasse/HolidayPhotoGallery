@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using PhotoGallery.App.Imaging;
+using PhotoGallery.Core.Music;
 using PhotoGallery.Core.Slideshow;
 using Windows.Media.Core;
 using Windows.Media.Playback;
@@ -96,20 +97,23 @@ public sealed partial class SlideshowPlayer : UserControl
     /// <paramref name="animations"/> is Windows' "Animation effects": off, slides change without fading.
     /// </summary>
     public void Play(IReadOnlyList<Slide> slides, TimeSpan photoTime, bool animations, int startAt = 0, bool ambient = false,
-                     SlideshowMusic? music = null, TitleCard? card = null, AmbientOptions? options = null)
+                     SlideshowMusic? music = null, TitleCard? card = null, AmbientOptions? options = null, bool chronological = true, double? musicSeconds = null)
     {
         if (slides.Count == 0)
             return;
         StopEverything();
         _session = new SlideshowSession(slides, photoTime, startAt);
+        var titleShown = card is not null && startAt == 0 && !slides[0].IsVideo;
+        if (musicSeconds is > 0) // the show ends with the song: the title card's time is part of it
+            _session.FitTo(TimeSpan.FromSeconds(Math.Max(musicSeconds.Value - (titleShown ? MusicFit.TitleSeconds : 0), MusicFit.MinPhoto)));
         _animations = animations;
-        StartAmbient(ambient, animations, slides, options ?? AmbientOptions.Default);
+        StartAmbient(ambient, animations, slides, options ?? AmbientOptions.Default, chronological);
         StartMusic(music, slides[Math.Clamp(startAt, 0, slides.Count - 1)].IsVideo);
         ControlBar.OpacityTransition = animations ? new ScalarTransition { Duration = TimeSpan.FromMilliseconds(250) } : null;
         UpdatePauseButton();
         Visibility = Visibility.Visible;
         Focus(FocusState.Programmatic);
-        App.Trace($"slideshow: {slides.Count} slides, {_session.PhotoTime.TotalSeconds:0} s each");
+        App.Trace($"slideshow: {slides.Count} slides, {_session.PhotoTime.TotalSeconds:0.0} s each{(_session.IsFitted ? " (fitted to the music)" : "")}");
         _clock.Restart();
         _lastTick = TimeSpan.Zero;
         _ticker.Start();
@@ -146,7 +150,7 @@ public sealed partial class SlideshowPlayer : UserControl
             case SlideStep.Moved:
                 UpdateCount();
                 _music?.SetDucked(_session?.Current.IsVideo ?? false);
-                _ = ShowCurrentAsync(_session is { } moved ? ChooseTransition(moved) : SlideTransitions.Between(_animations));
+                _ = ShowCurrentAsync(_session is { } moved ? ChooseTransition(moved) : _options.Plain(_animations));
                 break;
             case SlideStep.Finished:
                 _ = CloseAsync();
@@ -162,6 +166,7 @@ public sealed partial class SlideshowPlayer : UserControl
         var slide = session.Current;
         UpdateCount();
         FinishTransition(); // a step during a fade: the fade ends at once and the next starts from there
+        ResetFrames(); // a move stepped past while it was being prepared never ran its end: its white print border must not stay behind the next photo
         var layer = ReferenceEquals(_front, _a) ? _b : _a;
         layer.Version = version;
         ClearLayer(layer);
@@ -495,8 +500,16 @@ public sealed partial class SlideshowPlayer : UserControl
     private void Root_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         var center = new Vector3((float)e.NewSize.Width / 2, (float)e.NewSize.Height / 2, 0);
-        LayerA.CenterPoint = center;
-        LayerB.CenterPoint = center;
+        try
+        {
+            LayerA.CenterPoint = center;
+            LayerB.CenterPoint = center;
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            // WinUI refuses a CenterPoint while an element's composition visual is in use (a move running while the size changes).
+            App.Trace($"slideshow centre point: {ex.Message}");
+        }
         TableBg.Width = e.NewSize.Width;
         TableBg.Height = e.NewSize.Height;
         // Photos are decoded at the screen's size, not the camera's.
@@ -552,6 +565,32 @@ public sealed partial class SlideshowPlayer : UserControl
         _loading = false;
         ControlBar.Opacity = 0;
         ControlBar.IsHitTestVisible = false;
+    }
+
+    /// <summary>
+    /// Hides the white print borders of both layers and stops what animates them. A move that is stepped past while it prepares
+    /// (before it starts) returns without its end; its border, still sized to the old photo, then showed as a white frame around a
+    /// portrait photo that came after a landscape one (Lasse 2026-12-15).
+    /// </summary>
+    private void ResetFrames()
+    {
+        foreach (var layer in new[] { _a, _b })
+        {
+            foreach (var running in _running.Where(r => ReferenceEquals(r.Element, layer.Frame)).ToList())
+            {
+                try
+                {
+                    running.Element.StopAnimation(running.Animation);
+                }
+                catch (Exception ex)
+                {
+                    App.Trace($"slideshow stop frame animation: {ex.Message}");
+                }
+                _running.Remove(running);
+            }
+            layer.Frame.Visibility = Visibility.Collapsed;
+            layer.Frame.Scale = Vector3.One;
+        }
     }
 
     private static void ClearLayer(Layer layer)
@@ -655,7 +694,7 @@ public sealed partial class SlideshowPlayer : UserControl
 
     // ---- Title card ----
 
-    private static readonly TimeSpan TitleTime = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan TitleTime = TimeSpan.FromSeconds(MusicFit.TitleSeconds);
     private TimeSpan _titleLeft;
     private int _titleVersion;
 
@@ -752,6 +791,8 @@ public sealed partial class SlideshowPlayer : UserControl
     private void StartMusic(SlideshowMusic? music, bool firstIsVideo)
     {
         _music = music;
+        if (_session is not null)
+            _session.Beats = music; // photos change in the song's rhythm when its beats are known
         MuteButton.Visibility = music is null ? Visibility.Collapsed : Visibility.Visible;
         if (music is null)
             return;

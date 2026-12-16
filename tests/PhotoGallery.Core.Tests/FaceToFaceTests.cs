@@ -8,7 +8,7 @@ public sealed class FaceToFaceTests
 {
     private static SlideFace Face(string name, double x = 0.4, double y = 0.3, double size = 0.2) => new(name, new FaceBox(x, y, size * 0.75, size));
 
-    private static Slide Photo(string name, params SlideFace[] faces) => new($"{name}.jpg", false, new DateTime(2024, 7, 1), Faces: faces);
+    private static Slide Photo(string name, params SlideFace[] faces) => new($"{name}.jpg", false, new DateTime(2024, 7, 1, 6 + name[0] % 10, 0, 0), Faces: faces);   // hours apart: never one scene
 
     private static PeopleTie Tie(string a, string b) => new(a, b, 3, 0, 3, [], []);
 
@@ -134,7 +134,7 @@ public sealed class FaceToFaceTests
         var a = new Slide("c1.jpg", false, new DateTime(2024, 7, 1, 10, 0, 0));
         var b = new Slide("c2.jpg", false, new DateTime(2024, 7, 1, 11, 0, 0));
         for (var i = 0; i < moves; i++)
-            Assert.Equal("fade", planner.Choose(a, b, true, true).Key);
+            Assert.Equal("cut", planner.Choose(a, b, true, true).Key);
     }
 
     private sealed class Picks(params int[] values) : Random
@@ -155,7 +155,7 @@ public sealed class FaceToFaceTests
         var planner = new AmbientPlanner(random: new Picks(2), links: Links(("Mia", "Tom"), ("Tom", "Ann")));
         // Mia -> Tom are linked; Mia -> Ann are not.
         Calm(planner, 2);
-        Assert.Equal("fade", planner.Choose(mia, ann, true, true, around).Key);
+        Assert.Equal("cut", planner.Choose(mia, ann, true, true, around).Key);
         var primed = new AmbientPlanner(random: new Picks(2), links: Links(("Mia", "Tom"), ("Tom", "Ann")));
         Calm(primed, 2);
         var move = Assert.IsType<FaceToFaceTransition>(primed.Choose(mia, tom, true, true, around));
@@ -166,19 +166,19 @@ public sealed class FaceToFaceTests
         Assert.Contains((1, 2), move.Links);
         // Not before the shortest gap (three photos) has passed, then a dissolve until the next one.
         var again = new AmbientPlanner(random: new Picks(2), links: Links(("Mia", "Tom")));
-        Assert.Equal("fade", again.Choose(mia, tom, true, true, around).Key);
+        Assert.Equal("cut", again.Choose(mia, tom, true, true, around).Key);
         Calm(again, 1);
         Assert.Equal("face-to-face", again.Choose(mia, tom, true, true, around).Key);
-        Assert.Equal("fade", again.Choose(mia, tom, true, true, around).Key);
+        Assert.Equal("cut", again.Choose(mia, tom, true, true, around).Key);
         // The same person twice or a step back never.
         var same = new AmbientPlanner(random: new Picks(2), links: Links(("Mia", "Tom")));
         Calm(same, 2);
-        Assert.Equal("fade", same.Choose(mia, Photo("e", Face("Mia")), true, true, around).Key);
-        Assert.Equal("fade", same.Choose(mia, tom, false, true, around).Key);
+        Assert.Equal("cut", same.Choose(mia, Photo("e", Face("Mia")), true, true, around).Key);
+        Assert.Equal("cut", same.Choose(mia, tom, false, true, around).Key);
         // Switched off in Settings: no face to face.
         var off = new AmbientPlanner(random: new Picks(2), links: Links(("Mia", "Tom")), options: new AmbientOptions([AmbientOptions.FaceToFace]));
         Calm(off, 2);
-        Assert.Equal("fade", off.Choose(mia, tom, true, true, around).Key);
+        Assert.Equal("cut", off.Choose(mia, tom, true, true, around).Key);
     }
 
     [Fact]
@@ -188,7 +188,7 @@ public sealed class FaceToFaceTests
         var tom = Photo("b", Face("Tom"));
         var without = new AmbientPlanner(random: new Picks(2));
         Calm(without, 2);
-        Assert.Equal("fade", without.Choose(mia, tom, true, true).Key);
+        Assert.Equal("cut", without.Choose(mia, tom, true, true).Key);
         var planner = new AmbientPlanner(random: new Picks(2)) { Links = Links(("Mia", "Tom")) };
         Calm(planner, 2);
         Assert.Equal("face-to-face", planner.Choose(mia, tom, true, true).Key);
@@ -199,5 +199,46 @@ public sealed class FaceToFaceTests
     {
         Assert.Equal(TimeSpan.FromMilliseconds(1700), AmbientPlanner.ExtraHold(Move(), TimeSpan.FromSeconds(5)));
         Assert.Equal(TimeSpan.Zero, AmbientPlanner.ExtraHold(Move(), TimeSpan.FromSeconds(7)));
+    }
+
+    [Fact]
+    public void ATagWithoutAFaceBoxIsNoFace()
+    {
+        var people = new[]
+        {
+            new PersonTag("Empty", new FaceBox(0, 0, 0, 0)),
+            new PersonTag("Whole", new FaceBox(0, 0, 1, 1)),
+            new PersonTag("Almost", new FaceBox(0.01, 0.01, 0.98, 0.97)),
+            new PersonTag("Nan", new FaceBox(double.NaN, 0.2, 0.2, 0.2)),
+            new PersonTag("Outside", new FaceBox(0.9, 0.9, 0.5, 0.5)),
+            new PersonTag("Real", new FaceBox(0.3, 0.2, 0.3, 0.4)),
+        };
+        Assert.Equal(["Real"], SlideFaces.Of(people, 1).Select(f => f.Name));
+        // A slide that already holds such a face has no main face either, so the move is not chosen for it.
+        var slide = Photo("x", new SlideFace("Whole", new FaceBox(0, 0, 1, 1)), new SlideFace("Tiny", new FaceBox(0.5, 0.5, 0.02, 0.02)));
+        Assert.Null(SlideFaces.Main(slide));
+        Assert.NotEqual("face-to-face", new AmbientPlanner(links: Links(("Whole", "Tom"))).Choose(slide, Photo("b", Face("Tom")), true, true,
+                        new AmbientPlanner.Neighbours([], [], [slide])).Key);
+    }
+
+    [Theory]
+    [InlineData(0.08)]
+    [InlineData(0.25)]
+    [InlineData(0.8)]
+    public void BigFacesAreZoomedOutFromAndSmallOnesZoomedInOnSoTheRingStaysTheSameSize(double faceHeight)
+    {
+        var a = Photo("a", new SlideFace("Mia", new FaceBox(0.2, 0.1, faceHeight * 0.75, faceHeight)));
+        var b = Photo("b", Face("Tom"));
+        var move = new FaceToFaceTransition(a, a.Faces![0], b, b.Faces![0], [], []);
+        move.Fit(0.75, 1.5, 16.0 / 9); // a portrait photo
+        var camera = move.Camera(0.36);
+        Assert.Equal(FaceToFaceTransition.RingScreenHeight, move.RingRadius * camera.Zoom, 3);
+        // The photo is cut to the ring's circle: from the whole photo at the start to just the ring.
+        Assert.True(move.CutRadiusA(0) > move.CutRadiusA(0.3));
+        Assert.Equal(move.RingRadius, move.CutRadiusA(0.3), 9);
+        // And the second photo still ends exactly at rest.
+        Assert.Equal(new TransitionFrame(LayerFrame.Hidden, LayerFrame.Shown), move.At(1));
+        var end = move.At(0.9999).Incoming;
+        Assert.Equal(1, end.Scale, 2);
     }
 }

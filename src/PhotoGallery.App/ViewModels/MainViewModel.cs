@@ -595,6 +595,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var node = new FolderNodeViewModel(path, isRoot: true);
         Folders.Add(node);
         OnPropertyChanged(nameof(HasNoFolders));
+        OnPropertyChanged(nameof(HasNoAlbums));
 
         await IndexFoldersAsync((string[])[path]);
         SelectedFolder = node;
@@ -608,6 +609,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _settings.Save(SettingsPath);
         Folders.Remove(node);
         OnPropertyChanged(nameof(HasNoFolders));
+        OnPropertyChanged(nameof(HasNoAlbums));
 
         await Task.Run(() => _index.RemoveFolder(node.FullPath));
         if (SelectedFolder == node)
