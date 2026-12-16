@@ -90,9 +90,9 @@ public sealed partial class MainWindow
             var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
             GetWindowRect(hwnd, out var window);
             GetClientRect(hwnd, out var client);
-            var origin = new Point();
+            var origin = new NativePoint();
             ClientToScreen(hwnd, ref origin);
-            var hasFrame = DwmGetWindowAttribute(hwnd, DwmExtendedFrameBounds, out var frame, Marshal.SizeOf<Rect>()) == 0;
+            var hasFrame = DwmGetWindowAttribute(hwnd, DwmExtendedFrameBounds, out var frame, Marshal.SizeOf<NativeRect>()) == 0;
             var display = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).OuterBounds;
             var scale = Root.XamlRoot?.RasterizationScale ?? 1;
             App.Trace($"full screen frame {when}: presenter {AppWindow.Presenter.Kind}, extended {ExtendsContentIntoTitleBar}, " +
@@ -108,13 +108,13 @@ public sealed partial class MainWindow
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct Rect
+    private struct NativeRect
     {
         public int Left, Top, Right, Bottom;
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct Point
+    private struct NativePoint
     {
         public int X, Y;
     }
@@ -123,17 +123,17 @@ public sealed partial class MainWindow
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref uint value, int size);
 
     [DllImport("dwmapi.dll")]
-    private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out Rect value, int size);
+    private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out NativeRect value, int size);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
+    private static extern bool GetWindowRect(IntPtr hwnd, out NativeRect rect);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetClientRect(IntPtr hwnd, out Rect rect);
+    private static extern bool GetClientRect(IntPtr hwnd, out NativeRect rect);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool ClientToScreen(IntPtr hwnd, ref Point point);
+    private static extern bool ClientToScreen(IntPtr hwnd, ref NativePoint point);
 }
