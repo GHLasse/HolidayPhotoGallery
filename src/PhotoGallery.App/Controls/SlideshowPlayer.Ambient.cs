@@ -164,6 +164,7 @@ public sealed partial class SlideshowPlayer
     {
         var stage = StageFor(transition)!;
         stage.BeginMove();
+        var waited = System.Diagnostics.Stopwatch.StartNew();
         var handedOver = false;
         void HandOver()
         {
@@ -220,6 +221,10 @@ public sealed partial class SlideshowPlayer
             HandOver();
             return;
         }
+        // Getting the page ready took time the move did not run: the new photo gets it back, so it still rests its full time.
+        if (waited.Elapsed > TimeSpan.FromMilliseconds(100))
+            session.Hold(waited.Elapsed);
+        stage.Mark($"move starts ({waited.ElapsedMilliseconds} ms of preparing given back to the photo)");
         var finished = await stage.GoAsync(transition.Duration + TimeSpan.FromSeconds(3));
         App.Trace($"ambient move {transition.Key}: {(finished ? "settled" : "stopped or timed out")}");
         HandOver();

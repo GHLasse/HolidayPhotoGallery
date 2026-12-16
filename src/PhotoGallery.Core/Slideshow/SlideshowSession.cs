@@ -100,6 +100,24 @@ public sealed class SlideshowSession
     /// <summary>How far the photo on show is through its time, 0 to 1 (0 for a video playing).</summary>
     public double Progress => WaitsForVideo ? 0 : Math.Clamp(_shown / PhotoTime, 0, 1);
 
+    /// <summary>
+    /// How long the photo on show still stays: until its planned change on the beat when the show follows a song's beats,
+    /// else until its time is up (more after a long move: see <see cref="Hold"/>). Zero for a video playing. Names on faces
+    /// are only drawn when this leaves time to read them (Lasse 2026-12-16: not on a photo shown only briefly).
+    /// </summary>
+    public TimeSpan Remaining
+    {
+        get
+        {
+            if (IsFinished || WaitsForVideo)
+                return TimeSpan.Zero;
+            var left = (PhotoTime - _shown).TotalSeconds;
+            if (_dueAt is { } due && Beats is { Grid: not null, Position: { } position } clock && _dueGeneration == clock.Generation)
+                left = Math.Min(left + PhotoTime.TotalSeconds * (BeatGrid.MaxStay - 1), due - position.TotalSeconds);
+            return TimeSpan.FromSeconds(Math.Max(0, left));
+        }
+    }
+
     /// <summary>Time passed while the slide was on show (e.g. since the last tick).</summary>
     public SlideStep Tick(TimeSpan elapsed)
     {

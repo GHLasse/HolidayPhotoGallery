@@ -256,7 +256,7 @@ public sealed class AmbientTransitionTests
         var world = new TravelTransition(new SlidePlace(52.37, 4.9), new SlidePlace(31.23, 121.47));
         Assert.Equal(TimeSpan.FromSeconds(7), hop.Duration);
         Assert.Equal(TimeSpan.FromSeconds(10), world.Duration);
-        Assert.Equal(TimeSpan.FromMilliseconds(7500), AmbientPlanner.ExtraHold(world, TimeSpan.FromSeconds(5)));
+        Assert.Equal(TimeSpan.FromSeconds(10), AmbientPlanner.ExtraHold(world, TimeSpan.FromSeconds(5))); // the whole move: the photo then rests its full 5 s
         Assert.Equal(new LayerFrame(1, 1, 0, 0), world.At(1).Incoming);
     }
 
