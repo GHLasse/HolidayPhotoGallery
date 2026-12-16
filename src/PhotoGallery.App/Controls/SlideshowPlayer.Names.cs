@@ -109,7 +109,9 @@ public sealed partial class SlideshowPlayer
                 return;
             foreach (var label in labels)
                 _namedPeople.Add(label.Name);
-            var restAt = _recorder.StepCount > 0 ? Math.Max(0, transition.Duration.TotalSeconds) : 0;
+            // When the photo really came to rest (the move, loading and the title card over the first photo took their time):
+            // the saved video draws the names from then on, not from the end of the move alone.
+            var restAt = _recorder.StepCount > 0 ? Math.Max(Math.Max(0, transition.Duration.TotalSeconds), _stepClock.Elapsed.TotalSeconds) : 0;
             _recorder.Names(new StepNames(labels, restAt, hold, aspect));
             DrawNames(labels, width, height, hold);
             App.Trace($"slideshow names: {string.Join(", ", labels.Select(l => l.Name))}");

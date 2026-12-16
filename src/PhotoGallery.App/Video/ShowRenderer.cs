@@ -138,7 +138,7 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
             DrawLayer(ds, current, frames.Incoming);
         if (moment.TitleT is { } titleT && timeline.Script.Title is { } card)
             DrawTitle(ds, card, cover, titleT);
-        if (moment.Step.Names is { } names)
+        if (moment.Step.Names is { } names && moment.TitleT is null)
             DrawNames(ds, names, local.TotalSeconds, style?.FaceColours().Accent ?? Color.FromArgb(255, 255, 122, 61));
         // The end of the show fades to black, like the player's closing fade.
         var left = (timeline.Length - time).TotalSeconds;
