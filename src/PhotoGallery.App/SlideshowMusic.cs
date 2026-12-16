@@ -47,6 +47,10 @@ public sealed class SlideshowMusic : IDisposable, IBeatClock
     public Song? Current => _index >= 0 && _index < _plan.Tracks.Count ? _plan.Tracks[_index] : null;
 
     /// <summary>The beats of the song playing, when they are known (built-in songs ship with theirs).</summary>
+    /// <summary>The songs of the show in playing order with their files, for a video made from the show (songs without a file are left out).</summary>
+    public IReadOnlyList<(Song Song, string Path)> Songs()
+        => _plan.Tracks.Select(t => (Song: t, Path: _source.PathOf(t))).Where(x => x.Path is not null).Select(x => (x.Song, x.Path!)).ToList();
+
     public BeatGrid? Grid => Current is { } song ? _beats.GridOf(song.Id) : null;
 
     /// <summary>How far the song has played; null before it starts or while it changes.</summary>
