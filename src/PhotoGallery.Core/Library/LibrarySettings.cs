@@ -105,6 +105,9 @@ public sealed class LibrarySettings
     /// <summary>Between photos without a special move: false = the next photo replaces the one before at once (default), true = a fade.</summary>
     public bool SlideshowFadeBetween { get; set; }
 
+    /// <summary>Slideshows (and videos made from them) draw a ring round a person's face and their name beside it, once per person.</summary>
+    public bool SlideshowNames { get; set; } = true;
+
     /// <summary>Slideshows play music (built-in songs chosen from the photos' places and tags).</summary>
     public bool SlideshowMusic { get; set; } = true;
 

@@ -62,16 +62,28 @@ public sealed partial class MainViewModel
 
     public bool SlideshowFadeBetween => _settings.SlideshowFadeBetween;
 
-    public void SaveSlideshow(int seconds, int minRating, bool lightTable, IReadOnlyCollection<string> offMoves, int gap, bool titleCard, bool fadeBetween)
+    public bool SlideshowNames => _settings.SlideshowNames;
+
+    /// <summary>The upright photo's width over height, if the index knows its size (for the names on faces).</summary>
+    internal static double? AspectOf(IndexedPhoto photo)
+    {
+        if (photo.Width is not > 0 || photo.Height is not > 0)
+            return null;
+        var flipped = PhotoGallery.Core.Metadata.Orientation.Normalize(photo.Orientation) >= 5;
+        return flipped ? (double)photo.Height.Value / photo.Width.Value : (double)photo.Width.Value / photo.Height.Value;
+    }
+
+    public void SaveSlideshow(int seconds, int minRating, bool lightTable, IReadOnlyCollection<string> offMoves, int gap, bool titleCard, bool fadeBetween, bool names = true)
     {
         var off = AmbientOptions.All.Where(offMoves.Contains).ToList();
         if (seconds == _settings.SlideshowSeconds && minRating == _settings.SlideshowMinRating && lightTable == _settings.SlideshowLightTable &&
-            off.SequenceEqual(_settings.SlideshowOffMoves) && gap == _settings.SlideshowSpecialGap && titleCard == _settings.SlideshowTitleCard && fadeBetween == _settings.SlideshowFadeBetween)
+            off.SequenceEqual(_settings.SlideshowOffMoves) && gap == _settings.SlideshowSpecialGap && titleCard == _settings.SlideshowTitleCard && fadeBetween == _settings.SlideshowFadeBetween && names == _settings.SlideshowNames)
             return;
         _settings.SlideshowOffMoves = off;
         _settings.SlideshowSpecialGap = gap;
         _settings.SlideshowTitleCard = titleCard;
         _settings.SlideshowFadeBetween = fadeBetween;
+        _settings.SlideshowNames = names;
         _settings.SlideshowLightTable = lightTable;
         _settings.SlideshowSeconds = seconds;
         _settings.SlideshowMinRating = minRating;
@@ -162,7 +174,7 @@ public sealed partial class MainViewModel
     /// </summary>
     public IReadOnlyList<Slide> SlidesOf(IEnumerable<PhotoItemViewModel> items) =>
         SlidePlaylist.Build(items.Select(i => new SlideCandidate(i.Path, i.IsVideo, i.Rating, i.Photo.Rejected,
-                                                                 Taken: i.Photo.DateTaken?.Local, Place: PlaceOf(i.Photo), Faces: FacesOf(i.Photo), Country: i.Photo.Place?.CountryCode, Tags: i.Photo.Tags,
+                                                                 Taken: i.Photo.DateTaken?.Local, Place: PlaceOf(i.Photo), Faces: FacesOf(i.Photo), Country: i.Photo.Place?.CountryCode, Tags: i.Photo.Tags, Aspect: AspectOf(i.Photo),
                                                                  StackKey: StackOf(i) is [var first, ..] ? first.Path : null,
                                                                  IsStackBest: i.IsBestShot)),
                             SlideshowMinRating, IsPrivateMode);
@@ -193,7 +205,7 @@ public sealed partial class MainViewModel
             App.Trace($"slideshow stacks: {ex.Message}");
         }
         return SlidePlaylist.Build(items.Select(i => new SlideCandidate(i.Path, i.IsVideo, i.Rating, i.Photo.Rejected,
-                                                                        Taken: i.Photo.DateTaken?.Local, Place: PlaceOf(i.Photo), Faces: FacesOf(i.Photo), Country: i.Photo.Place?.CountryCode, Tags: i.Photo.Tags,
+                                                                        Taken: i.Photo.DateTaken?.Local, Place: PlaceOf(i.Photo), Faces: FacesOf(i.Photo), Country: i.Photo.Place?.CountryCode, Tags: i.Photo.Tags, Aspect: AspectOf(i.Photo),
                                                                         StackKey: stackOf.TryGetValue(i, out var s) ? s.Key : null,
                                                                         IsStackBest: stackOf.TryGetValue(i, out var b) && b.Best)),
                                    SlideshowMinRating, IsPrivateMode);
