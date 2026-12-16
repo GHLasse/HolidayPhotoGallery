@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using PhotoGallery.Core.Slideshow;
+using PhotoGallery.Core.Video;
 using Windows.UI;
 
 namespace PhotoGallery.App.Controls;
