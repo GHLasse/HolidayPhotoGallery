@@ -9,8 +9,9 @@ namespace PhotoGallery.App;
 /// app's own title bar (content extended into the title bar): Lasse saw it as a thin white line through a whole slideshow
 /// (2026-12-16). His log showed the window, its frame and its client area all 3840x2160 but the app's content only 2159 px
 /// high, also with the title bar given back to the system, so the gap is inside the window and no frame setting removes it.
-/// So full screen is now a window without border and title bar, laid over the whole display and one pixel above it: the
-/// content then covers every pixel row of the screen even when the first one is held back. Windows treats a window that
+/// So full screen is now a window without border and title bar, square corners and no frame colour, laid over the whole
+/// display and two pixels beyond it on every side: the frame line Windows 11 draws round such a window (a white line on
+/// every edge, Lasse 2026-12-16) and the row the content holds back at the top lie outside the screen. Windows treats a window that
 /// covers the whole display as full screen (no task bar). Sizes are written to activity.log ("full screen frame ...").
 /// </summary>
 public sealed partial class MainWindow
@@ -43,8 +44,10 @@ public sealed partial class MainWindow
             bare.IsMaximizable = false;
             bare.IsMinimizable = false;
             AppWindow.SetPresenter(bare);
-            // One pixel above the display and one taller: the content covers the top row even when it keeps one back.
-            AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(display.X, display.Y - 1, display.Width, display.Height + 1));
+            // Two pixels beyond the display on every side: the frame line that Windows 11 draws round a window without
+            // a title bar (a white line on every edge, Lasse 2026-12-16) and the row the content keeps back at the top lie
+            // outside the screen.
+            AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(display.X - Overshoot, display.Y - Overshoot, display.Width + 2 * Overshoot, display.Height + 2 * Overshoot));
         }
         catch (Exception ex)
         {
@@ -52,9 +55,15 @@ public sealed partial class MainWindow
             AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
         }
         SetBorderColour(DwmColourNone);
+        SetCorners(DwmCornersSquare);
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, async () =>
         {
             await Task.Delay(600);
+            if (_fullScreen)
+            {
+                SetBorderColour(DwmColourNone); // again: changing the presenter may have set the frame up anew
+                SetCorners(DwmCornersSquare);
+            }
             LogFrame("after");
         });
     }
@@ -69,6 +78,7 @@ public sealed partial class MainWindow
             return;
         }
         SetBorderColour(DwmColourDefault);
+        SetCorners(DwmCornersDefault);
         try
         {
             if (_presenterBeforeFullScreen is { } before && before.Kind != AppWindowPresenterKind.FullScreen)
@@ -86,6 +96,23 @@ public sealed partial class MainWindow
         AppTitleBar.Visibility = _titleBarBeforeFullScreen;
         _presenterBeforeFullScreen = null;
         _fullScreen = false;
+    }
+
+    private const int Overshoot = 2;
+    private const int DwmCornerPreference = 33;
+    private const uint DwmCornersDefault = 0, DwmCornersSquare = 1;
+
+    private void SetCorners(uint preference)
+    {
+        try
+        {
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            _ = DwmSetWindowAttribute(hwnd, DwmCornerPreference, ref preference, sizeof(uint)); // Windows 11 only; ignored before
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+        {
+            // Not there: nothing to change.
+        }
     }
 
     private const uint DwmColourNone = 0xFFFFFFFE, DwmColourDefault = 0xFFFFFFFF;
