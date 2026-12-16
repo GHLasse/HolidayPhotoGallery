@@ -26,6 +26,28 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
     /// <summary>What a move without a drawing of its own is shown as.</summary>
     public static readonly ISlideTransition Fallback = new FadeTransition(SlideTransitions.FadeTime);
 
+    /// <summary>Whether a move is drawn as the player draws it (else the video shows a plain fade for it).</summary>
+    public static bool IsDrawn(string key) => Native.Contains(key);
+
+    private int _lastStill = -1;
+
+    /// <summary>Frames that were the same as the one before (a photo standing still) and were not drawn again.</summary>
+    public int StillFrames { get; private set; }
+
+    /// <summary>Whether a frame at <paramref name="time"/> looks exactly like the frame drawn before it (a photo at rest, nothing moving on it).</summary>
+    public bool SameAsLast(TimeSpan time)
+    {
+        var moment = timeline.At(time);
+        var same = _lastStill >= 0 && moment.Index == _lastStill && IsStill(moment, time);
+        if (same)
+            StillFrames++;
+        return same;
+    }
+
+    private bool IsStill(ShowMoment moment, TimeSpan time) =>
+        moment.TitleT is null && (moment.Previous is null || moment.MoveT >= 1) && (timeline.Length - time).TotalSeconds >= 1
+        && (moment.Step.Names is null || moment.Local.TotalSeconds < moment.Step.Names.RestAt);
+
     private static readonly HashSet<string> Native = ["fade", "cut", "fade-in", "fade-out", "light-table", "washing-line", "face-to-face", "photo-pile"];
 
     private readonly Dictionary<string, SlideImage?> _covers = [];
@@ -36,6 +58,8 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
     public async Task RenderAsync(int frame, TimeSpan time, CanvasRenderTarget target)
     {
         var moment = timeline.At(time);
+        var still = IsStill(moment, time) ? moment.Index : -1;
+        _lastStill = -1;
         if (moment.Previous is not null && moment.Step.Transition is WashingLineTransition lineMove)
             await FitLineAsync(lineMove);
         if (moment.Previous is not null && moment.Step.Transition is FaceToFaceTransition faceMove)
@@ -106,6 +130,7 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
         var left = (timeline.Length - time).TotalSeconds;
         if (left < 1)
             ds.FillRectangle(0, 0, W, H, Color.FromArgb((byte)Math.Clamp(255 * (1 - left), 0, 255), 0, 0, 0));
+        _lastStill = still;
     }
 
 

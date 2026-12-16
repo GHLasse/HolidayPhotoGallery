@@ -50,8 +50,14 @@ public sealed class ShowVideoExport
             return clip;
         }) : null;
         App.Trace($"save video: {_script.Steps.Count} slides, {Timeline.Length.TotalSeconds:0} s, songs {(_withMusic ? _script.Songs.Count : 0)}");
-        var encoder = new VideoEncoder(_format, Timeline.Length, renderer.RenderAsync, audio);
+        // Which moves the show used and which of them the video draws as the player does (the others come out as a plain fade).
+        var moves = _script.Steps.GroupBy(step => step.Transition.Key).Select(g => (Key: g.Key, Count: g.Count())).ToList();
+        App.Trace("save video moves: " + string.Join(", ", moves.Select(m => $"{m.Key} x{m.Count}{(ShowRenderer.IsDrawn(m.Key) ? "" : " (plain fade)")}")));
+        App.Trace($"save video names: {_script.Steps.Count(step => step.Names is not null)} slides with names");
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var encoder = new VideoEncoder(_format, Timeline.Length, renderer.RenderAsync, audio, renderer.SameAsLast);
         await encoder.SaveAsync(path, progress, cancel);
+        App.Trace($"save video done: {FrameCount} frames in {clock.Elapsed.TotalSeconds:0} s, {renderer.StillFrames} of them a photo standing still (not drawn again)");
         if (audio is not null)
         {
             SoundSeconds = encoder.SoundSeconds;
