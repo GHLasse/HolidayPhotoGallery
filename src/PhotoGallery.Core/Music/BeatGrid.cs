@@ -177,14 +177,36 @@ public interface IBeatClock
     int Generation { get; }
 }
 
+/// <summary>Where a song's beat grid comes from: shipped with the app for the built-in songs, found on this PC for the user's own.</summary>
+public interface IBeatLookup
+{
+    /// <summary>The grid of a song, or null when it isn't known (yet) or has no steady pulse.</summary>
+    BeatGrid? GridOf(Song song);
+}
+
+/// <summary>The first lookup that knows a song's beats.</summary>
+public sealed class BeatLookups(params IBeatLookup[] sources) : IBeatLookup
+{
+    public BeatGrid? GridOf(Song song) => sources.Select(s => s.GridOf(song)).FirstOrDefault(g => g is not null);
+}
+
+/// <summary>The beats found for the user's own songs (<see cref="MusicIndex"/>), looked up by the song's file.</summary>
+public sealed class FolderBeats(MusicIndex index) : IBeatLookup
+{
+    public BeatGrid? GridOf(Song song) =>
+        song.IsBuiltIn || song.File is not { Length: > 0 } file ? null : index.GetBeats(file) is { IsUsable: true } grid ? grid : null;
+}
+
 /// <summary>The beat grids of the built-in songs, read from <c>beats.json</c> next to <c>tracks.json</c>.</summary>
-public sealed class BeatCatalogue
+public sealed class BeatCatalogue : IBeatLookup
 {
     private readonly Dictionary<string, BeatGrid> _grids;
 
     public BeatCatalogue(Dictionary<string, BeatGrid> grids) => _grids = grids;
 
     public static BeatCatalogue Empty { get; } = new([]);
+
+    public BeatGrid? GridOf(Song song) => song.IsBuiltIn ? GridOf(song.Id) : null;
 
     public BeatGrid? GridOf(string songId) => _grids.TryGetValue(songId, out var g) && g.IsUsable ? g : null;
 

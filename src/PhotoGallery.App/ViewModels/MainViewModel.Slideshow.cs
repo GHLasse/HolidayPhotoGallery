@@ -89,8 +89,8 @@ public sealed partial class MainViewModel
 
     private static readonly Lazy<BeatCatalogue> s_beats = new(() => BeatCatalogue.Load(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "music")));
 
-    /// <summary>The beats of the built-in songs: photos change in their rhythm.</summary>
-    public BeatCatalogue MusicBeats => s_beats.Value;
+    /// <summary>The beats of the songs (built-in ones ship with theirs, the user's own are found on this PC): photos change in their rhythm.</summary>
+    public IBeatLookup MusicBeats => new BeatLookups(s_beats.Value, new FolderBeats(MusicIndex));
 
     public bool SlideshowMusic => _settings.SlideshowMusic;
 

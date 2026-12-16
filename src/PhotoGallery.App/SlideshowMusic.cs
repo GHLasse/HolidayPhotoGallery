@@ -17,13 +17,13 @@ public sealed class SlideshowMusic : IDisposable, IBeatClock
     private readonly DispatcherQueueTimer _fader;
     private readonly MusicPlan _plan;
     private readonly ISongSource _source;
-    private readonly BeatCatalogue _beats;
+    private readonly IBeatLookup _beats;
     private readonly double _volume;
     private int _index = -1;
     private double _current;
     private bool _muted, _ducked, _paused, _releasing, _disposed, _animate;
 
-    public SlideshowMusic(MusicPlan plan, ISongSource source, int volumePercent, bool animations, BeatCatalogue? beats = null)
+    public SlideshowMusic(MusicPlan plan, ISongSource source, int volumePercent, bool animations, IBeatLookup? beats = null)
     {
         _plan = plan;
         _beats = beats ?? BeatCatalogue.Empty;
@@ -46,12 +46,26 @@ public sealed class SlideshowMusic : IDisposable, IBeatClock
     /// <summary>The song playing now.</summary>
     public Song? Current => _index >= 0 && _index < _plan.Tracks.Count ? _plan.Tracks[_index] : null;
 
-    /// <summary>The beats of the song playing, when they are known (built-in songs ship with theirs).</summary>
     /// <summary>The songs of the show in playing order with their files, for a video made from the show (songs without a file are left out).</summary>
     public IReadOnlyList<(Song Song, string Path)> Songs()
         => _plan.Tracks.Select(t => (Song: t, Path: _source.PathOf(t))).Where(x => x.Path is not null).Select(x => (x.Song, x.Path!)).ToList();
 
-    public BeatGrid? Grid => Current is { } song ? _beats.GridOf(song.Id) : null;
+    /// <summary>The beats of the song playing, when they are known (built-in songs ship with theirs, the user's own are found on this PC).</summary>
+    public BeatGrid? Grid
+    {
+        get
+        {
+            if (_gridGeneration != Generation) // looked up once per song, not on every tick
+            {
+                _grid = Current is { } song ? _beats.GridOf(song) : null;
+                _gridGeneration = Generation;
+            }
+            return _grid;
+        }
+    }
+
+    private BeatGrid? _grid;
+    private int _gridGeneration = -1;
 
     /// <summary>How far the song has played; null before it starts or while it changes.</summary>
     public TimeSpan? Position
