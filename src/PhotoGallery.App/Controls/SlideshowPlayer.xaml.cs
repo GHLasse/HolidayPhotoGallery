@@ -154,7 +154,7 @@ public sealed partial class SlideshowPlayer : UserControl
             _session.FitTo(TimeSpan.FromSeconds(Math.Max(musicSeconds.Value - (titleShown ? MusicFit.TitleSeconds : 0), MusicFit.MinPhoto)));
         _animations = animations;
         StartAmbient(ambient, animations, slides, options ?? AmbientOptions.Default, chronological);
-        StartMusic(music, slides[Math.Clamp(startAt, 0, slides.Count - 1)].IsVideo);
+        StartMusic(music, slides[Math.Clamp(startAt, 0, slides.Count - 1)].IsVideo, titleShown);
         ControlBar.OpacityTransition = animations ? new ScalarTransition { Duration = TimeSpan.FromMilliseconds(250) } : null;
         UpdatePauseButton();
         Visibility = Visibility.Visible;
@@ -647,6 +647,7 @@ public sealed partial class SlideshowPlayer : UserControl
         StopAmbient();
         _titleVersion++;
         _titleLeft = TimeSpan.Zero;
+        HideNowPlaying(fade: false);
         TitleCardView.Opacity = 0;
         TitleCardView.Visibility = Visibility.Collapsed;
         _music?.Release();
@@ -887,15 +888,57 @@ public sealed partial class SlideshowPlayer : UserControl
 
     private SlideshowMusic? _music;
 
-    private void StartMusic(SlideshowMusic? music, bool firstIsVideo)
+    private bool _firstSongOnCard;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _nowPlayingHider;
+
+    /// <summary>A song starts: its name shows at the bottom right for a few seconds (the first one is on the title card).</summary>
+    private void SongStarted(PhotoGallery.Core.Music.Song song)
+    {
+        if (_firstSongOnCard)
+        {
+            _firstSongOnCard = false;
+            return;
+        }
+        if (TitleCards.SongText(song) is not { } text)
+            return;
+        NowPlayingText.Text = text;
+        NowPlaying.Visibility = Visibility.Visible;
+        NowPlaying.OpacityTransition = _animations ? new ScalarTransition { Duration = TimeSpan.FromMilliseconds(500) } : null;
+        NowPlaying.Opacity = 1;
+        _nowPlayingHider ??= CreateNowPlayingHider();
+        _nowPlayingHider.Stop();
+        _nowPlayingHider.Start();
+    }
+
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer CreateNowPlayingHider()
+    {
+        var timer = DispatcherQueue.CreateTimer();
+        timer.Interval = TimeSpan.FromSeconds(6);
+        timer.IsRepeating = false;
+        timer.Tick += (_, _) => HideNowPlaying(fade: true);
+        return timer;
+    }
+
+    private void HideNowPlaying(bool fade)
+    {
+        _nowPlayingHider?.Stop();
+        NowPlaying.OpacityTransition = fade && _animations ? new ScalarTransition { Duration = TimeSpan.FromMilliseconds(500) } : null;
+        NowPlaying.Opacity = 0;
+        if (!fade)
+            NowPlaying.Visibility = Visibility.Collapsed;
+    }
+
+    private void StartMusic(SlideshowMusic? music, bool firstIsVideo, bool firstSongOnCard)
     {
         _music = music;
+        _firstSongOnCard = firstSongOnCard;
         if (_session is not null)
             _session.Beats = music; // photos change in the song's rhythm when its beats are known
         MuteButton.Visibility = music is null ? Visibility.Collapsed : Visibility.Visible;
         if (music is null)
             return;
         music.MutedChanged += UpdateMuteButton;
+        music.SongStarted += SongStarted;
         music.SetDucked(firstIsVideo);
         UpdateMuteButton();
         music.Start();
