@@ -107,12 +107,20 @@ public sealed partial class SlideshowPlayer
             var length = MoveTiming.Fit(move, grid, position.TotalSeconds);
             App.Trace($"ambient move on the beat: {transition.Key} {move.NaturalDuration.TotalSeconds:0.0} s -> {length.TotalSeconds:0.0} s");
         }
-        session.Hold(AmbientPlanner.ExtraHold(transition, session.PhotoTime));
+        // The photo's own time starts once the move has settled; it then rests at least a while (longer when it carries names).
+        if (IsAmbientMove(transition))
+        {
+            _moveToken = session.BeginMove();
+            _moveMinRest = NamesPlannedFor(session) ? TimeSpan.FromSeconds(NameIntros.MinReadSeconds + 0.5) : AmbientPlanner.MinRest;
+        }
         return transition;
     }
 
     // The light table, the washing line, face to face and the photo pile are drawn natively (ShowCurrentAsync takes them before this is asked); the others by a page.
     private static bool IsAmbientMove(ISlideTransition transition) => transition is LightTableTransition or PageTurnTransition or WashingLineTransition or FaceToFaceTransition or PhotoPileTransition or TravelTransition or TripTransition;
+
+    private int _moveToken;
+    private TimeSpan _moveMinRest;
 
     private const int NeighboursEachSide = 8;
 

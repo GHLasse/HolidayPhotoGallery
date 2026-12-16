@@ -24,6 +24,9 @@ public static class NameIntros
     /// <summary>A photo must stay at least this long to carry names (the names need their time to be read).</summary>
     public const double MinHoldSeconds = 3.5;
 
+    /// <summary>The photo must really stay at least this long once its names can start (beat and move included), else it carries none.</summary>
+    public const double MinReadSeconds = 3.0;
+
     /// <summary>The aspect assumed for a photo whose size isn't known.</summary>
     public const double DefaultAspect = 1.5;
 

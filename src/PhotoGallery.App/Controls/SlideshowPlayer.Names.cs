@@ -93,15 +93,12 @@ public sealed partial class SlideshowPlayer
             if (width < 64 || height < 64)
                 return;
             var screenAspect = width / height;
-            var photoTime = session.PhotoTime.TotalSeconds;
-            _namePlan ??= NameIntros.Plan(session.Slides, screenAspect, photoTime, session.Index, _namedPeople);
-            if (!_namePlan.TryGetValue(session.Index, out var planned))
-                return;
-            var faces = planned.Where(f => !_namedPeople.Contains(f.Name)).ToList(); // a person named by now (another photo came first) isn't named again
+            var faces = NamedFacesOf(session, screenAspect);
             if (faces.Count == 0)
                 return;
-            var hold = photoTime * (1 - session.Progress);
-            if (hold < NameIntros.MinHoldSeconds)
+            // what is really left: the beat the photo changes on decides, not the planned time
+            var hold = session.RemainingSeconds();
+            if (hold < NameIntros.MinReadSeconds)
                 return;
             var slide = session.Current;
             var front = _front;
@@ -123,6 +120,21 @@ public sealed partial class SlideshowPlayer
             ClearNames();
         }
     }
+
+    /// <summary>The faces planned to be named on the photo now on show (not those named by now).</summary>
+    private List<SlideFace> NamedFacesOf(SlideshowSession session, double screenAspect)
+    {
+        if (!ShowNames || screenAspect <= 0)
+            return new List<SlideFace>();
+        _namePlan ??= NameIntros.Plan(session.Slides, screenAspect, session.PhotoTime.TotalSeconds, session.Index, _namedPeople);
+        return _namePlan.TryGetValue(session.Index, out var planned)
+            ? planned.Where(f => !_namedPeople.Contains(f.Name)).ToList() // a person named by now (another photo came first) isn't named again
+            : new List<SlideFace>();
+    }
+
+    /// <summary>Whether names are planned for the photo that comes on show, so its move must leave it time to be read.</summary>
+    private bool NamesPlannedFor(SlideshowSession session) =>
+        Stage.ActualHeight >= 64 && !session.Current.IsVideo && NamedFacesOf(session, Stage.ActualWidth / Stage.ActualHeight).Count > 0;
 
     /// <summary>When the first ring starts (so that it falls on a beat of the song) and the time between names (a beat), if the song's beats are known.</summary>
     private static (double First, double? Gap) BeatStart(SlideshowSession session)

@@ -33,6 +33,9 @@ public sealed class SlideshowSession
     /// <summary>The slide changes this much before the beat, so the new photo is up when the beat sounds.</summary>
     public const double BeatLead = 0.04;
 
+    /// <summary>The longest a move may hold the photo's own time back (a safety net).</summary>
+    public static readonly TimeSpan MaxMove = TimeSpan.FromSeconds(30);
+
     private readonly TimeSpan _plainTime;
     private TimeSpan? _budget;
     private TimeSpan _real, _slideTime;
@@ -40,6 +43,10 @@ public sealed class SlideshowSession
     private bool _videoFailed;
     private double? _dueAt; // song time (seconds) the photo on show is to change at, when it follows the beat
     private int _dueGeneration;
+    private bool _inMove; // a move is being prepared or played: the photo's own time has not started
+    private int _moveToken;
+    private TimeSpan _moveFor;
+    private double _minShown; // the photo may not change before it has been shown this long (seconds): after a move it rests first
 
     public SlideshowSession(IReadOnlyList<Slide> slides, TimeSpan photoTime, int startAt = 0)
     {
@@ -108,6 +115,13 @@ public sealed class SlideshowSession
         _stay += elapsed;
         if (_budget is not null)
             _real += elapsed;
+        if (_inMove)
+        {
+            _moveFor += elapsed;
+            if (_moveFor > MaxMove)
+                MoveSettled(_moveToken, TimeSpan.Zero, TimeSpan.Zero); // a move that never reports back does not stop the show
+            return SlideStep.Stay; // while a map or page is loading and flying, the new photo is not looked at yet
+        }
         if (WaitsForVideo)
         {
             if (_budget is null)
@@ -118,23 +132,77 @@ public sealed class SlideshowSession
         _shown += elapsed;
         if (Beats is { Grid: { } grid, Position: { } position } clock)
             return OnBeat(clock, grid, position.TotalSeconds);
-        return _shown >= PhotoTime ? MoveTo(Index + 1) : SlideStep.Stay;
+        return _shown >= PhotoTime && _shown.TotalSeconds >= _minShown ? MoveTo(Index + 1) : SlideStep.Stay;
     }
 
     private SlideStep OnBeat(IBeatClock clock, BeatGrid grid, double now)
     {
         var photo = PhotoTime.TotalSeconds;
         var shown = _shown.TotalSeconds;
-        if (_dueAt is null || _dueGeneration != clock.Generation)
-        {
-            // planned once per photo and song: on a bar start if one lies near enough, else on a weaker beat
-            _dueAt = grid.Snap(now - shown, photo) - BeatLead;
-            _dueGeneration = clock.Generation;
-        }
+        var due = DueAt(clock, grid, now);
         // the song's clock may stand still (not started, stuck): the photo then changes on the plain time, a little late
         var late = shown >= Math.Max(BeatGrid.MaxStay * photo, photo + grid.MedianGap) + 0.5;
-        var early = shown < Math.Max(BeatGrid.MinStay * photo, Math.Min(1.0, photo)) - BeatLead;
-        return late || (!early && now >= _dueAt) ? MoveTo(Index + 1) : SlideStep.Stay;
+        var early = shown < Math.Max(MinShown(photo), _minShown) - BeatLead;
+        return late || (!early && now >= due) ? MoveTo(Index + 1) : SlideStep.Stay;
+    }
+
+    private static double MinShown(double photo) => Math.Max(BeatGrid.MinStay * photo, Math.Min(1.0, photo));
+
+    /// <summary>Planned once per photo and song: on a bar start if one lies near enough, else on a weaker beat.</summary>
+    private double DueAt(IBeatClock clock, BeatGrid grid, double now)
+    {
+        if (_dueAt is null || _dueGeneration != clock.Generation)
+        {
+            var photo = PhotoTime.TotalSeconds;
+            var start = now - _shown.TotalSeconds;
+            var min = Math.Max(MinShown(photo), _minShown);
+            _dueAt = grid.SnapEnd(start, photo, min, Math.Max(Math.Max(BeatGrid.MaxStay * photo, photo + grid.MedianGap), min)) - BeatLead;
+            _dueGeneration = clock.Generation;
+        }
+        return _dueAt.Value;
+    }
+
+    /// <summary>How much longer the photo on show will really stay, as far as is known now (the beat it is to change on, else its time).</summary>
+    public double RemainingSeconds()
+    {
+        if (IsFinished)
+            return 0;
+        if (WaitsForVideo)
+            return double.MaxValue;
+        if (_inMove)
+            return PhotoTime.TotalSeconds;
+        if (Beats is { Grid: { IsUsable: true } grid, Position: { } position } clock)
+            return Math.Max(0, DueAt(clock, grid, position.TotalSeconds) - position.TotalSeconds);
+        return Math.Max(0, Math.Max(PhotoTime.TotalSeconds, _minShown) - _shown.TotalSeconds);
+    }
+
+    /// <summary>
+    /// A move into the photo on show begins (its page loads, its animation plays): the photo's own time stands still
+    /// until <see cref="MoveSettled"/>. Returns the token to settle it with.
+    /// </summary>
+    public int BeginMove()
+    {
+        _inMove = true;
+        _moveFor = TimeSpan.Zero;
+        return ++_moveToken;
+    }
+
+    /// <summary>
+    /// The move is over after <paramref name="played"/> of animation: its time counts towards the photo's, but the photo
+    /// then rests at least <paramref name="minRest"/> (longer for a photo that carries names). A move already stepped
+    /// past (another token) changes nothing.
+    /// </summary>
+    public void MoveSettled(int token, TimeSpan played, TimeSpan minRest)
+    {
+        if (!_inMove || token != _moveToken)
+            return;
+        _inMove = false;
+        var rest = PhotoTime - played;
+        if (rest < minRest)
+            rest = minRest;
+        _shown = PhotoTime - rest;
+        _minShown = (_shown + minRest).TotalSeconds;
+        _dueAt = null; // planned again from the song's position at the next tick
     }
 
     /// <summary>The video on show played to its end.</summary>
@@ -188,6 +256,8 @@ public sealed class SlideshowSession
         _stay = TimeSpan.Zero;
         _shown = TimeSpan.Zero;
         _dueAt = null;
+        _inMove = false;
+        _minShown = 0;
         _videoFailed = false;
         Refit();
         return SlideStep.Moved;
