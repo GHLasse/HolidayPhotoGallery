@@ -23,12 +23,15 @@ public sealed partial class MainWindow
             var hd = new RadioButton { Content = Tr("HD (1920 × 1080, 60 frames per second)"), IsChecked = true, GroupName = "videosize" };
             var fourK = new RadioButton { Content = Tr("4K (3840 × 2160, 60 frames per second)"), GroupName = "videosize" };
             var music = new CheckBox { Content = Tr("With the music"), IsChecked = true, Visibility = script.HasMusic ? Visibility.Visible : Visibility.Collapsed };
+            var hasNames = script.Steps.Any(step => step.Names is not null);
+            var names = new CheckBox { Content = Tr("Show names"), IsChecked = true, Visibility = hasNames ? Visibility.Visible : Visibility.Collapsed };
             var minutes = Math.Max(1, (int)Math.Round(script.Length.TotalMinutes));
             var panel = new StackPanel { Spacing = 8 };
             panel.Children.Add(new TextBlock { Text = Tr("The video is as long as the show was: about {0} min. 4K takes the longest to make.", minutes), TextWrapping = TextWrapping.Wrap });
             panel.Children.Add(hd);
             panel.Children.Add(fourK);
             panel.Children.Add(music);
+            panel.Children.Add(names);
             var dialog = new ContentDialog
             {
                 XamlRoot = Root.XamlRoot,
@@ -42,6 +45,8 @@ public sealed partial class MainWindow
                 return;
             var format = fourK.IsChecked == true ? VideoFormat.FourK : VideoFormat.Hd;
             var withMusic = music.IsChecked == true;
+            if (hasNames && names.IsChecked != true)
+                script = script.WithoutNames();
 
             var picker = new FileSavePicker { SuggestedStartLocation = PickerLocationId.VideosLibrary, SuggestedFileName = SafeFileName(script.Title?.Title ?? Tr("Slideshow")) };
             picker.FileTypeChoices.Add("MP4", [".mp4"]);
