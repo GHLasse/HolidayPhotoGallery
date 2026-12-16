@@ -55,7 +55,11 @@ public sealed partial class MainWindow
             if (file is null)
                 return;
 
-            var export = new ShowVideoExport(script, format, withMusic, new PhotoGallery.App.Video.MoveStyle(TableColours, LineColours, MoveCulture(), () => (FaceBackground(), FaceAccent())));
+            // The page moves (page turn, flight, trip) are drawn by web pages that sit beside the window while the video is made.
+            var pages = script.Steps.Any(step => ShowRenderer.PageKeys.Contains(step.Transition.Key))
+                ? new PageMoves(DispatcherQueue, Root, script, format, MoveCulture(), (a, b) => ViewModel.TripPathAsync(a.Taken, b.Taken))
+                : null;
+            var export = new ShowVideoExport(script, format, withMusic, new PhotoGallery.App.Video.MoveStyle(TableColours, LineColours, MoveCulture(), () => (FaceBackground(), FaceAccent())), pages);
             var photos = script.Steps.Count;
             var stopwatch = Stopwatch.StartNew();
             var ran = await ViewModel.RunJobAsync(async (report, cancel) =>
@@ -80,6 +84,10 @@ public sealed partial class MainWindow
                 catch (OperationCanceledException)
                 {
                     ViewModel.Inform(Tr("Saving the video was stopped."));
+                }
+                finally
+                {
+                    pages?.Dispose();
                 }
             });
             _ = ran;

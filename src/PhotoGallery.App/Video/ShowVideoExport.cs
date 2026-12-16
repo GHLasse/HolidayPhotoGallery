@@ -10,9 +10,11 @@ public sealed class ShowVideoExport
     private readonly VideoFormat _format;
     private readonly bool _withMusic;
     private readonly MoveStyle? _style;
+    private readonly PageMoves? _pages;
 
-    public ShowVideoExport(ShowScript script, VideoFormat format, bool withMusic, MoveStyle? style = null)
+    public ShowVideoExport(ShowScript script, VideoFormat format, bool withMusic, MoveStyle? style = null, PageMoves? pages = null)
     {
+        _pages = pages;
         _style = style;
         _script = script;
         _format = format;
@@ -41,7 +43,7 @@ public sealed class ShowVideoExport
     {
         using var images = new SlideImages(CanvasDevice.GetSharedDevice(), _format.Width, _format.Height);
         using var thumbs = new SlideImages(CanvasDevice.GetSharedDevice(), Math.Max(2, _format.Width / 3), Math.Max(2, _format.Height / 3), 24);
-        using var renderer = new ShowRenderer(Timeline, images, _format, _style, thumbs);
+        using var renderer = new ShowRenderer(Timeline, images, _format, _style, thumbs, _pages is null ? null : _pages.FrameAsync);
         var audio = _withMusic ? AudioMix.For(_script, path =>
         {
             var clip = PcmDecoder.Decode(path);
@@ -52,11 +54,13 @@ public sealed class ShowVideoExport
         App.Trace($"save video: {_script.Steps.Count} slides, {Timeline.Length.TotalSeconds:0} s, songs {(_withMusic ? _script.Songs.Count : 0)}");
         // Which moves the show used and which of them the video draws as the player does (the others come out as a plain fade).
         var moves = _script.Steps.GroupBy(step => step.Transition.Key).Select(g => (Key: g.Key, Count: g.Count())).ToList();
-        App.Trace("save video moves: " + string.Join(", ", moves.Select(m => $"{m.Key} x{m.Count}{(ShowRenderer.IsDrawn(m.Key) ? "" : " (plain fade)")}")));
+        App.Trace("save video moves: " + string.Join(", ", moves.Select(m => $"{m.Key} x{m.Count}{(ShowRenderer.IsDrawn(m.Key, _pages is not null) ? "" : " (plain fade)")}")));
         App.Trace($"save video names: {_script.Steps.Count(step => step.Names is not null)} slides with names");
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var encoder = new VideoEncoder(_format, Timeline.Length, renderer.RenderAsync, audio, renderer.SameAsLast);
         await encoder.SaveAsync(path, progress, cancel);
+        if (_pages is not null)
+            App.Trace($"save video page moves: {_pages.FailedMoves} could not be built");
         App.Trace($"save video done: {FrameCount} frames in {clock.Elapsed.TotalSeconds:0} s, {renderer.StillFrames} of them a photo standing still (not drawn again)");
         if (audio is not null)
         {

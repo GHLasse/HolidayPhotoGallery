@@ -1,10 +1,12 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Graphics.Canvas;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.Web.WebView2.Core;
 using PhotoGallery.App.Imaging;
 using PhotoGallery.Core.Library;
+using Windows.Storage.Streams;
 
 namespace PhotoGallery.App.Controls;
 
@@ -298,6 +300,36 @@ internal sealed class AmbientStage(WebView2 web, string assetFolder = "ambient",
         {
             _done = null;
         }
+    }
+
+    /// <summary>
+    /// For saving a video: gives the view a fixed size in device-independent pixels (the page is then taken as a picture of
+    /// exactly that size), still parked beside the screen.
+    /// </summary>
+    public void SizeTo(double width, double height)
+    {
+        web.Width = width;
+        web.Height = height;
+        web.HorizontalAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Left;
+        web.VerticalAlignment = Microsoft.UI.Xaml.VerticalAlignment.Top;
+    }
+
+    /// <summary>
+    /// For saving a video: the prepared move at a moment (0 to 1) as a picture. Call on the UI thread only (a WebView2 is
+    /// bound to it); the picture is the caller's to dispose.
+    /// </summary>
+    public async Task<CanvasBitmap?> CaptureAsync(double t, CanvasDevice device)
+    {
+        if (!IsReady)
+            return null;
+        var core = web.CoreWebView2;
+        // The page draws the moment; two animation frames later it is on screen and can be taken.
+        var expression = $"A.seek({t.ToString("0.#####", System.Globalization.CultureInfo.InvariantCulture)}); new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))";
+        await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", JsonSerializer.Serialize(new { expression, awaitPromise = true }));
+        using var stream = new InMemoryRandomAccessStream();
+        await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream);
+        stream.Seek(0);
+        return await CanvasBitmap.LoadAsync(device, stream);
     }
 
     /// <summary>Stops waiting for the move now (a key was pressed during it).</summary>
