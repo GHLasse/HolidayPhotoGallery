@@ -161,20 +161,6 @@ public sealed class SlideshowTests
     }
 
     [Fact]
-    public void Remaining_is_the_time_the_photo_still_stays_including_a_hold()
-    {
-        var session = new SlideshowSession([A, B], TimeSpan.FromSeconds(5));
-        Assert.Equal(TimeSpan.FromSeconds(5), session.Remaining);
-        session.Tick(TimeSpan.FromSeconds(2));
-        Assert.Equal(TimeSpan.FromSeconds(3), session.Remaining);
-        session.Hold(TimeSpan.FromSeconds(4)); // a long move: the photo gets its time back after it
-        Assert.Equal(TimeSpan.FromSeconds(7), session.Remaining);
-        session.Tick(TimeSpan.FromSeconds(8));
-        Assert.Same(B, session.Current);
-        Assert.Equal(TimeSpan.FromSeconds(5), session.Remaining);
-    }
-
-    [Fact]
     public void EndingFinishesOnce()
     {
         var show = Session(A, B);

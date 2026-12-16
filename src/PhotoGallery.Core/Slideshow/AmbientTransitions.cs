@@ -506,10 +506,6 @@ public sealed class AmbientPlanner(LandMask? land = null, Random? random = null,
     /// </summary>
     public static TimeSpan ExtraHold(ISlideTransition transition, TimeSpan photoTime)
     {
-        // The map moves (flight, car or boat trip) take 5 to 10 s: the photo they arrive at gets its whole time after them,
-        // as if the move took no time (Lasse 2026-12-16: the photo after a map animation was shown far too short).
-        if (transition is TravelTransition or TripTransition)
-            return transition.Duration;
         var rest = photoTime - transition.Duration;
         return rest >= MinRest || transition is not (LightTableTransition or PageTurnTransition or WashingLineTransition or FaceToFaceTransition or PhotoPileTransition or TravelTransition or TripTransition) ? TimeSpan.Zero : MinRest - rest;
     }

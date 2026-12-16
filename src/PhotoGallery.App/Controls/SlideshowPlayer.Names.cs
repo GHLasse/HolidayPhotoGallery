@@ -100,7 +100,7 @@ public sealed partial class SlideshowPlayer
             var faces = planned.Where(f => !_namedPeople.Contains(f.Name)).ToList(); // a person named by now (another photo came first) isn't named again
             if (faces.Count == 0)
                 return;
-            var hold = session.Remaining.TotalSeconds; // the time the photo really still stays (beat changes, long moves)
+            var hold = photoTime * (1 - session.Progress);
             if (hold < NameIntros.MinHoldSeconds)
                 return;
             var slide = session.Current;
