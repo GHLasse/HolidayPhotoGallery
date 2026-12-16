@@ -7,7 +7,18 @@ namespace PhotoGallery.Core.Video;
 /// <param name="Slide">The photo (or video).</param>
 /// <param name="Transition">The move from the slide before (a fade or cut for the first slide).</param>
 /// <param name="Hold">How long the slide stays on show, counted from the start of its move. Never shorter than the move.</param>
-public sealed record ShowStep(Slide Slide, ISlideTransition Transition, TimeSpan Hold);
+/// <param name="Names">The names shown on the slide's faces while it was played, or null (none). A video draws them with the same functions (<see cref="NameLabelLayout.At"/>).</param>
+public sealed record ShowStep(Slide Slide, ISlideTransition Transition, TimeSpan Hold, StepNames? Names = null);
+
+/// <summary>
+/// The rings and names the live show drew on one slide. A frame at <c>t</c> seconds from the slide's start draws
+/// <c>NameLabelLayout.At(label, t - RestAt, HoldAtRest)</c> for each label (nothing before <see cref="RestAt"/>).
+/// </summary>
+/// <param name="Labels">Where each name goes and when it starts, counted from the photo being at rest.</param>
+/// <param name="RestAt">Seconds from the start of the slide's move until the photo is at rest.</param>
+/// <param name="HoldAtRest">How long the photo stays once it is at rest.</param>
+/// <param name="PhotoAspect">The photo's width over height (the labels' positions are laid out for it and the screen at the time).</param>
+public sealed record StepNames(IReadOnlyList<NameLabel> Labels, double RestAt, double HoldAtRest, double PhotoAspect);
 
 /// <summary>A song of a show: it plays from <paramref name="Start"/> (counted from the start of the video) for its whole length.</summary>
 public sealed record ShowSong(Song Song, string Path, TimeSpan Start, TimeSpan Length);
@@ -27,6 +38,9 @@ public sealed record ShowScript(IReadOnlyList<ShowStep> Steps, TitleCard? Title,
     public TimeSpan Length => TitleLength + Steps.Aggregate(TimeSpan.Zero, (sum, s) => sum + s.Hold);
 
     public bool HasMusic => Songs.Count > 0;
+
+    /// <summary>The same show without the names on faces (the "Show names" check box of the save dialog off).</summary>
+    public ShowScript WithoutNames() => this with { Steps = Steps.Select(s => s with { Names = null }).ToList() };
 }
 
 /// <summary>Writes down a show while the player runs it.</summary>
@@ -42,6 +56,13 @@ public sealed class ShowRecorder
     /// <summary>A slide is shown with a move; it stays <paramref name="hold"/> (the move's own time if that is longer).</summary>
     public void Step(Slide slide, ISlideTransition transition, TimeSpan hold)
         => _steps.Add(new ShowStep(slide, transition, hold < transition.Duration ? transition.Duration : hold));
+
+    /// <summary>The names shown on the slide recorded last.</summary>
+    public void Names(StepNames names)
+    {
+        if (_steps.Count > 0)
+            _steps[^1] = _steps[^1] with { Names = names };
+    }
 
     public void Title(TitleCard card, TimeSpan length)
     {

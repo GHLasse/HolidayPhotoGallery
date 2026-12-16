@@ -106,7 +106,11 @@ public sealed partial class SlideshowPlayer : UserControl
         var songs = music.Songs();
         var recorder = new ShowRecorder();
         foreach (var step in script.Steps)
+        {
             recorder.Step(step.Slide, step.Transition, step.Hold);
+            if (step.Names is { } names)
+                recorder.Names(names);
+        }
         if (_recordedCard is { } card)
             recorder.Title(card, script.TitleLength);
         var length = script.Length;
@@ -149,6 +153,7 @@ public sealed partial class SlideshowPlayer : UserControl
         _recorder = new ShowRecorder();
         _recordedCard = null;
         _ending = false;
+        ResetNames();
         var titleShown = card is not null && startAt == 0 && !slides[0].IsVideo;
         if (musicSeconds is > 0) // the show ends with the song: the title card's time is part of it
             _session.FitTo(TimeSpan.FromSeconds(Math.Max(musicSeconds.Value - (titleShown ? MusicFit.TitleSeconds : 0), MusicFit.MinPhoto)));
@@ -219,6 +224,15 @@ public sealed partial class SlideshowPlayer : UserControl
     }
 
     private async Task ShowCurrentAsync(ISlideTransition transition)
+    {
+        ClearNames(); // the names of the photo before go with it
+        var show = ShowCurrentCoreAsync(transition);
+        var version = _version; // set by the call above before its first wait
+        await show;
+        await BeginNamesAsync(transition, version);
+    }
+
+    private async Task ShowCurrentCoreAsync(ISlideTransition transition)
     {
         if (_session is not { } session)
             return;
@@ -639,6 +653,7 @@ public sealed partial class SlideshowPlayer : UserControl
 
     private void StopEverything()
     {
+        ClearNames();
         _endCardUp = false;
         _endScript = null;
         EndCard.Visibility = Visibility.Collapsed;

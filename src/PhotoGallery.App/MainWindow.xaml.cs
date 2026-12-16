@@ -2226,6 +2226,13 @@ public sealed partial class MainWindow : Window
         slideBetween.Items.Add(Tr("Instant"));
         slideBetween.Items.Add(Tr("Fade"));
         slideBetween.SelectedIndex = ViewModel.SlideshowFadeBetween ? 1 : 0;
+        var slideNames = new ToggleSwitch
+        {
+            Header = Tr("Show names of people"),
+            OnContent = Tr("On"),
+            OffContent = Tr("Off"),
+            IsOn = ViewModel.SlideshowNames,
+        };
         var slideLightTable = new ToggleSwitch
         {
             Header = Tr("Special animations"),
@@ -2299,6 +2306,14 @@ public sealed partial class MainWindow : Window
                 new TextBlock
                 {
                     Text = Tr("Photos of one day in one place just fade into each other. A new day or a new place always gets its own animation, and in between one of the animations above breaks the run now and then. With Windows animations off, photos just fade."),
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
+                },
+                new TextBlock { Text = Tr("People"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], Margin = new Thickness(0, 8, 0, 0) },
+                slideNames,
+                new TextBlock
+                {
+                    Text = Tr("A ring is drawn round a person’s face and their name appears beside it, once per person in a show. Only people named in the photos’ files are shown, and not hidden ones."),
                     TextWrapping = TextWrapping.Wrap,
                     Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
                 },
@@ -2703,7 +2718,7 @@ public sealed partial class MainWindow : Window
             ViewModel.SaveDefaultSort(defaultSort.SelectedIndex);
         ViewModel.SaveAutoAdvance(autoAdvance.IsOn);
         ViewModel.SaveSlideshow(MainViewModel.SlideshowSecondChoices[Math.Max(0, slideSeconds.SelectedIndex)], Math.Max(0, slideRating.SelectedIndex), slideLightTable.IsOn,
-            moveBoxes.Where(m => m.Value.IsChecked != true).Select(m => m.Key).ToList(), Math.Max(0, slideGap.SelectedIndex), titleCardBox.IsChecked == true, slideBetween.SelectedIndex == 1);
+            moveBoxes.Where(m => m.Value.IsChecked != true).Select(m => m.Key).ToList(), Math.Max(0, slideGap.SelectedIndex), titleCardBox.IsChecked == true, slideBetween.SelectedIndex == 1, slideNames.IsOn);
         ViewModel.SaveSlideshowMusic(slideMusic.IsOn, (int)musicVolume.Value, musicSong.SelectedIndex > 0 && musicSong.SelectedIndex <= musicSongs.Count ? musicSongs[musicSong.SelectedIndex - 1].Id : null, endWithMusic.IsOn);
         ViewModel.SaveDiscoverMinRating(Math.Max(0, discoverRating.SelectedIndex) + 1);
         ViewModel.SaveDiscoverPlayCount(SlideSampler.CountChoices[Math.Max(0, discoverCount.SelectedIndex)]);

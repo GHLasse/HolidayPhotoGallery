@@ -39,6 +39,9 @@
         <!-- The face to face move (DS-2): the other faces and their links, with the rings and the line drawn by the compositor above them; filled in code for each move. -->
         <Canvas x:Name="FaceWorld" Canvas.ZIndex="3" Opacity="0" IsHitTestVisible="False" Width="1" Height="1" HorizontalAlignment="Left" VerticalAlignment="Top" />
 
+        <!-- The names on faces: a ring drawn round a face and its name beside it, for a few seconds while a photo rests; filled in code. -->
+        <Canvas x:Name="NameWorld" Canvas.ZIndex="4" IsHitTestVisible="False" Width="1" Height="1" HorizontalAlignment="Left" VerticalAlignment="Top" />
+
         <!-- The title card: the cover behind the name (a fifth to two fifths of the display wide), the dates and, at the bottom right, the song. Shown for a few seconds before the first photo. -->
         <Grid x:Name="TitleCardView" Canvas.ZIndex="5" Opacity="0" Visibility="Collapsed" IsHitTestVisible="False" Background="Black">
             <Image x:Name="TitleCover" Stretch="UniformToFill" HorizontalAlignment="Center" VerticalAlignment="Center" />
