@@ -37,8 +37,12 @@ public sealed class VideoEncoder
     public async Task SaveAsync(string path, IProgress<int>? progress, CancellationToken cancel)
     {
         var device = CanvasDevice.GetSharedDevice();
-        using var target = new CanvasRenderTarget(device, _format.Width, _format.Height, 96);
+        var target = new CanvasRenderTarget(device, _format.Width, _format.Height, 96);
         var next = 0;
+        // A frame being made may not outlive the render target: when saving ends (done, failed or cancelled) the target is
+        // only disposed once the frame in progress is finished, or the app crashed on Cancel (Lasse 2026-12-16).
+        var gate = new SemaphoreSlim(1, 1);
+        var closed = false;
 
         var props = VideoEncodingProperties.CreateUncompressed(MediaEncodingSubtypes.Bgra8, (uint)_format.Width, (uint)_format.Height);
         props.FrameRate.Numerator = (uint)_format.Fps;
@@ -52,9 +56,10 @@ public sealed class VideoEncoder
         source.SampleRequested += async (_, args) =>
         {
             var deferral = args.Request.GetDeferral();
+            await gate.WaitAsync();
             try
             {
-                if (next >= _frames || cancel.IsCancellationRequested)
+                if (closed || next >= _frames || cancel.IsCancellationRequested)
                 {
                     args.Request.Sample = null;   // the end of the stream
                     return;
@@ -75,6 +80,7 @@ public sealed class VideoEncoder
             }
             finally
             {
+                gate.Release();
                 deferral.Complete();
             }
         };
@@ -92,14 +98,25 @@ public sealed class VideoEncoder
         var file = await folder.CreateFileAsync(Path.GetFileName(path), CreationCollisionOption.ReplaceExisting);
         try
         {
-            using var stream = await file.OpenAsync(FileAccessMode.ReadWrite);
-            var transcoder = new MediaTranscoder { HardwareAccelerationEnabled = true };
-            var prepared = await transcoder.PrepareMediaStreamSourceTranscodeAsync(source, stream, profile);
-            if (!prepared.CanTranscode)
-                throw new InvalidOperationException("The video could not be prepared: " + prepared.FailureReason);
-            await prepared.TranscodeAsync().AsTask(cancel);
-            if (_error is { } error)
-                throw new InvalidOperationException("A frame could not be made: " + error.Message, error);
+            try
+            {
+                using var stream = await file.OpenAsync(FileAccessMode.ReadWrite);
+                var transcoder = new MediaTranscoder { HardwareAccelerationEnabled = true };
+                var prepared = await transcoder.PrepareMediaStreamSourceTranscodeAsync(source, stream, profile);
+                if (!prepared.CanTranscode)
+                    throw new InvalidOperationException("The video could not be prepared: " + prepared.FailureReason);
+                await prepared.TranscodeAsync().AsTask(cancel);
+                if (_error is { } error)
+                    throw new InvalidOperationException("A frame could not be made: " + error.Message, error);
+            }
+            finally
+            {
+                // Wait for the frame in progress, then let no further one start.
+                await gate.WaitAsync();
+                closed = true;
+                target.Dispose();
+                gate.Release();
+            }
         }
         catch
         {
