@@ -124,7 +124,7 @@ public sealed partial class MainWindow
                 if (frame % 60 == 0)
                     App.Trace($"save test video: frame {frame} of {encoder.FrameCount}");
                 progressBar.Value = frame / (double)encoder.FrameCount;
-                progressText.Text = Tr("{0}: {1} of {2}", Tr("Saving video"), frame, encoder.FrameCount);
+                progressText.Text = Tr("{0}: {1} of {2}", Tr("Video frames made"), frame, encoder.FrameCount);
             });
             await encoder.SaveAsync(path, progress, cancel.Token);
             App.Trace("save test video: done");

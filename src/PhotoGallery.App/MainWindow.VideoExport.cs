@@ -55,8 +55,8 @@ public sealed partial class MainWindow
             var stopwatch = Stopwatch.StartNew();
             var ran = await ViewModel.RunJobAsync(async (report, cancel) =>
             {
-                report(ProgressLabel.Of(Tr("Saving video"), 1, photos));
-                var progress = new Progress<int>(frame => report(ProgressLabel.Of(Tr("Saving video"), Math.Min(photos, export.SlideAt(Math.Max(0, frame - 1))), photos)));
+                report(ProgressLabel.Of(Tr("Making the video from the photos"), 1, photos));
+                var progress = new Progress<int>(frame => report(ProgressLabel.Of(Tr("Making the video from the photos"), Math.Min(photos, export.SlideAt(Math.Max(0, frame - 1))), photos)));
                 try
                 {
                     await export.SaveAsync(file.Path, progress, cancel);
