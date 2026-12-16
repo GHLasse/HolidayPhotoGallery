@@ -18,8 +18,9 @@ public static class PcmDecoder
             profile.Audio.SampleRate = AudioMix.SampleRate;
             profile.Audio.ChannelCount = AudioMix.Channels;
             profile.Audio.BitsPerSample = 16;
+            using var source = await file.OpenAsync(FileAccessMode.Read);
             using var stream = new InMemoryRandomAccessStream();
-            var prepared = await new MediaTranscoder().PrepareFileTranscodeAsync(file, stream, profile);
+            var prepared = await new MediaTranscoder().PrepareStreamTranscodeAsync(source, stream, profile);
             if (!prepared.CanTranscode)
             {
                 App.Trace($"decode {Path.GetFileName(path)}: {prepared.FailureReason}");
