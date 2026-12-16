@@ -11,7 +11,7 @@ using Windows.UI;
 namespace PhotoGallery.App.Video;
 
 /// <summary>The colours and language the drawn moves take from the app: the palette's table and line colours, and the dates' language.</summary>
-public sealed record MoveStyle(Func<(Color Centre, Color Edge)> TableColours, Func<(Color Accent, Color Light)> LineColours, System.Globalization.CultureInfo Culture);
+public sealed record MoveStyle(Func<(Color Centre, Color Edge)> TableColours, Func<(Color Accent, Color Light)> LineColours, System.Globalization.CultureInfo Culture, Func<(Color Background, Color Accent)> FaceColours);
 
 /// <summary>
 /// Draws the frames of a video made from a recorded show (<see cref="ShowScript"/>) with Win2D: the slide on show, the
@@ -25,7 +25,7 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
     /// <summary>What a move without a drawing of its own is shown as.</summary>
     public static readonly ISlideTransition Fallback = new FadeTransition(SlideTransitions.FadeTime);
 
-    private static readonly HashSet<string> Native = ["fade", "cut", "fade-in", "fade-out", "light-table", "washing-line"];
+    private static readonly HashSet<string> Native = ["fade", "cut", "fade-in", "fade-out", "light-table", "washing-line", "face-to-face"];
 
     private readonly Dictionary<string, SlideImage?> _covers = [];
 
@@ -37,6 +37,8 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
         var moment = timeline.At(time);
         if (moment.Previous is not null && moment.Step.Transition is WashingLineTransition lineMove)
             await FitLineAsync(lineMove);
+        if (moment.Previous is not null && moment.Step.Transition is FaceToFaceTransition faceMove)
+            await FitFacesAsync(faceMove, moment);
         var current = await images.GetAsync(moment.Step.Slide);
         SlideImage? outgoing = null;
         TransitionFrame frames;
@@ -74,6 +76,12 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
         if (inMove && moment.Step.Transition is WashingLineTransition washing)
         {
             await DrawWashingLineAsync(ds, washing, moment.MoveT, frames, outgoing, current);
+            outgoing = null;
+            current = null;
+        }
+        if (inMove && moment.Step.Transition is FaceToFaceTransition faces)
+        {
+            await DrawFacesAsync(ds, faces, moment.MoveT, frames, outgoing, current);
             outgoing = null;
             current = null;
         }
@@ -195,6 +203,153 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
                 ds.DrawText(line.LabelOf(taken, style?.Culture ?? System.Globalization.CultureInfo.CurrentCulture),
                             new Rect(-half, (print.Height + 0.02) * u, 2 * half, 0.12 * u), light, labelFormat);
             }
+        }
+        ds.Transform = Matrix3x2.Identity;
+    }
+
+
+    private readonly HashSet<FaceToFaceTransition> _fittedFaces = [];
+
+    private async Task FitFacesAsync(FaceToFaceTransition move, ShowMoment moment)
+    {
+        if (!_fittedFaces.Add(move))
+            return;
+        var a = await images.GetAsync(moment.Previous!.Slide);
+        var b = await images.GetAsync(moment.Step.Slide);
+        move.Fit(a is { Height: > 0 } ? a.Width / a.Height : 1.5, b is { Height: > 0 } ? b.Width / b.Height : 1.5, W / H);
+    }
+
+    /// <summary>A ring drawn clockwise from the top, <paramref name="share"/> of the way round.</summary>
+    private static void DrawRing(CanvasDrawingSession ds, Vector2 centre, float radius, double share, Color colour, float thickness)
+    {
+        if (share <= 0.002 || radius <= 0)
+            return;
+        var style = new CanvasStrokeStyle { StartCap = CanvasCapStyle.Round, EndCap = CanvasCapStyle.Round };
+        if (share >= 0.998)
+        {
+            ds.DrawCircle(centre, radius, colour, thickness);
+            return;
+        }
+        var steps = Math.Max(8, (int)(96 * share));
+        using var path = new CanvasPathBuilder(ds);
+        for (var i = 0; i <= steps; i++)
+        {
+            var angle = -Math.PI / 2 + 2 * Math.PI * share * i / steps;
+            var point = new Vector2(centre.X + radius * (float)Math.Cos(angle), centre.Y + radius * (float)Math.Sin(angle));
+            if (i == 0)
+                path.BeginFigure(point);
+            else
+                path.AddLine(point);
+        }
+        path.EndFigure(CanvasFigureLoop.Open);
+        using var geometry = CanvasGeometry.CreatePath(path);
+        ds.DrawGeometry(geometry, colour, thickness, style);
+    }
+
+    private static Color WithAlpha(Color colour, double alpha) => Color.FromArgb((byte)Math.Clamp(colour.A * alpha, 0, 255), colour.R, colour.G, colour.B);
+
+    /// <summary>Face to face as the player draws it: each photo cut to a circle, floating faces around, rings and the line between the two faces.</summary>
+    private async Task DrawFacesAsync(CanvasDrawingSession ds, FaceToFaceTransition move, double t, TransitionFrame frames, SlideImage? outgoing, SlideImage? incoming)
+    {
+        var (background, accent) = style?.FaceColours() ?? (Color.FromArgb(255, 32, 32, 32), Color.FromArgb(255, 255, 122, 61));
+        var u = H;
+        var cam = move.Camera(t);
+        var zoom = (float)cam.Zoom;
+        // World (screen heights, on the first photo as it rests) to the screen.
+        Vector2 Screen((double X, double Y) p) => new((float)((p.X - cam.X) * cam.Zoom * u + W / 2), (float)((p.Y - cam.Y) * cam.Zoom * u + H / 2));
+        var back = FaceToFaceTransition.Background(t);
+        if (back > 0.002)
+            ds.FillRectangle(0, 0, W, H, WithAlpha(background, back));
+        if (outgoing is not null)
+        {
+            using var cut = CanvasGeometry.CreateCircle(ds, Screen(move.FaceAPosition), (float)(move.CutRadiusA(t) * cam.Zoom * u));
+            using var layer = ds.CreateLayer(1f, cut);
+            DrawLayer(ds, outgoing, frames.Outgoing);
+        }
+        if (incoming is not null)
+        {
+            using var cut = CanvasGeometry.CreateCircle(ds, Screen(move.FaceBPosition), (float)(move.CutRadiusB(t) * cam.Zoom * u));
+            using var layer = ds.CreateLayer(1f, cut);
+            DrawLayer(ds, incoming, frames.Incoming);
+        }
+
+        // Links, then the other faces, then the rings and the line: all in the world, moved by the camera.
+        var world = Matrix3x2.CreateScale(zoom) * Matrix3x2.CreateTranslation((float)(W / 2 - cam.Zoom * cam.X * u), (float)(H / 2 - cam.Zoom * cam.Y * u));
+        ds.Transform = world;
+        var places = new List<(double X, double Y)> { move.FaceAPosition, move.FaceBPosition };
+        for (var i = 0; i < move.Others.Count; i++)
+        {
+            var place = move.OtherPlace(i);
+            places.Add((place.X, place.Y));
+        }
+        double Presence(int node) => node < 2 ? 1 : FaceToFaceTransition.Appear(node - 2, t);
+        var gone = FaceToFaceTransition.Gone(t);
+        foreach (var (a, b) in move.Links)
+        {
+            var alpha = 0.55 * gone * Math.Min(Presence(a), Presence(b));
+            if (alpha > 0.002)
+                ds.DrawLine((float)(places[a].X * u), (float)(places[a].Y * u), (float)(places[b].X * u), (float)(places[b].Y * u), WithAlpha(Color.FromArgb(255, 255, 255, 255), alpha), 2.5f);
+        }
+        for (var i = 0; i < move.Others.Count; i++)
+        {
+            var appear = FaceToFaceTransition.Appear(i, t);
+            var alpha = appear * gone;
+            if (alpha <= 0.002)
+                continue;
+            var place = move.OtherPlace(i);
+            var scale = (float)(0.6 + 0.4 * appear);
+            var centre = new Vector2((float)(place.X * u), (float)(place.Y * u));
+            var radius = (float)(place.Radius * u) * scale;
+            ds.FillCircle(centre, radius + 2.5f * scale, WithAlpha(Color.FromArgb(217, 255, 255, 255), alpha));
+            var crop = thumbs is null ? null : await thumbs.GetAsync(new Slide(move.Others[i].Path, false));
+            if (crop is null)
+            {
+                ds.FillCircle(centre, radius, WithAlpha(Color.FromArgb(255, 90, 96, 110), alpha));
+                continue;
+            }
+            // A square around the face, the way the player cuts it, laid on the disc.
+            var box = move.Others[i].Box;
+            var side = Math.Clamp(Math.Max(box.Width * crop.Width, box.Height * crop.Height) * 1.6, 8, Math.Min(crop.Width, crop.Height));
+            var x0 = Math.Clamp(box.CenterX * crop.Width - side / 2, 0, crop.Width - side);
+            var y0 = Math.Clamp(box.CenterY * crop.Height - side / 2, 0, crop.Height - side);
+            var stored = crop.Bitmap.SizeInPixels;
+            using var disc = CanvasGeometry.CreateCircle(ds, centre, radius);
+            using var layer = ds.CreateLayer((float)alpha, disc);
+            ds.Transform = Matrix3x2.CreateTranslation(-stored.Width / 2f, -stored.Height / 2f) * crop.Upright
+                         * Matrix3x2.CreateTranslation(crop.Width / 2f, crop.Height / 2f)
+                         * Matrix3x2.CreateTranslation(-(float)(x0 + side / 2), -(float)(y0 + side / 2))
+                         * Matrix3x2.CreateScale(2 * radius / (float)side)
+                         * Matrix3x2.CreateTranslation(centre.X, centre.Y) * world;
+            ds.DrawImage(crop.Bitmap, new Rect(0, 0, stored.Width, stored.Height), new Rect(0, 0, stored.Width, stored.Height), 1f, CanvasImageInterpolation.Linear);
+            ds.Transform = world;
+        }
+
+        var px = (float)(u / 900.0); // line widths follow the screen's size
+        var ringR = (float)(move.RingRadius * u);
+        var a0 = new Vector2((float)(move.FaceAPosition.X * u), (float)(move.FaceAPosition.Y * u));
+        var b0 = new Vector2((float)(move.FaceBPosition.X * u), (float)(move.FaceBPosition.Y * u));
+        var photoA = FaceToFaceTransition.PhotoAAlpha(t);
+        DrawRing(ds, a0, ringR + 7 * px, FaceToFaceTransition.RingA(t), WithAlpha(Color.FromArgb(230, 255, 255, 255), photoA), 1.6f * px);
+        DrawRing(ds, a0, ringR, FaceToFaceTransition.RingA(t), WithAlpha(accent, photoA), 4.5f * px);
+        var ringB = FaceToFaceTransition.ShowB(t) * FaceToFaceTransition.RingBAlpha(t);
+        var radiusB = (float)(move.CutRadiusB(t) * u);
+        DrawRing(ds, b0, radiusB, 1, WithAlpha(Color.FromArgb(217, 255, 255, 255), ringB), 2.5f * px);
+        DrawRing(ds, b0, radiusB, FaceToFaceTransition.RingBLit(t), WithAlpha(accent, ringB), 4.5f * px);
+        // The accent line shoots from the first face to the second, a bright head at its tip.
+        var lineAlpha = FaceToFaceTransition.LineAlpha(t);
+        var progress = FaceToFaceTransition.LineProgress(t);
+        var dir = b0 - a0;
+        var length = dir.Length();
+        if (length > 1 && lineAlpha > 0.002 && progress > 0)
+        {
+            var gap = ringR + 7 * px;
+            var unit = dir / length;
+            var s0 = a0 + unit * gap;
+            var s1 = b0 - unit * gap;
+            var tip = s0 + (s1 - s0) * (float)progress;
+            ds.DrawLine(s0, tip, WithAlpha(accent, lineAlpha), 4 * px, new CanvasStrokeStyle { StartCap = CanvasCapStyle.Round, EndCap = CanvasCapStyle.Round });
+            if (progress < 1)
+                ds.FillCircle(tip, 6 * px, WithAlpha(Color.FromArgb(255, 255, 255, 255), lineAlpha));
         }
         ds.Transform = Matrix3x2.Identity;
     }
