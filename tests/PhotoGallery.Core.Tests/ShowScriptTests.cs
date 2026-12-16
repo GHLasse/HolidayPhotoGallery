@@ -226,11 +226,30 @@ public class WavReaderTests
     }
 
     [Theory]
-    [InlineData(1, 44100, 16)]
-    [InlineData(2, 48000, 16)]
     [InlineData(2, 44100, 8)]
+    [InlineData(3, 44100, 16)]
+    [InlineData(2, 1000, 16)]
     public void Other_formats_are_refused(int channels, int rate, int bits)
         => Assert.Null(WavReader.Parse(Wav(channels, rate, bits, [1, 2])));
+
+    [Fact]
+    public void Mono_is_made_stereo()
+    {
+        var clip = WavReader.Parse(Wav(1, 44100, 16, [10, 20, 30]));
+        Assert.Equal([10, 10, 20, 20, 30, 30], clip!.Samples);
+    }
+
+    [Fact]
+    public void Another_rate_is_resampled_to_the_mix_rate()
+    {
+        var samples = new short[48000 * 2]; // one second of stereo silence at 48 kHz
+        Array.Fill(samples, (short)1000);
+        var clip = WavReader.Parse(Wav(2, 48000, 16, samples));
+        Assert.Equal(44100, clip!.Frames);
+        Assert.All(clip.Samples, v => Assert.Equal(1000, v));
+        var half = WavReader.Parse(Wav(2, 22050, 16, new short[22050 * 2]));
+        Assert.Equal(44100, half!.Frames);
+    }
 
     [Fact]
     public void Garbage_is_refused()

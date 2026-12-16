@@ -1623,6 +1623,7 @@
     "The video could not be saved: {0}": "",
     "The video is as long as the show was: about {0} min. 4K takes the longest to make.": "",
     "The video is saved ({0} min to make).": "",
+    "The video is saved, but the music could not be added: Windows could not read {0} of the songs.": "",
     "The Windows share dialog could not be opened ({0}).": "",
     "The {0} sign-in has expired. Sign in again in {1}.": "",
     "Their photos are kept and still show while private mode is on. Once it is off, they are hidden and {0} leaves the People page. Group photos with {0} are hidden too.": "",

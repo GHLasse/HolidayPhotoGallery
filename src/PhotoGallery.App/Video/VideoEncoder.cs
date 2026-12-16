@@ -158,6 +158,8 @@ public sealed class VideoEncoder
                 if (!prepared.CanTranscode)
                     throw new InvalidOperationException("The video could not be prepared: " + prepared.FailureReason);
                 await prepared.TranscodeAsync().AsTask(cancel);
+                if (_audio is not null)
+                    App.Trace($"video sound: {AudioMix.TimeOf(audioNext).TotalSeconds:0.0} s of sound given to the encoder");
                 if (_error is { } error)
                     throw new InvalidOperationException("A frame could not be made: " + error.Message, error);
             }
