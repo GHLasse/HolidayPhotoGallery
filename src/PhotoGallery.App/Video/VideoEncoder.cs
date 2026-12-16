@@ -23,15 +23,18 @@ public sealed class VideoEncoder
     private readonly VideoFormat _format;
     private readonly int _frames;
     private readonly RenderFrame _render;
+    private readonly Func<TimeSpan, bool>? _sameAsLast;
+    private byte[]? _lastBytes;
     private readonly AudioMix? _audio;
 
     /// <param name="audio">The soundtrack, or null for a silent video.</param>
-    public VideoEncoder(VideoFormat format, TimeSpan length, RenderFrame render, AudioMix? audio = null)
+    public VideoEncoder(VideoFormat format, TimeSpan length, RenderFrame render, AudioMix? audio = null, Func<TimeSpan, bool>? sameAsLast = null)
     {
         _audio = audio;
         _format = format;
         _frames = format.FrameCount(length);
         _render = render;
+        _sameAsLast = sameAsLast;
     }
 
     public int FrameCount => _frames;
@@ -121,8 +124,13 @@ public sealed class VideoEncoder
                 }
                 var frame = next++;
                 var time = _format.FrameTime(frame);
-                await _render(frame, time, target);
-                var sample = MediaStreamSample.CreateFromBuffer(BottomUp(target.GetPixelBytes(), _format.Width * 4).AsBuffer(), time);
+                // A photo standing still gives the same picture frame after frame: it is neither drawn nor turned again.
+                if (_lastBytes is null || _sameAsLast?.Invoke(time) != true)
+                {
+                    await _render(frame, time, target);
+                    _lastBytes = BottomUp(target.GetPixelBytes(), _format.Width * 4);
+                }
+                var sample = MediaStreamSample.CreateFromBuffer(_lastBytes.AsBuffer(), time);
                 sample.Duration = _format.FrameTime(frame + 1) - time;
                 args.Request.Sample = sample;
                 progress?.Report(frame + 1);
