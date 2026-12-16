@@ -36,6 +36,25 @@ public sealed record MoodProfile(IReadOnlyList<float> Shares)
         return FromSimilarities(sims);
     }
 
+    /// <summary>
+    /// The mood of a set of photos: for each photo how much each mood's phrase stands out (the tagging model's scores),
+    /// averaged over the photos and brought back to a sum of 1. Empty without photos or when nothing stood out.
+    /// </summary>
+    public static MoodProfile FromPhotos(IEnumerable<float[]> pictures, IReadOnlyList<float[]> promptVectors)
+    {
+        var sum = new double[promptVectors.Count];
+        var n = 0;
+        foreach (var picture in pictures)
+        {
+            var scores = Tagging.ImageTagger.Scores(picture, promptVectors);
+            for (var i = 0; i < sum.Length && i < scores.Length; i++)
+                sum[i] += scores[i];
+            n++;
+        }
+        var total = sum.Sum();
+        return n == 0 || total <= 0 ? new MoodProfile([]) : new MoodProfile(sum.Select(v => (float)(v / total)).ToArray());
+    }
+
     /// <summary>How well a song suits the photos: the overlap of the two profiles (0 to 1; 1 when all in the same mood).</summary>
     public static float Fit(MoodProfile photos, MoodProfile song)
     {

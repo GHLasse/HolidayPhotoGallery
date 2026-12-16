@@ -170,7 +170,7 @@ public sealed partial class MainViewModel
         var builtIn = mode == OwnMusicMode.OwnOnly ? MusicPlan.None : MusicChooser.Choose(slides, MusicSource.Tracks, Available, HomeCountry(), seed);
         if (mode == OwnMusicMode.BuiltInOnly || (builtIn.Tracks.Count > 0 && OwnMusic.BuiltInFits(builtIn.Reason)))
             return builtIn;
-        var own = OwnSongsPlan(seed);
+        var own = OwnSongsPlan(seed, slides);
         if (own.Tracks.Count > 0)
             return own;
         // No music folder or no songs found: the built-in songs play, whatever the setting says.
@@ -178,13 +178,13 @@ public sealed partial class MainViewModel
     }
 
     /// <summary>A shuffled plan from the user's own music folders (empty without folders or songs).</summary>
-    private MusicPlan OwnSongsPlan(int seed)
+    private MusicPlan OwnSongsPlan(int seed, IReadOnlyList<Slide> slides)
     {
         try
         {
             if (_settings.MusicFolders.Count == 0 || !MusicIndexHasFiles())
                 return MusicPlan.None;
-            return OwnMusic.Plan(MusicIndex.GetUsable(), seed, File.Exists);
+            return MoodPlan(slides, seed) is { Tracks.Count: > 0 } byMood ? byMood : OwnMusic.Plan(MusicIndex.GetUsable(), seed, File.Exists);
         }
         catch (Exception ex)
         {

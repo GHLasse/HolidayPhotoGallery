@@ -4,6 +4,10 @@ namespace PhotoGallery.Core.Music;
 public interface IAudioDecoder
 {
     Task<float[]?> DecodeAsync(string path, CancellationToken cancel);
+
+    /// <summary>The same at another sample rate (the mood model wants 48,000 Hz). A decoder that can't do this gives its own rate's signal resampled.</summary>
+    async Task<float[]?> DecodeAsync(string path, int sampleRate, CancellationToken cancel) =>
+        await DecodeAsync(path, cancel) is { } samples ? BeatWav.Resample(samples, LogMelSpectrogram.SampleRate, sampleRate) : null;
 }
 
 /// <summary>Finds the beats of the songs in the music index that don't have them yet, one song at a time.</summary>

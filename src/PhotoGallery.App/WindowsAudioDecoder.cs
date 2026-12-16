@@ -11,7 +11,9 @@ namespace PhotoGallery.App;
 /// </summary>
 public sealed class WindowsAudioDecoder : IAudioDecoder
 {
-    public async Task<float[]?> DecodeAsync(string path, CancellationToken cancel)
+    public Task<float[]?> DecodeAsync(string path, CancellationToken cancel) => DecodeAsync(path, BeatSampleRate, cancel);
+
+    public async Task<float[]?> DecodeAsync(string path, int sampleRate, CancellationToken cancel)
     {
         string? last = null;
         try
@@ -29,7 +31,7 @@ public sealed class WindowsAudioDecoder : IAudioDecoder
                     var target = await folder.CreateFileAsync(Path.GetFileName(temp), CreationCollisionOption.ReplaceExisting);
                     var profile = MediaEncodingProfile.CreateWav(AudioEncodingQuality.Medium);
                     if (attempt == 1)
-                        profile.Audio = AudioEncodingProperties.CreatePcm(BeatSampleRate, 1, 16);
+                        profile.Audio = AudioEncodingProperties.CreatePcm(sampleRate, 1, 16);
                     else if (attempt == 2)
                         profile.Audio = AudioEncodingProperties.CreatePcm(44100, 2, 16);
                     var prepared = await new MediaTranscoder().PrepareFileTranscodeAsync(source, target, profile);
@@ -41,7 +43,7 @@ public sealed class WindowsAudioDecoder : IAudioDecoder
                     await prepared.TranscodeAsync().AsTask(cancel);
                     var bytes = await File.ReadAllBytesAsync(temp, cancel);
                     if (BeatWav.Read(bytes) is { } wav)
-                        return BeatWav.Resample(wav.Samples, wav.SampleRate, BeatSampleRate);
+                        return BeatWav.Resample(wav.Samples, wav.SampleRate, sampleRate);
                     last = "the converted sound is not a WAV the beat finder reads";
                 }
                 catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or IOException or UnauthorizedAccessException
