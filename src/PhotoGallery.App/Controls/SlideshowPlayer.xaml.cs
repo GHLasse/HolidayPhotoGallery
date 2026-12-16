@@ -121,6 +121,18 @@ public sealed partial class SlideshowPlayer : UserControl
         return recorder.Finish();
     }
 
+    /// <summary>Whether a show that has run through waits on the end card (Save as video, Play again, Close) instead of closing.</summary>
+    public bool EndCardEnabled { get; set; } = true;
+
+    /// <summary>Save as video was chosen on the end card; the show closes right after, with the show as it was played.</summary>
+    public event Action<ShowScript>? SaveVideoRequested;
+
+    /// <summary>Play again was chosen on the end card; the show closes right after.</summary>
+    public event Action? PlayAgainRequested;
+
+    private bool _endCardUp, _ending;
+    private ShowScript? _endScript;
+
     public bool IsPlaying => _session is { IsFinished: false };
 
     /// <summary>
@@ -136,6 +148,7 @@ public sealed partial class SlideshowPlayer : UserControl
         _session = new SlideshowSession(slides, photoTime, startAt);
         _recorder = new ShowRecorder();
         _recordedCard = null;
+        _ending = false;
         var titleShown = card is not null && startAt == 0 && !slides[0].IsVideo;
         if (musicSeconds is > 0) // the show ends with the song: the title card's time is part of it
             _session.FitTo(TimeSpan.FromSeconds(Math.Max(musicSeconds.Value - (titleShown ? MusicFit.TitleSeconds : 0), MusicFit.MinPhoto)));
@@ -161,7 +174,14 @@ public sealed partial class SlideshowPlayer : UserControl
     }
 
     /// <summary>Ends the show, fading out to black.</summary>
-    public void End() => Apply(_session?.End() ?? SlideStep.Stay);
+    public void End()
+    {
+        _ending = true;
+        if (_endCardUp)
+            _ = CloseAsync();
+        else
+            Apply(_session?.End() ?? SlideStep.Stay);
+    }
 
     private void Tick()
     {
@@ -190,7 +210,10 @@ public sealed partial class SlideshowPlayer : UserControl
                 _ = ShowCurrentAsync(_session is { } moved ? ChooseTransition(moved) : _options.Plain(_animations));
                 break;
             case SlideStep.Finished:
-                _ = CloseAsync();
+                if (_ending || !EndCardEnabled || _recorder.StepCount == 0)
+                    _ = CloseAsync();
+                else
+                    ShowEndCard();
                 break;
         }
     }
@@ -557,6 +580,40 @@ public sealed partial class SlideshowPlayer : UserControl
 
     // ---- Ending ----
 
+    private void ShowEndCard()
+    {
+        if (_endCardUp)
+            return;
+        _endCardUp = true;
+        _ticker.Stop();
+        ShowBar(false);
+        _endScript = RecordedScript(); // before the music is let go: the script holds its songs
+        _music?.Release();
+        _music = null;
+        EndCard.OpacityTransition = _animations ? new ScalarTransition { Duration = TimeSpan.FromMilliseconds(300) } : null;
+        EndCard.Visibility = Visibility.Visible;
+        EndCard.Opacity = 1;
+        EndSaveButton.Focus(FocusState.Programmatic);
+    }
+
+    private void EndSave_Click(object sender, RoutedEventArgs e)
+    {
+        var script = _endScript;
+        _ending = true;
+        _ = CloseAsync();
+        if (script is not null)
+            SaveVideoRequested?.Invoke(script);
+    }
+
+    private void EndAgain_Click(object sender, RoutedEventArgs e)
+    {
+        _ending = true;
+        _ = CloseAsync();
+        PlayAgainRequested?.Invoke();
+    }
+
+    private void EndClose_Click(object sender, RoutedEventArgs e) => End();
+
     private async Task CloseAsync()
     {
         var version = ++_version;
@@ -582,6 +639,10 @@ public sealed partial class SlideshowPlayer : UserControl
 
     private void StopEverything()
     {
+        _endCardUp = false;
+        _endScript = null;
+        EndCard.Visibility = Visibility.Collapsed;
+        EndCard.Opacity = 0;
         FinishTransition();
         StopAmbient();
         _titleVersion++;
@@ -897,6 +958,8 @@ public sealed partial class SlideshowPlayer : UserControl
         _keyHandledByPreview = null;
         if (Visibility != Visibility.Visible)
             return;
+        if (_endCardUp && e.Key != VirtualKey.Escape)
+            return; // the end card's buttons take Tab, Enter and Space themselves
         e.Handled = true; // the gallery underneath gets no keys while the show runs
         if (Array.IndexOf(Keys, e.Key) < 0)
             return;
@@ -906,6 +969,12 @@ public sealed partial class SlideshowPlayer : UserControl
 
     private void HandleKey(VirtualKey key)
     {
+        if (_endCardUp)
+        {
+            if (key == VirtualKey.Escape)
+                End(); // on the end card only Esc has a meaning of its own; the buttons take the rest
+            return;
+        }
         switch (key)
         {
             case VirtualKey.Escape:
