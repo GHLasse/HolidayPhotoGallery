@@ -1624,6 +1624,7 @@
     "The video could not be saved: {0}": "",
     "The video is as long as the show was: about {0} min. 4K takes the longest to make.": "",
     "The video is saved ({0} min to make).": "",
+    "The video is saved without sound ({0} s of music were given to the encoder). Please tell us this number.": "",
     "The video is saved, but the music could not be added: Windows could not read {0} of the songs.": "",
     "The Windows share dialog could not be opened ({0}).": "",
     "The {0} sign-in has expired. Sign in again in {1}.": "",

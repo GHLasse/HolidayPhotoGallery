@@ -1624,6 +1624,7 @@
     "The video could not be saved: {0}": "无法保存视频：{0}",
     "The video is as long as the show was: about {0} min. 4K takes the longest to make.": "视频与放映一样长：约 {0} 分钟。4K 耗时最长。",
     "The video is saved ({0} min to make).": "视频已保存（用时 {0} 分钟）。",
+    "The video is saved without sound ({0} s of music were given to the encoder). Please tell us this number.": "视频已保存，但没有声音（已向编码器提供 {0} 秒音乐）。请把这个数字告诉我们。",
     "The video is saved, but the music could not be added: Windows could not read {0} of the songs.": "视频已保存，但无法添加音乐：Windows 无法读取其中 {0} 首歌曲。",
     "The Windows share dialog could not be opened ({0}).": "无法打开 Windows 共享对话框 ({0})。",
     "The {0} sign-in has expired. Sign in again in {1}.": "{0} 登录已过期。请在 {1} 中重新登录。",

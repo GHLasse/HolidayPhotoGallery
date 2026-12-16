@@ -37,6 +37,9 @@ public sealed class VideoEncoder
     public int FrameCount => _frames;
 
     /// <summary>Saves the video to <paramref name="path"/>. <paramref name="progress"/> gets the frame being made (1-based).</summary>
+    /// <summary>How much sound was given to the encoder (known after saving).</summary>
+    public double SoundSeconds { get; private set; }
+
     public async Task SaveAsync(string path, IProgress<int>? progress, CancellationToken cancel)
     {
         var device = CanvasDevice.GetSharedDevice();
@@ -158,6 +161,8 @@ public sealed class VideoEncoder
                 if (!prepared.CanTranscode)
                     throw new InvalidOperationException("The video could not be prepared: " + prepared.FailureReason);
                 await prepared.TranscodeAsync().AsTask(cancel);
+                if (_audio is not null)
+                    SoundSeconds = AudioMix.TimeOf(audioNext).TotalSeconds;
                 if (_audio is not null)
                     App.Trace($"video sound: {AudioMix.TimeOf(audioNext).TotalSeconds:0.0} s of sound given to the encoder");
                 if (_error is { } error)
