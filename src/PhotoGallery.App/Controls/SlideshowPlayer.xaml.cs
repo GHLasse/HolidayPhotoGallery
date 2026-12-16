@@ -228,9 +228,20 @@ public sealed partial class SlideshowPlayer : UserControl
     private async Task ShowCurrentAsync(ISlideTransition transition)
     {
         ClearNames(); // the names of the photo before go with it
+        var token = _moveToken;
+        var minRest = _moveMinRest;
+        _moveToken = 0;
         var show = ShowCurrentCoreAsync(transition);
         var version = _version; // set by the call above before its first wait
-        await show;
+        try
+        {
+            await show;
+        }
+        finally
+        {
+            if (token != 0)
+                _session?.MoveSettled(token, transition.Duration, minRest); // loading and flying did not count as the photo's time
+        }
         await BeginNamesAsync(transition, version);
     }
 

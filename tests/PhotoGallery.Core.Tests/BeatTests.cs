@@ -257,4 +257,76 @@ public sealed class BeatTests
         Assert.Equal(TimeSpan.FromSeconds(3.2), script.Steps[0].Hold);
         Assert.Equal(TimeSpan.FromSeconds(3), script.Steps[1].Hold);
     }
+
+    [Fact]
+    public void LoadingAndFlyingDoNotUseUpThePhotosTime()
+    {
+        var session = new SlideshowSession(Slides(3), TimeSpan.FromSeconds(4));
+        session.Next();
+        var token = session.BeginMove();
+        for (var i = 0; i < 20; i++)
+            Assert.Equal(SlideStep.Stay, session.Tick(TimeSpan.FromSeconds(1))); // 20 s of page loading and flight
+        session.MoveSettled(token, TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(2.5)); // the flight took 8 s
+        Assert.Equal(2.5, session.RemainingSeconds(), 3); // it then rests the minimum, not 0
+        Assert.Equal(SlideStep.Stay, session.Tick(TimeSpan.FromSeconds(2.4)));
+        Assert.Equal(SlideStep.Moved, session.Tick(TimeSpan.FromSeconds(0.2)));
+    }
+
+    [Fact]
+    public void ShortMoveCountsTowardsThePhotosTime()
+    {
+        var session = new SlideshowSession(Slides(3), TimeSpan.FromSeconds(6));
+        session.Next();
+        var token = session.BeginMove();
+        session.MoveSettled(token, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2.5));
+        Assert.Equal(4.0, session.RemainingSeconds(), 3); // 6 s minus the 2 s the move took
+    }
+
+    [Fact]
+    public void MoveSteppedPastDoesNotSettleTheNextPhoto()
+    {
+        var session = new SlideshowSession(Slides(4), TimeSpan.FromSeconds(4));
+        session.Next();
+        var old = session.BeginMove();
+        session.Next(); // a key during the move
+        session.MoveSettled(old, TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(2.5));
+        Assert.Equal(4.0, session.RemainingSeconds(), 3);
+        var token = session.BeginMove();
+        session.Tick(TimeSpan.FromSeconds(SlideshowSession.MaxMove.TotalSeconds + 1)); // a move that never reports back
+        Assert.True(session.RemainingSeconds() > 0);
+        Assert.Equal(SlideStep.Stay, session.Tick(TimeSpan.FromSeconds(1)));
+        session.MoveSettled(token, TimeSpan.Zero, TimeSpan.Zero); // late report: ignored
+    }
+
+    [Fact]
+    public void PhotoAfterAMoveRestsEvenWhenTheBeatWouldChangeItEarly()
+    {
+        var clock = new FakeClock(Steady());
+        var session = new SlideshowSession(Slides(3), TimeSpan.FromSeconds(4)) { Beats = clock };
+        session.Next();
+        var token = session.BeginMove();
+        session.MoveSettled(token, TimeSpan.FromSeconds(7), TimeSpan.FromSeconds(3.5));
+        var settled = 40.0; // song position when the move ended
+        var shown = 0.0;
+        while (shown < 20)
+        {
+            clock.Position = TimeSpan.FromSeconds(settled + shown);
+            if (session.Tick(TimeSpan.FromSeconds(0.05)) == SlideStep.Moved)
+                break;
+            shown += 0.05;
+        }
+        Assert.InRange(shown, 3.4, 6); // never before the rest (3.5 s) is over, on a beat soon after
+        var off = (settled + shown + SlideshowSession.BeatLead) % 0.5;
+        Assert.True(off < 0.1 || off > 0.4, $"changed {off:0.00} s from a beat");
+    }
+
+    [Fact]
+    public void RemainingTimeFollowsTheBeatTheSlideWillChangeOn()
+    {
+        var clock = new FakeClock(Steady()) { Position = TimeSpan.FromSeconds(40) };
+        var session = new SlideshowSession(Slides(3), TimeSpan.FromSeconds(3.5)) { Beats = clock };
+        var left = session.RemainingSeconds();
+        Assert.InRange(left, 1.7, 5.6);
+        Assert.Equal(0.0, (40 + left + SlideshowSession.BeatLead) % 0.5, 2);
+    }
 }
