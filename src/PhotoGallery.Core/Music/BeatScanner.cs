@@ -18,6 +18,7 @@ public static class BeatScanner
     public static async Task<int> ScanAsync(MusicIndex index, Func<float[], CancellationToken, BeatGrid> analyze, IAudioDecoder decoder,
         Func<Task<IDisposable?>>? beforeFile = null, Action<int, int>? progress = null, CancellationToken cancel = default)
     {
+        index.ForgetEmptyBeatsOnce("decoder-2"); // songs that could not be read before the tolerant decoder get a second chance
         var todo = index.GetWithoutBeats();
         var n = 0;
         foreach (var track in todo)

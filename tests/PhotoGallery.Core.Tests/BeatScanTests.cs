@@ -159,4 +159,16 @@ public sealed class BeatScanTests : IDisposable
         var ramp = Enumerable.Range(0, 100).Select(i => (float)i).ToArray();
         Assert.Equal(10f, BeatWav.Resample(ramp, 100, 50)[5], 3);
     }
+
+    [Fact]
+    public async Task SongsFoundEmptyBeforeGetOneSecondChanceOnly()
+    {
+        using var index = NewIndex("old.m4a");
+        var path = Path.Combine(_root.Path, "old.m4a");
+        // an empty result from an older version of the reader: marker not yet set
+        index.SaveBeats(index.GetUsable().Single(), new BeatGrid([], []));
+        Assert.Equal(1, await BeatScanner.ScanAsync(index, (_, _) => Steady(), new FakeDecoder(_ => null)));
+        Assert.Equal(0, await BeatScanner.ScanAsync(index, (_, _) => Steady(), new FakeDecoder(_ => null))); // not again
+        Assert.NotNull(index.GetBeats(path));
+    }
 }

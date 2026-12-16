@@ -51,6 +51,7 @@ public sealed class MusicIndex : IDisposable
                 beats TEXT NOT NULL,
                 downbeats TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS music_flags (name TEXT NOT NULL UNIQUE);
             PRAGMA user_version = {SchemaVersion};
             """);
     }
@@ -160,6 +161,30 @@ public sealed class MusicIndex : IDisposable
             static double[] Split(string text) => text.Length == 0 ? [] :
                 text.Split(',').Select(x => double.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
             return new BeatGrid(Split(reader.GetString(0)), Split(reader.GetString(1)));
+        }
+    }
+
+    /// <summary>
+    /// Once per <paramref name="flag"/>: forgets the songs found without any beat, so they are looked at again (after the
+    /// way of reading songs got better, those that could not be read have a second chance). Returns whether it ran.
+    /// </summary>
+    public bool ForgetEmptyBeatsOnce(string flag)
+    {
+        lock (_lock)
+        {
+            using var transaction = _connection.BeginTransaction();
+            using var command = _connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "INSERT OR IGNORE INTO music_flags (name) VALUES ($flag);";
+            command.Parameters.AddWithValue("$flag", flag);
+            var fresh = command.ExecuteNonQuery() > 0;
+            if (fresh)
+            {
+                command.CommandText = "DELETE FROM music_beats WHERE beats = '';";
+                command.ExecuteNonQuery();
+            }
+            transaction.Commit();
+            return fresh;
         }
     }
 
