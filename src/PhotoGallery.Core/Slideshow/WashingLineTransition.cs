@@ -29,7 +29,7 @@ public readonly record struct WashingCamera(double Zoom, double X, double Y);
 /// <see cref="Layout"/>, <see cref="Camera"/> and <see cref="Props"/>. It starts and ends exactly on the full-screen photo.
 /// Before <see cref="Fit"/> is called every photo is taken as 3:2 on a 16:9 screen.
 /// </summary>
-public sealed class WashingLineTransition : ISlideTransition
+public sealed class WashingLineTransition : IStretchableMove
 {
     public static readonly TimeSpan Time = TimeSpan.FromSeconds(3), SkipTime = TimeSpan.FromSeconds(3.8);
 
@@ -79,7 +79,13 @@ public sealed class WashingLineTransition : ISlideTransition
 
     public string Key => "washing-line";
 
-    public TimeSpan Duration => SkipsAhead ? SkipTime : Time;
+    public TimeSpan NaturalDuration => SkipsAhead ? SkipTime : Time;
+
+    public double Stretch { get; set; } = 1;
+
+    public (double Min, double Max) StretchRange => (0.8, 1.4);
+
+    public TimeSpan Duration => NaturalDuration * Stretch;
 
     /// <summary>The prints' places on the line.</summary>
     public IReadOnlyList<WashingPrint> Layout => _layout;

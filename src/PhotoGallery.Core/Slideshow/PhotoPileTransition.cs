@@ -15,7 +15,7 @@ namespace PhotoGallery.Core.Slideshow;
 /// World units: a print's photo is 1 high, the table is the plane z = 0 and the pile stands on it (z up).
 /// Before <see cref="Fit"/> is called every photo is taken as 3:2 on a 16:9 screen.
 /// </summary>
-public sealed class PhotoPileTransition : ISlideTransition
+public sealed class PhotoPileTransition : IStretchableMove
 {
     public static readonly TimeSpan Time = TimeSpan.FromSeconds(3.6);
 
@@ -76,7 +76,13 @@ public sealed class PhotoPileTransition : ISlideTransition
 
     public string Key => "photo-pile";
 
-    public TimeSpan Duration => Time;
+    public TimeSpan NaturalDuration => Time;
+
+    public double Stretch { get; set; } = 1;
+
+    public (double Min, double Max) StretchRange => (0.8, 1.4);
+
+    public TimeSpan Duration => NaturalDuration * Stretch;
 
     /// <summary>The prints from the top (0, the photo moved from) down; <c>null</c> is a print without a photo.</summary>
     public IReadOnlyList<Slide?> Prints => _prints;
