@@ -2268,6 +2268,11 @@ public sealed partial class MainWindow : Window
         // Slideshow music: on or off, how loud, and one song or chosen from the photos.
         var slideMusic = new ToggleSwitch { Header = Tr("Music"), OnContent = Tr("On"), OffContent = Tr("Off"), IsOn = ViewModel.SlideshowMusic };
         var endWithMusic = new ToggleSwitch { Header = Tr("Show ends with the song"), OnContent = Tr("On"), OffContent = Tr("Off"), IsOn = ViewModel.SlideshowEndWithMusic };
+        var ownMusic = new ComboBox { Header = Tr("Which songs"), MinWidth = 320 };
+        ownMusic.Items.Add(Tr("Built-in songs only"));
+        ownMusic.Items.Add(Tr("Built-in for special photos, my music otherwise"));
+        ownMusic.Items.Add(Tr("My music only"));
+        ownMusic.SelectedIndex = ViewModel.SlideshowOwnMusic;
         var musicVolume = new Slider { Header = Tr("Music volume"), Minimum = 10, Maximum = 100, StepFrequency = 5, MinWidth = 320, Value = Math.Clamp(ViewModel.SlideshowMusicVolume, 10, 100) };
         var musicSongs = ViewModel.PlayableSongs;
         var musicSong = new ComboBox { Header = Tr("Song"), MinWidth = 320 };
@@ -2320,12 +2325,19 @@ public sealed partial class MainWindow : Window
                 },
                 new TextBlock { Text = Tr("Music"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], Margin = new Thickness(0, 8, 0, 0) },
                 slideMusic,
+                ownMusic,
                 musicSong,
                 endWithMusic,
                 musicVolume,
                 new TextBlock
                 {
                     Text = Tr("The music is chosen from where the photos were taken and their tags: a wedding, a party, snow, a beach, or the country you travelled in. Pick a song to play it every time. Videos play with their own sound, and the music waits."),
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
+                },
+                new TextBlock
+                {
+                    Text = Tr("Your own music comes from the music folders chosen in Settings › App. It is played in a shuffled order, not matched to the photos yet. Special photos (a wedding, a party, a trip abroad) still get the built-in songs made for them, unless you choose “My music only”."),
                     TextWrapping = TextWrapping.Wrap,
                     Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
                 },
@@ -2720,7 +2732,7 @@ public sealed partial class MainWindow : Window
         ViewModel.SaveAutoAdvance(autoAdvance.IsOn);
         ViewModel.SaveSlideshow(MainViewModel.SlideshowSecondChoices[Math.Max(0, slideSeconds.SelectedIndex)], Math.Max(0, slideRating.SelectedIndex), slideLightTable.IsOn,
             moveBoxes.Where(m => m.Value.IsChecked != true).Select(m => m.Key).ToList(), Math.Max(0, slideGap.SelectedIndex), titleCardBox.IsChecked == true, slideBetween.SelectedIndex == 1, slideNames.IsOn);
-        ViewModel.SaveSlideshowMusic(slideMusic.IsOn, (int)musicVolume.Value, musicSong.SelectedIndex > 0 && musicSong.SelectedIndex <= musicSongs.Count ? musicSongs[musicSong.SelectedIndex - 1].Id : null, endWithMusic.IsOn);
+        ViewModel.SaveSlideshowMusic(slideMusic.IsOn, (int)musicVolume.Value, musicSong.SelectedIndex > 0 && musicSong.SelectedIndex <= musicSongs.Count ? musicSongs[musicSong.SelectedIndex - 1].Id : null, endWithMusic.IsOn, Math.Max(0, ownMusic.SelectedIndex));
         ViewModel.SaveDiscoverMinRating(Math.Max(0, discoverRating.SelectedIndex) + 1);
         ViewModel.SaveDiscoverPlayCount(SlideSampler.CountChoices[Math.Max(0, discoverCount.SelectedIndex)]);
         if (_workspace == Workspace.Discover)

@@ -116,11 +116,12 @@ public sealed partial class MainViewModel
     public IReadOnlyList<Song> PlayableSongs =>
         MusicSource.Tracks.Where(t => !t.Pending && MusicSource.PathOf(t) is not null).ToList();
 
-    public void SaveSlideshowMusic(bool on, int volume, string? trackId, bool endWithMusic)
+    public void SaveSlideshowMusic(bool on, int volume, string? trackId, bool endWithMusic, int ownMusic)
     {
-        if (on == _settings.SlideshowMusic && volume == _settings.SlideshowMusicVolume && trackId == _settings.SlideshowMusicTrack &&
+        if (ownMusic == _settings.SlideshowOwnMusic && on == _settings.SlideshowMusic && volume == _settings.SlideshowMusicVolume && trackId == _settings.SlideshowMusicTrack &&
             endWithMusic == _settings.SlideshowEndWithMusic)
             return;
+        _settings.SlideshowOwnMusic = Math.Clamp(ownMusic, 0, 2);
         _settings.SlideshowMusic = on;
         _settings.SlideshowEndWithMusic = endWithMusic;
         _settings.SlideshowMusicVolume = volume;
@@ -165,8 +166,34 @@ public sealed partial class MainViewModel
         if (SlideshowMusicTrack is { } id && MusicSource.Tracks.FirstOrDefault(t => t.Id == id) is { } picked && Available(picked) && !picked.Pending)
             return MusicChooser.Picked(picked, MusicSource.Tracks, Available);
         var seed = slides.Count > 0 ? StringComparer.Ordinal.GetHashCode(slides[0].Path) ^ DateTime.Now.DayOfYear : 0;
-        return MusicChooser.Choose(slides, MusicSource.Tracks, Available, HomeCountry(), seed);
+        var mode = (OwnMusicMode)Math.Clamp(_settings.SlideshowOwnMusic, 0, 2);
+        var builtIn = mode == OwnMusicMode.OwnOnly ? MusicPlan.None : MusicChooser.Choose(slides, MusicSource.Tracks, Available, HomeCountry(), seed);
+        if (mode == OwnMusicMode.BuiltInOnly || (builtIn.Tracks.Count > 0 && OwnMusic.BuiltInFits(builtIn.Reason)))
+            return builtIn;
+        var own = OwnSongsPlan(seed);
+        if (own.Tracks.Count > 0)
+            return own;
+        // No music folder or no songs found: the built-in songs play, whatever the setting says.
+        return builtIn.Tracks.Count > 0 ? builtIn : MusicChooser.Choose(slides, MusicSource.Tracks, Available, HomeCountry(), seed);
     }
+
+    /// <summary>A shuffled plan from the user's own music folders (empty without folders or songs).</summary>
+    private MusicPlan OwnSongsPlan(int seed)
+    {
+        try
+        {
+            if (_settings.MusicFolders.Count == 0 || !MusicIndexHasFiles())
+                return MusicPlan.None;
+            return OwnMusic.Plan(MusicIndex.GetUsable(), seed, File.Exists);
+        }
+        catch (Exception ex)
+        {
+            App.Trace($"slideshow own music: {ex.Message}");
+            return MusicPlan.None;
+        }
+    }
+
+    public int SlideshowOwnMusic => Math.Clamp(_settings.SlideshowOwnMusic, 0, 2);
 
     /// <summary>
     /// The slides for photos as they are listed (the grid's order). Private photos never get this far outside
