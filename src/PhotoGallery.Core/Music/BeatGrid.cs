@@ -38,19 +38,87 @@ public sealed class BeatGrid
     /// <summary>Whether photos may follow it: enough beats, a normal tempo and a steady pulse.</summary>
     public bool IsUsable { get; }
 
+    /// <summary>What a change on a weaker beat costs, in photo times, on top of its distance from the wanted time.</summary>
+    public const double HalfBarCost = 0.12, BeatCost = 0.3;
+
+    /// <summary>A photo stays between this share of its time and <see cref="MaxStay"/> times it (more with a long bar).</summary>
+    public const double MinStay = 0.5, MaxStay = 1.6;
+
     /// <summary>
-    /// The time to change photo at when one is due at <paramref name="target"/>: the nearest bar start if it is within
-    /// <paramref name="window"/> seconds, else the nearest beat if within, else the target itself.
+    /// The time to change photo at, for a photo that came up at <paramref name="start"/> and is meant to stay
+    /// <paramref name="photoTime"/> seconds. Changes fall on bar starts (main beats) first; where no bar start lies near
+    /// enough, on the middle of a bar, and last of all on any beat, so photos stay longer or shorter than planned
+    /// (e.g. 4 beats, then 2, then 2, or 4, 1, 1, 1, 1). Without a usable grid it is the plain time.
     /// </summary>
-    public double Snap(double target, double window)
+    public double Snap(double start, double photoTime)
     {
-        if (!IsUsable || window <= 0)
-            return target;
-        if (Nearest(Downbeats, target) is { } bar && Math.Abs(bar - target) <= window)
-            return bar;
-        if (Nearest(Beats, target) is { } beat && Math.Abs(beat - target) <= window)
-            return beat;
-        return target;
+        var plain = start + photoTime;
+        if (!IsUsable || photoTime <= 0)
+            return plain;
+        var min = start + Math.Max(MinStay * photoTime, Math.Min(1.0, photoTime));
+        var max = start + Math.Max(MaxStay * photoTime, photoTime + MedianGap);
+        var best = plain;
+        var bestCost = double.MaxValue;
+        var first = LowerBound(Beats, min);
+        for (var i = first; i < Beats.Count && Beats[i] <= max; i++)
+        {
+            var cost = Math.Abs(Beats[i] - plain) / photoTime + Strength(Beats[i]);
+            if (cost < bestCost)
+            {
+                bestCost = cost;
+                best = Beats[i];
+            }
+        }
+        return best;
+    }
+
+    /// <summary>Whether a beat is the first of a bar (a main beat).</summary>
+    public bool IsBarStart(double beat) => Nearest(Downbeats, beat) is { } d && Math.Abs(d - beat) <= MedianGap * 0.3;
+
+    /// <summary>Cost of a change at this beat: 0 on a bar start, a little on the middle of a bar, more on the others.</summary>
+    private double Strength(double beat)
+    {
+        if (IsBarStart(beat))
+            return 0;
+        if (Downbeats.Count >= 2 && Nearest(Downbeats, beat) is { } bar)
+        {
+            var barLength = BarLength;
+            // the middle of a bar: half a bar after its start (3/4 bars have none, the cost is then a plain beat)
+            var after = beat - bar;
+            if (after > 0 && Math.Abs(after - barLength / 2) <= MedianGap * 0.3)
+                return HalfBarCost;
+        }
+        return BeatCost;
+    }
+
+    /// <summary>The usual time between two bar starts; 0 when unknown.</summary>
+    public double BarLength
+    {
+        get
+        {
+            if (Downbeats.Count < 3)
+                return 0;
+            var gaps = new double[Downbeats.Count - 1];
+            for (var i = 1; i < Downbeats.Count; i++)
+                gaps[i - 1] = Downbeats[i] - Downbeats[i - 1];
+            Array.Sort(gaps);
+            return gaps[gaps.Length / 2];
+        }
+    }
+
+    private static int LowerBound(IReadOnlyList<double> sorted, double value)
+    {
+        var lo = 0;
+        var hi = sorted.Count;
+        while (lo < hi)
+        {
+            var mid = (lo + hi) / 2;
+            if (sorted[mid] < value)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        return lo;
     }
 
     private bool ComputeUsable()
