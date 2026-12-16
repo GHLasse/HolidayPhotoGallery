@@ -36,7 +36,7 @@ public sealed class SlideshowSession
     private readonly TimeSpan _plainTime;
     private TimeSpan? _budget;
     private TimeSpan _real, _slideTime;
-    private TimeSpan _shown;
+    private TimeSpan _shown, _stay;
     private bool _videoFailed;
     private double? _dueAt; // song time (seconds) the photo on show is to change at, when it follows the beat
     private int _dueGeneration;
@@ -84,6 +84,12 @@ public sealed class SlideshowSession
     /// </summary>
     public IBeatClock? Beats { get; set; }
 
+    /// <summary>How long the slide on show has really been on show (time that passed while it was not paused; holds don't count).</summary>
+    public TimeSpan Stay => _stay;
+
+    /// <summary>How long the slide shown before the last move or the end really stayed: what a video made from the show has to hold it for.</summary>
+    public TimeSpan LastStay { get; private set; }
+
     public bool IsPaused { get; private set; }
 
     public bool IsFinished { get; private set; }
@@ -99,6 +105,7 @@ public sealed class SlideshowSession
     {
         if (IsFinished || IsPaused || elapsed <= TimeSpan.Zero)
             return SlideStep.Stay;
+        _stay += elapsed;
         if (_budget is not null)
             _real += elapsed;
         if (WaitsForVideo)
@@ -166,6 +173,7 @@ public sealed class SlideshowSession
     {
         if (IsFinished)
             return SlideStep.Stay;
+        LastStay = _stay;
         IsFinished = true;
         IsPaused = false;
         return SlideStep.Finished;
@@ -175,7 +183,9 @@ public sealed class SlideshowSession
     {
         if (index >= Slides.Count)
             return End();
+        LastStay = _stay;
         Index = index;
+        _stay = TimeSpan.Zero;
         _shown = TimeSpan.Zero;
         _dueAt = null;
         _videoFailed = false;

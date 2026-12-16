@@ -99,6 +99,13 @@ public sealed partial class SlideshowPlayer
             return _options.Plain(_animations);
         var transition = _planner.Choose(from, session.Current, session.Index > _prevIndex, _animations, NeighboursOf(session));
         App.Trace($"ambient choice: {transition.Key} (taken {from.Taken:yyyy-MM-dd HH:mm} -> {session.Current.Taken:yyyy-MM-dd HH:mm})");
+        // A move is like a photo display: it starts on a beat (the photo just changed on one) and ends on one, so it
+        // runs a little faster or slower than designed, within its own limits.
+        if (transition is IStretchableMove move && _music is { Grid: { } grid, Position: { } position })
+        {
+            var length = MoveTiming.Fit(move, grid, position.TotalSeconds);
+            App.Trace($"ambient move on the beat: {transition.Key} {move.NaturalDuration.TotalSeconds:0.0} s -> {length.TotalSeconds:0.0} s");
+        }
         session.Hold(AmbientPlanner.ExtraHold(transition, session.PhotoTime));
         return transition;
     }

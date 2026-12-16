@@ -19,7 +19,7 @@ public sealed record FacePerson(string Name, string Path, FaceBox Box, int Group
 /// 2 and up are <see cref="Others"/>.
 /// </para>
 /// </summary>
-public sealed class FaceToFaceTransition : ISlideTransition
+public sealed class FaceToFaceTransition : IStretchableMove
 {
     public static readonly TimeSpan Time = TimeSpan.FromSeconds(4.2), GraphTime = TimeSpan.FromSeconds(4.6);
 
@@ -66,7 +66,13 @@ public sealed class FaceToFaceTransition : ISlideTransition
 
     public string Key => "face-to-face";
 
-    public TimeSpan Duration => GraphMode ? GraphTime : Time;
+    public TimeSpan NaturalDuration => GraphMode ? GraphTime : Time;
+
+    public double Stretch { get; set; } = 1;
+
+    public (double Min, double Max) StretchRange => (0.8, 1.4);
+
+    public TimeSpan Duration => NaturalDuration * Stretch;
 
     /// <summary>Tells the move the shapes of the two photos and of the screen (width over height).</summary>
     public void Fit(double aspectA, double aspectB, double screenAspect)

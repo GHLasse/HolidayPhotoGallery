@@ -7,7 +7,7 @@ namespace PhotoGallery.Core.Slideshow;
 /// here are the plain version of the same move (the print shrinks, slides out, the next one slides in and grows back),
 /// used where the page can't be shown and for a video made from a show later. Both end exactly full screen, at rest.
 /// </summary>
-public sealed class LightTableTransition : ISlideTransition
+public sealed class LightTableTransition : IStretchableMove
 {
     public static readonly TimeSpan Time = TimeSpan.FromMilliseconds(2000);
 
@@ -15,7 +15,13 @@ public sealed class LightTableTransition : ISlideTransition
 
     public string Key => "light-table";
 
-    public TimeSpan Duration => Time;
+    public TimeSpan NaturalDuration => Time;
+
+    public double Stretch { get; set; } = 1;
+
+    public (double Min, double Max) StretchRange => (0.8, 1.6);
+
+    public TimeSpan Duration => NaturalDuration * Stretch;
 
     public TransitionFrame At(double t)
     {
@@ -43,7 +49,7 @@ public sealed class LightTableTransition : ISlideTransition
 /// page turns while the camera hovers, then dives into the print on the new page until that print fills the screen.
 /// Drawn by the same web page as the light table; the frames here are a plain dissolve for where it can't be shown.
 /// </summary>
-public sealed class PageTurnTransition : ISlideTransition
+public sealed class PageTurnTransition : IStretchableMove
 {
     public static readonly TimeSpan Time = TimeSpan.FromMilliseconds(4800);
 
@@ -51,7 +57,13 @@ public sealed class PageTurnTransition : ISlideTransition
 
     public string Key => "page-turn";
 
-    public TimeSpan Duration => Time;
+    public TimeSpan NaturalDuration => Time;
+
+    public double Stretch { get; set; } = 1;
+
+    public (double Min, double Max) StretchRange => (0.75, 1.3);
+
+    public TimeSpan Duration => NaturalDuration * Stretch;
 
     public TransitionFrame At(double t) => s_plain.At(t);
 }
@@ -61,7 +73,7 @@ public sealed class PageTurnTransition : ISlideTransition
 /// its pin, a plane flies to the next place, and the next photo grows out of its pin to full screen. 7 to 10 seconds,
 /// longer for longer distances. Drawn by <c>Assets/travel/travel.html</c>; the frames here are a plain dissolve.
 /// </summary>
-public sealed class TravelTransition(SlidePlace from, SlidePlace to) : ISlideTransition
+public sealed class TravelTransition(SlidePlace from, SlidePlace to) : IStretchableMove
 {
     /// <summary>Photos closer than this stay a light table move.</summary>
     public const double MinKm = 500;
@@ -76,7 +88,13 @@ public sealed class TravelTransition(SlidePlace from, SlidePlace to) : ISlideTra
 
     public string Key => "travel";
 
-    public TimeSpan Duration => DurationFor(Km);
+    public TimeSpan NaturalDuration => DurationFor(Km);
+
+    public double Stretch { get; set; } = 1;
+
+    public (double Min, double Max) StretchRange => (0.8, 1.35);
+
+    public TimeSpan Duration => NaturalDuration * Stretch;
 
     /// <summary>7 s for a short hop, 8.5 s across a country or two, 10 s between continents.</summary>
     public static TimeSpan DurationFor(double km) => TimeSpan.FromSeconds(km < 1000 ? 7 : km < 4000 ? 8.5 : 10);
@@ -97,7 +115,7 @@ public enum TripVehicle
 /// out of its pin to full screen. 5 to 7 seconds. Drawn by <c>Assets/travel/trip.html</c>; the frames here are a plain
 /// dissolve.
 /// </summary>
-public sealed class TripTransition(SlidePlace from, SlidePlace to, TripVehicle vehicle) : ISlideTransition
+public sealed class TripTransition(SlidePlace from, SlidePlace to, TripVehicle vehicle) : IStretchableMove
 {
     /// <summary>Photos closer than this stay a light table move (the same spot, e.g. one sight seen from two corners); the city name must change as well.</summary>
     public const double MinKm = 3;
@@ -117,7 +135,13 @@ public sealed class TripTransition(SlidePlace from, SlidePlace to, TripVehicle v
 
     public string Key => Vehicle == TripVehicle.Boat ? "trip-boat" : "trip-car";
 
-    public TimeSpan Duration => DurationFor(Km);
+    public TimeSpan NaturalDuration => DurationFor(Km);
+
+    public double Stretch { get; set; } = 1;
+
+    public (double Min, double Max) StretchRange => (0.8, 1.4);
+
+    public TimeSpan Duration => NaturalDuration * Stretch;
 
     /// <summary>5 s for a short hop, 6 s for a day trip, 7 s for the longest ones.</summary>
     public static TimeSpan DurationFor(double km) => TimeSpan.FromSeconds(km < 15 ? 5 : km < 50 ? 6 : 7);
