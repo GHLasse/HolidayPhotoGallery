@@ -112,6 +112,61 @@ public sealed class SlideImages(CanvasDevice device, int maxWidth, int maxHeight
         return new SlideImage(bitmap, Matrix3x2.Identity, bitmap.SizeInPixels.Width, bitmap.SizeInPixels.Height);
     }
 
+    private sealed class ClipState(string path, Windows.Media.Editing.MediaComposition composition, int width, int height, double seconds)
+    {
+        public string Path { get; } = path;
+        public Windows.Media.Editing.MediaComposition Composition { get; } = composition;
+        public int Width { get; } = width;
+        public int Height { get; } = height;
+        public double Seconds { get; } = seconds;
+        public long FrameKey { get; set; } = -1;
+        public SlideImage? Image { get; set; }
+    }
+
+    private readonly Dictionary<int, ClipState?> _clips = [];
+
+    /// <summary>
+    /// The picture of a video clip at a moment (seconds from its start), as the video plays: Windows' own frame at the
+    /// nearest 1/30 s. <paramref name="slot"/> keeps the frames of two clips apart (the one coming in and the one leaving);
+    /// the picture belongs to this object, which lets go of it when the next frame of the slot is asked for. Null when the
+    /// clip cannot be read (the caller then shows its still).
+    /// </summary>
+    public async Task<SlideImage?> VideoFrameAsync(Slide slide, double seconds, int slot)
+    {
+        try
+        {
+            _clips.TryGetValue(slot, out var state);
+            if (state is null || state.Path != slide.Path)
+            {
+                state?.Image?.Dispose();
+                var file = await StorageFile.GetFileFromPathAsync(slide.Path);
+                var clip = await Windows.Media.Editing.MediaClip.CreateFromFileAsync(file);
+                var props = clip.GetVideoEncodingProperties();
+                var scale = Math.Min(1.0, Math.Min(maxWidth / (double)Math.Max(1u, props.Width), maxHeight / (double)Math.Max(1u, props.Height)));
+                var composition = new Windows.Media.Editing.MediaComposition();
+                composition.Clips.Add(clip);
+                state = new ClipState(slide.Path, composition, Math.Max(2, (int)(props.Width * scale)), Math.Max(2, (int)(props.Height * scale)), clip.OriginalDuration.TotalSeconds);
+                _clips[slot] = state;
+            }
+            var at = Math.Clamp(seconds, 0, Math.Max(0, state.Seconds - 0.05));
+            var key = (long)Math.Round(at * 30);
+            if (state.Image is not null && state.FrameKey == key)
+                return state.Image;
+            using var frame = await state.Composition.GetThumbnailAsync(TimeSpan.FromSeconds(key / 30.0), state.Width, state.Height, Windows.Media.Editing.VideoFramePrecision.NearestFrame);
+            var bitmap = await CanvasBitmap.LoadAsync(device, frame);
+            state.Image?.Dispose();
+            state.Image = new SlideImage(bitmap, Matrix3x2.Identity, bitmap.SizeInPixels.Width, bitmap.SizeInPixels.Height);
+            state.FrameKey = key;
+            return state.Image;
+        }
+        catch (Exception ex)
+        {
+            App.Trace($"video frame {Path.GetFileName(slide.Path)}: {ex.Message}");
+            _clips[slot] = null;
+            return null;
+        }
+    }
+
     /// <summary>The turn that makes a picture stored with an EXIF orientation (1 to 8) upright, around its centre.</summary>
     public static Matrix3x2 UprightMatrix(int orientation) => orientation switch
     {
@@ -130,5 +185,8 @@ public sealed class SlideImages(CanvasDevice device, int maxWidth, int maxHeight
         foreach (var (_, image) in _cache)
             image?.Dispose();
         _cache.Clear();
+        foreach (var state in _clips.Values)
+            state?.Image?.Dispose();
+        _clips.Clear();
     }
 }

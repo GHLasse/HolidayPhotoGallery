@@ -17,7 +17,8 @@ public sealed class PcmClip(short[] samples)
 /// <param name="Volume">0 to 1.</param>
 /// <param name="FadeIn">How long it takes to come up at its start.</param>
 /// <param name="FadeOut">How long it takes to go down at its end.</param>
-public sealed record MixTrack(Func<PcmClip?> Load, TimeSpan Start, TimeSpan Length, double Volume, TimeSpan FadeIn, TimeSpan FadeOut);
+/// <param name="Ducked">Whether it goes quiet where a video clip of the show plays (the clip's own sound is on top).</param>
+public sealed record MixTrack(Func<PcmClip?> Load, TimeSpan Start, TimeSpan Length, double Volume, TimeSpan FadeIn, TimeSpan FadeOut, bool Ducked = false);
 
 /// <summary>
 /// Mixes the soundtrack of a video from its songs: each song at its place, with its fades, added together and kept
@@ -36,8 +37,17 @@ public sealed class AudioMix
     private readonly PcmClip?[] _clips;
     private readonly bool[] _loaded;
 
-    public AudioMix(IReadOnlyList<MixTrack> tracks, TimeSpan length)
+    /// <summary>How loud the music is while a video clip plays (as in the live show).</summary>
+    public const double DuckLevel = 0.2;
+
+    /// <summary>How long the music takes to go down before a clip and come back after it.</summary>
+    public static readonly TimeSpan DuckRamp = TimeSpan.FromSeconds(0.4);
+
+    private readonly (long Start, long End)[] _quiet;
+
+    public AudioMix(IReadOnlyList<MixTrack> tracks, TimeSpan length, IReadOnlyList<(TimeSpan Start, TimeSpan End)>? quiet = null)
     {
+        _quiet = (quiet ?? []).Select(q => (FrameOf(q.Start), FrameOf(q.End))).ToArray();
         _tracks = tracks;
         _totalFrames = FrameOf(length);
         _clips = new PcmClip?[tracks.Count];
@@ -95,6 +105,8 @@ public sealed class AudioMix
                     gain *= sinceStart / (double)fadeIn;
                 if (untilEnd < fadeOut)
                     gain *= untilEnd / (double)fadeOut;
+                if (track.Ducked && _quiet.Length > 0)
+                    gain *= DuckGain(frame);
                 var at = (frame - start) * Channels;
                 sum[i * 2] += (float)(clip.Samples[at] * gain);
                 sum[i * 2 + 1] += (float)(clip.Samples[at + 1] * gain);
@@ -111,18 +123,47 @@ public sealed class AudioMix
         return count;
     }
 
+    /// <summary>The music's volume factor at a frame: <see cref="DuckLevel"/> while a clip plays, ramping down and up around it.</summary>
+    private double DuckGain(long frame)
+    {
+        var ramp = Math.Max(1, FrameOf(DuckRamp));
+        var depth = 0.0;
+        foreach (var (start, end) in _quiet)
+        {
+            var d = Math.Clamp(Math.Min(frame - (start - ramp), end + ramp - frame) / (double)ramp, 0, 1);
+            depth = Math.Max(depth, d);
+        }
+        return 1 - (1 - DuckLevel) * depth;
+    }
+
     private static short Clip(double value) => (short)Math.Clamp((int)Math.Round(value), short.MinValue, short.MaxValue);
 
     /// <summary>The soundtrack of a show: its songs one after another, the first fading in and the last fading out with the video.</summary>
-    public static AudioMix For(ShowScript script, Func<string, PcmClip?> decode, double volume = 0.8)
+    public static AudioMix For(ShowScript script, Func<string, PcmClip?> decode, double volume = 0.8, Func<string, PcmClip?>? decodeVideo = null)
     {
         var tracks = new List<MixTrack>();
+        var quiet = new List<(TimeSpan Start, TimeSpan End)>();
+        if (decodeVideo is not null)
+        {
+            // The sound of each video clip, from where its slide starts, for as long as the slide stayed; the music goes quiet under it.
+            var timeline = new ShowTimeline(script);
+            for (var i = 0; i < script.Steps.Count; i++)
+            {
+                var step = script.Steps[i];
+                if (!step.Slide.IsVideo)
+                    continue;
+                var path = step.Slide.Path;
+                var start = timeline.StartOf(i);
+                tracks.Add(new MixTrack(() => decodeVideo(path), start, step.Hold, 1.0, TimeSpan.FromMilliseconds(30), TimeSpan.FromSeconds(0.2)));
+                quiet.Add((start, start + step.Hold));
+            }
+        }
         for (var i = 0; i < script.Songs.Count; i++)
         {
             var song = script.Songs[i];
             tracks.Add(new MixTrack(() => decode(song.Path), song.Start, song.Length, volume,
-                                    i == 0 ? TimeSpan.FromSeconds(1.5) : TimeSpan.FromSeconds(0.5), TimeSpan.FromSeconds(i == script.Songs.Count - 1 ? 2 : 0.5)));
+                                    i == 0 ? TimeSpan.FromSeconds(1.5) : TimeSpan.FromSeconds(0.5), TimeSpan.FromSeconds(i == script.Songs.Count - 1 ? 2 : 0.5), Ducked: true));
         }
-        return new AudioMix(tracks, script.Length);
+        return new AudioMix(tracks, script.Length, quiet);
     }
 }
