@@ -1,0 +1,90 @@
+using System.Diagnostics;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using PhotoGallery.App.Video;
+using PhotoGallery.App.ViewModels;
+using PhotoGallery.Core.Library;
+using PhotoGallery.Core.Video;
+using Windows.Storage.Pickers;
+using static PhotoGallery.Core.Localization.Strings;
+
+namespace PhotoGallery.App;
+
+/// <summary>
+/// "Save as video" from the end card of a slideshow: asks for the size and the music, then for the file, and makes the
+/// MP4 as the app's background job (progress "Saving video: x of y" in the progress details, Stop cancels).
+/// </summary>
+public sealed partial class MainWindow
+{
+    private async Task SaveSlideshowVideoAsync(ShowScript script)
+    {
+        try
+        {
+            var hd = new RadioButton { Content = Tr("HD (1920 × 1080, 60 frames per second)"), IsChecked = true, GroupName = "videosize" };
+            var fourK = new RadioButton { Content = Tr("4K (3840 × 2160, 60 frames per second)"), GroupName = "videosize" };
+            var music = new CheckBox { Content = Tr("With the music"), IsChecked = true, Visibility = script.HasMusic ? Visibility.Visible : Visibility.Collapsed };
+            var minutes = Math.Max(1, (int)Math.Round(script.Length.TotalMinutes));
+            var panel = new StackPanel { Spacing = 8 };
+            panel.Children.Add(new TextBlock { Text = Tr("The video is as long as the show was: about {0} min. 4K takes the longest to make.", minutes), TextWrapping = TextWrapping.Wrap });
+            panel.Children.Add(hd);
+            panel.Children.Add(fourK);
+            panel.Children.Add(music);
+            var dialog = new ContentDialog
+            {
+                XamlRoot = Root.XamlRoot,
+                Title = Tr("Save as video"),
+                Content = panel,
+                PrimaryButtonText = Tr("Save…"),
+                CloseButtonText = Tr("Cancel"),
+                DefaultButton = ContentDialogButton.Primary,
+            };
+            if (await dialog.ShowThemedAsync() != ContentDialogResult.Primary)
+                return;
+            var format = fourK.IsChecked == true ? VideoFormat.FourK : VideoFormat.Hd;
+            var withMusic = music.IsChecked == true;
+
+            var picker = new FileSavePicker { SuggestedStartLocation = PickerLocationId.VideosLibrary, SuggestedFileName = SafeFileName(script.Title?.Title ?? Tr("Slideshow")) };
+            picker.FileTypeChoices.Add("MP4", [".mp4"]);
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WindowHandle);
+            var file = await picker.PickSaveFileAsync();
+            if (file is null)
+                return;
+
+            var export = new ShowVideoExport(script, format, withMusic);
+            var photos = script.Steps.Count;
+            var stopwatch = Stopwatch.StartNew();
+            var ran = await ViewModel.RunJobAsync(async (report, cancel) =>
+            {
+                report(ProgressLabel.Of(Tr("Saving video"), 1, photos));
+                var progress = new Progress<int>(frame => report(ProgressLabel.Of(Tr("Saving video"), Math.Min(photos, export.SlideAt(Math.Max(0, frame - 1))), photos)));
+                try
+                {
+                    await export.SaveAsync(file.Path, progress, cancel);
+                    var path = file.Path;
+                    ViewModel.Offer(Tr("The video is saved ({0} min to make).", Math.Max(1, (int)Math.Round(stopwatch.Elapsed.TotalMinutes))), (NoticeAction[])
+                    [
+                        new NoticeAction(Tr("Play"), () => { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); return Task.CompletedTask; }),
+                        new NoticeAction(Tr("Show in File Explorer"), () => { Process.Start("explorer.exe", $"/select,\"{path}\""); return Task.CompletedTask; }),
+                    ]);
+                }
+                catch (OperationCanceledException)
+                {
+                    ViewModel.Inform(Tr("Saving the video was stopped."));
+                }
+            });
+            _ = ran;
+        }
+        catch (Exception ex)
+        {
+            App.Trace("save slideshow video: " + ex);
+            ViewModel.Warn(Tr("The video could not be saved: {0}", ex.Message));
+        }
+    }
+
+    private static string SafeFileName(string name)
+    {
+        var bad = Path.GetInvalidFileNameChars();
+        var clean = new string(name.Select(c => bad.Contains(c) ? ' ' : c).ToArray()).Trim();
+        return clean.Length == 0 ? "Slideshow" : clean;
+    }
+}

@@ -61,6 +61,18 @@
             </StackPanel>
         </Grid>
 
+        <!-- The end card: when the show has run through, it waits here instead of closing (Lasse 2026-12-15): save it as a video, play it again or close. -->
+        <Grid x:Name="EndCard" Canvas.ZIndex="11" Opacity="0" Visibility="Collapsed" Background="#99000000">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="28">
+                <TextBlock Text="{local:Loc Text='That was the show'}" FontSize="36" FontWeight="SemiBold" Foreground="White" TextAlignment="Center" />
+                <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Center">
+                    <Button x:Name="EndSaveButton" Style="{StaticResource AccentButtonStyle}" Click="EndSave_Click" MinWidth="150" Content="{local:Loc Text='Save as video'}" />
+                    <Button x:Name="EndAgainButton" Click="EndAgain_Click" MinWidth="120" Content="{local:Loc Text='Play again'}" />
+                    <Button x:Name="EndCloseButton" Click="EndClose_Click" MinWidth="120" Content="{local:Loc Text='Close'}" />
+                </StackPanel>
+            </StackPanel>
+        </Grid>
+
         <!-- Shows while the mouse moves and while paused. -->
         <Border x:Name="ControlBar" Canvas.ZIndex="10" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="24,0,24,32"
                 Padding="8" CornerRadius="8" Background="#B3202020" Opacity="0" IsHitTestVisible="False"

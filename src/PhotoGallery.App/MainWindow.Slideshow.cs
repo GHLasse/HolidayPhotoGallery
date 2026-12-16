@@ -14,6 +14,9 @@ namespace PhotoGallery.App;
 public sealed partial class MainWindow
 {
     private AppWindowPresenterKind? _presenterBeforeSlideshow;
+    private Action? _replaySlideshow;
+    private bool _replayPending;
+    private PhotoGallery.Core.Video.ShowScript? _videoPending;
 
     private bool IsSlideshowOn => SlideshowLayer.Visibility == Visibility.Visible;
 
@@ -51,6 +54,7 @@ public sealed partial class MainWindow
         }
         if (IsViewerOpen)
             CloseViewer();
+        _replaySlideshow = () => StartSlideshow(slides, startAt, titleName, titleCover, titleCard, chronological, fitToMusic);
         _presenterBeforeSlideshow = AppWindow.Presenter.Kind;
         if (AppWindow.Presenter.Kind != AppWindowPresenterKind.FullScreen)
             AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
@@ -106,6 +110,17 @@ public sealed partial class MainWindow
             AppWindow.SetPresenter(before);
         }
         _presenterBeforeSlideshow = null;
+        if (_replayPending)
+        {
+            _replayPending = false;
+            _replaySlideshow?.Invoke(); // "Play again" on the end card
+            return;
+        }
+        if (_videoPending is { } script)
+        {
+            _videoPending = null;
+            _ = SaveSlideshowVideoAsync(script); // "Save as video" on the end card, once the window is back as it was
+        }
         if (_workspace == Workspace.Discover)
         {
             ResumeDiscoverHero(); // back on the Discover page, where the show started
