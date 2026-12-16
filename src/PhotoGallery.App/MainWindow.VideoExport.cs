@@ -50,7 +50,7 @@ public sealed partial class MainWindow
             if (file is null)
                 return;
 
-            var export = new ShowVideoExport(script, format, withMusic, new PhotoGallery.App.Video.MoveStyle(TableColours, LineColours, MoveCulture()));
+            var export = new ShowVideoExport(script, format, withMusic, new PhotoGallery.App.Video.MoveStyle(TableColours, LineColours, MoveCulture(), () => (FaceBackground(), FaceAccent())));
             var photos = script.Steps.Count;
             var stopwatch = Stopwatch.StartNew();
             var ran = await ViewModel.RunJobAsync(async (report, cancel) =>
