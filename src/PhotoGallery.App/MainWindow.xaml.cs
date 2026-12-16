@@ -74,6 +74,8 @@ public sealed partial class MainWindow : Window
         CompareLayer.NavigateRequested += CompareNavigate;
         CompareLayer.OpenRequested += OpenFromCompare;
         SlideshowLayer.Ended += Slideshow_Ended;
+        SlideshowLayer.SaveVideoRequested += script => _videoPending = script;
+        SlideshowLayer.PlayAgainRequested += () => _replayPending = true;
         CompareLayer.HintFor = ViewModel.QualityHintText;
         CompareLayer.IgnoreHintRequested += item => ViewModel.IgnoreQualityHintsAsync((PhotoItemViewModel[])[item]);
         CompareLayer.GroupStepRequested += step => _ = StepShotGroupAsync(step);
