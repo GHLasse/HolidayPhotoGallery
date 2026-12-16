@@ -119,6 +119,9 @@ public sealed partial class SlideshowPlayer
     // The light table, the washing line, face to face and the photo pile are drawn natively (ShowCurrentAsync takes them before this is asked); the others by a page.
     private static bool IsAmbientMove(ISlideTransition transition) => transition is LightTableTransition or PageTurnTransition or WashingLineTransition or FaceToFaceTransition or PhotoPileTransition or TravelTransition or TripTransition;
 
+    /// <summary>The moves drawn natively start running and are not waited for: the photo's rest counts from when they end.</summary>
+    private static bool StartsRunning(ISlideTransition transition) => transition is LightTableTransition or WashingLineTransition or FaceToFaceTransition or PhotoPileTransition;
+
     private int _moveToken;
     private TimeSpan _moveMinRest;
 

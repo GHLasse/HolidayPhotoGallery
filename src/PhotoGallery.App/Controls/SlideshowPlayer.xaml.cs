@@ -240,7 +240,7 @@ public sealed partial class SlideshowPlayer : UserControl
         finally
         {
             if (token != 0)
-                _session?.MoveSettled(token, transition.Duration, minRest); // loading and flying did not count as the photo's time
+                _session?.MoveSettled(token, transition.Duration, minRest, StartsRunning(transition) ? transition.Duration : TimeSpan.Zero); // loading and flying did not count as the photo's time
         }
         await BeginNamesAsync(transition, version);
     }

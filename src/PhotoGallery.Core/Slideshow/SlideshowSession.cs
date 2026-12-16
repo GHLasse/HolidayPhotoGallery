@@ -190,9 +190,10 @@ public sealed class SlideshowSession
     /// <summary>
     /// The move is over after <paramref name="played"/> of animation: its time counts towards the photo's, but the photo
     /// then rests at least <paramref name="minRest"/> (longer for a photo that carries names). A move already stepped
-    /// past (another token) changes nothing.
+    /// past (another token) changes nothing. <paramref name="stillPlaying"/> is the part of the move that has yet to play
+    /// (all of it for a move that starts running now and is not waited for).
     /// </summary>
-    public void MoveSettled(int token, TimeSpan played, TimeSpan minRest)
+    public void MoveSettled(int token, TimeSpan played, TimeSpan minRest, TimeSpan stillPlaying = default)
     {
         if (!_inMove || token != _moveToken)
             return;
@@ -200,8 +201,8 @@ public sealed class SlideshowSession
         var rest = PhotoTime - played;
         if (rest < minRest)
             rest = minRest;
-        _shown = PhotoTime - rest;
-        _minShown = (_shown + minRest).TotalSeconds;
+        _shown = PhotoTime - rest - stillPlaying; // a move that has only just started (drawn natively) still has to play: it may not be cut off
+        _minShown = (_shown + stillPlaying + minRest).TotalSeconds;
         _dueAt = null; // planned again from the song's position at the next tick
     }
 
