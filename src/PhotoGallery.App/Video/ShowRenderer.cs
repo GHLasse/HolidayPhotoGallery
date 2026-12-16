@@ -21,13 +21,16 @@ public sealed record MoveStyle(Func<(Color Centre, Color Edge)> TableColours, Fu
 /// frames; any other move (light table, washing line, trip, …) is shown as a plain fade until its own drawing is built
 /// (steps 4 and 5).
 /// </summary>
-public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, VideoFormat format, MoveStyle? style = null, SlideImages? thumbs = null) : IDisposable
+public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, VideoFormat format, MoveStyle? style = null, SlideImages? thumbs = null, Func<int, double, Task<CanvasBitmap?>>? pages = null) : IDisposable
 {
     /// <summary>What a move without a drawing of its own is shown as.</summary>
     public static readonly ISlideTransition Fallback = new FadeTransition(SlideTransitions.FadeTime);
 
     /// <summary>Whether a move is drawn as the player draws it (else the video shows a plain fade for it).</summary>
-    public static bool IsDrawn(string key) => Native.Contains(key);
+    public static bool IsDrawn(string key, bool withPages = false) => Native.Contains(key) || (withPages && PageKeys.Contains(key));
+
+    /// <summary>The moves that are web pages in the player: taken as pictures from <see cref="PageMoves"/>.</summary>
+    public static readonly IReadOnlySet<string> PageKeys = new HashSet<string> { "travel", "trip-car", "trip-boat", "page-turn" };
 
     private int _lastStill = -1;
 
@@ -70,7 +73,7 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
         SlideImage? outgoing = null;
         TransitionFrame frames;
         var local = moment.Local;
-        if (Native.Contains(moment.Step.Transition.Key))
+        if (Native.Contains(moment.Step.Transition.Key) || (pages is not null && PageKeys.Contains(moment.Step.Transition.Key)))
             frames = moment.Step.Transition.At(moment.MoveT);
         else
         {
@@ -117,6 +120,17 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
             await DrawPileAsync(ds, pile, moment.MoveT, outgoing, current);
             outgoing = null;
             current = null;
+        }
+        if (inMove && pages is not null && PageKeys.Contains(moment.Step.Transition.Key))
+        {
+            // The page of the move (page turn, flight, trip) as a whole picture; if it can't be had, the photos show as the move's frames give them.
+            using var page = await pages(moment.Index, moment.MoveT);
+            if (page is not null)
+            {
+                ds.DrawImage(page, new Rect(0, 0, W, H));
+                outgoing = null;
+                current = null;
+            }
         }
         if (outgoing is not null)
             DrawLayer(ds, outgoing, frames.Outgoing);
