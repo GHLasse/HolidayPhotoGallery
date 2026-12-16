@@ -81,7 +81,11 @@ public sealed class SlideImages(CanvasDevice device, int maxWidth, int maxHeight
         };
         using var software = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, transform,
                                                                   ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);
-        var bitmap = CanvasBitmap.CreateFromSoftwareBitmap(device, software);
+        // Always 96 dpi: Win2D draws in device-independent pixels, so a photo stored at 72 or 300 dpi would come out cut off and zoomed.
+        var pixels = new byte[software.PixelWidth * software.PixelHeight * 4];
+        software.CopyToBuffer(System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.AsBuffer(pixels));
+        var bitmap = CanvasBitmap.CreateFromBytes(device, pixels, software.PixelWidth, software.PixelHeight,
+                                                  Windows.Graphics.DirectX.DirectXPixelFormat.B8G8R8A8UIntNormalized, 96);
         return new SlideImage(bitmap, UprightMatrix(orientation), turned ? software.PixelHeight : software.PixelWidth, turned ? software.PixelWidth : software.PixelHeight);
     }
 
@@ -100,7 +104,7 @@ public sealed class SlideImages(CanvasDevice device, int maxWidth, int maxHeight
             composition.Clips.Add(clip);
             var at = TimeSpan.FromSeconds(Math.Min(1, clip.OriginalDuration.TotalSeconds / 2));
             using var frame = await composition.GetThumbnailAsync(at, w, h, Windows.Media.Editing.VideoFramePrecision.NearestFrame);
-            var poster = await CanvasBitmap.LoadAsync(device, frame);
+            var poster = await CanvasBitmap.LoadAsync(device, frame, 96);
             return new SlideImage(poster, Matrix3x2.Identity, poster.SizeInPixels.Width, poster.SizeInPixels.Height);
         }
         catch (Exception ex)
@@ -108,7 +112,7 @@ public sealed class SlideImages(CanvasDevice device, int maxWidth, int maxHeight
             System.Diagnostics.Trace.WriteLine($"video still: frame of {path} failed ({ex.Message}), using the thumbnail");
         }
         using var thumb = await file.GetThumbnailAsync(ThumbnailMode.VideosView, (uint)Math.Max(maxWidth, maxHeight), ThumbnailOptions.ResizeThumbnail);
-        var bitmap = await CanvasBitmap.LoadAsync(device, thumb);
+        var bitmap = await CanvasBitmap.LoadAsync(device, thumb, 96);
         return new SlideImage(bitmap, Matrix3x2.Identity, bitmap.SizeInPixels.Width, bitmap.SizeInPixels.Height);
     }
 
@@ -153,7 +157,7 @@ public sealed class SlideImages(CanvasDevice device, int maxWidth, int maxHeight
             if (state.Image is not null && state.FrameKey == key)
                 return state.Image;
             using var frame = await state.Composition.GetThumbnailAsync(TimeSpan.FromSeconds(key / 30.0), state.Width, state.Height, Windows.Media.Editing.VideoFramePrecision.NearestFrame);
-            var bitmap = await CanvasBitmap.LoadAsync(device, frame);
+            var bitmap = await CanvasBitmap.LoadAsync(device, frame, 96);
             state.Image?.Dispose();
             state.Image = new SlideImage(bitmap, Matrix3x2.Identity, bitmap.SizeInPixels.Width, bitmap.SizeInPixels.Height);
             state.FrameKey = key;
