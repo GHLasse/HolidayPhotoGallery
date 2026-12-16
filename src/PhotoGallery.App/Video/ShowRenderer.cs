@@ -48,7 +48,7 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
     }
 
     private bool IsStill(ShowMoment moment, TimeSpan time) =>
-        moment.TitleT is null && (moment.Previous is null || moment.MoveT >= 1) && (timeline.Length - time).TotalSeconds >= 1
+        moment.TitleT is null && !moment.Step.Slide.IsVideo && (moment.Previous is null || moment.MoveT >= 1) && (timeline.Length - time).TotalSeconds >= 1
         && (moment.Step.Names is null || moment.Local.TotalSeconds < moment.Step.Names.RestAt);
 
     private static readonly HashSet<string> Native = ["fade", "cut", "fade-in", "fade-out", "light-table", "washing-line", "face-to-face", "photo-pile"];
@@ -57,6 +57,10 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
 
     private float W => format.Width;
     private float H => format.Height;
+
+    /// <summary>A photo, or the frame of a video clip at a moment (the clip's still if its frame can't be had).</summary>
+    private async Task<SlideImage?> SlideAsync(Slide slide, double seconds, int slot)
+        => slide.IsVideo ? await images.VideoFrameAsync(slide, seconds, slot) ?? await images.GetAsync(slide) : await images.GetAsync(slide);
 
     public async Task RenderAsync(int frame, TimeSpan time, CanvasRenderTarget target)
     {
@@ -69,7 +73,7 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
             await FitFacesAsync(faceMove, moment);
         if (moment.Previous is not null && moment.Step.Transition is PhotoPileTransition pileMove)
             await FitPileAsync(pileMove, moment);
-        var current = await images.GetAsync(moment.Step.Slide);
+        var current = await SlideAsync(moment.Step.Slide, moment.Local.TotalSeconds, 0);
         SlideImage? outgoing = null;
         TransitionFrame frames;
         var local = moment.Local;
@@ -83,7 +87,7 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
         }
         var inMove = moment.Previous is not null && moment.MoveT < 1;
         if (inMove)
-            outgoing = await images.GetAsync(moment.Previous!.Slide);
+            outgoing = await SlideAsync(moment.Previous!.Slide, moment.Previous.Hold.TotalSeconds + moment.Local.TotalSeconds, 1);
 
         SlideImage? cover = null;
         if (moment.TitleT is not null && timeline.Script.Title?.CoverPath is { } coverPath)
