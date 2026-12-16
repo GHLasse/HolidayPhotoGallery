@@ -30,9 +30,6 @@ public sealed class SlideshowSession
 {
     public const int MinSeconds = 1, MaxSeconds = 60, DefaultSeconds = 5;
 
-    /// <summary>A change on the beat may come this far (share of the photo time) before or after the plain time.</summary>
-    public const double BeatWindow = 0.3;
-
     /// <summary>The slide changes this much before the beat, so the new photo is up when the beat sounds.</summary>
     public const double BeatLead = 0.04;
 
@@ -82,7 +79,7 @@ public sealed class SlideshowSession
 
     /// <summary>
     /// The song playing, when the photos are to change in its rhythm: the change falls on the bar start (or beat)
-    /// nearest to the plain time, never more than <see cref="BeatWindow"/> of the photo time away. Without it, or while
+    /// near the plain time (see <see cref="BeatGrid.Snap"/>). Without it, or while
     /// the song has no usable grid, photos change after the plain time.
     /// </summary>
     public IBeatClock? Beats { get; set; }
@@ -119,16 +116,17 @@ public sealed class SlideshowSession
 
     private SlideStep OnBeat(IBeatClock clock, BeatGrid grid, double now)
     {
-        var window = PhotoTime.TotalSeconds * BeatWindow;
+        var photo = PhotoTime.TotalSeconds;
+        var shown = _shown.TotalSeconds;
         if (_dueAt is null || _dueGeneration != clock.Generation)
         {
-            // planned once per photo and song: the plain time, moved to the nearest bar start or beat
-            _dueAt = grid.Snap(now + (PhotoTime - _shown).TotalSeconds, window) - BeatLead;
+            // planned once per photo and song: on a bar start if one lies near enough, else on a weaker beat
+            _dueAt = grid.Snap(now - shown, photo) - BeatLead;
             _dueGeneration = clock.Generation;
         }
-        // the song's clock may stand still (not started, stuck): the photo then changes a little late on the plain time
-        var late = _shown >= PhotoTime + TimeSpan.FromSeconds(window);
-        var early = _shown < PhotoTime - TimeSpan.FromSeconds(window);
+        // the song's clock may stand still (not started, stuck): the photo then changes on the plain time, a little late
+        var late = shown >= Math.Max(BeatGrid.MaxStay * photo, photo + grid.MedianGap) + 0.5;
+        var early = shown < Math.Max(BeatGrid.MinStay * photo, Math.Min(1.0, photo)) - BeatLead;
         return late || (!early && now >= _dueAt) ? MoveTo(Index + 1) : SlideStep.Stay;
     }
 
