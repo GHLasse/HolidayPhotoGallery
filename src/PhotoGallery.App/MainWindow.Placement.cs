@@ -48,6 +48,8 @@ public sealed partial class MainWindow
     {
         if (!(args.DidSizeChange || args.DidPositionChange || args.DidPresenterChange))
             return;
+        if (_fullScreen)
+            return; // the app's own full screen (MainWindow.FullScreenFrame): whatever it was before stays
         if (sender.Presenter is not OverlappedPresenter presenter)
             return; // full screen: whatever it was before stays
         switch (presenter.State)

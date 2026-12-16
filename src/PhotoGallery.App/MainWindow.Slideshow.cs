@@ -13,7 +13,8 @@ namespace PhotoGallery.App;
 /// </summary>
 public sealed partial class MainWindow
 {
-    private AppWindowPresenterKind? _presenterBeforeSlideshow;
+    // Whether the show made the window full screen (and so takes it back out at the end).
+    private bool _slideshowMadeFullScreen;
     private Action? _replaySlideshow;
     private bool _replayPending;
     private PhotoGallery.Core.Video.ShowScript? _videoPending;
@@ -55,10 +56,9 @@ public sealed partial class MainWindow
         if (IsViewerOpen)
             CloseViewer();
         _replaySlideshow = () => StartSlideshow(slides, startAt, titleName, titleCover, titleCard, chronological, fitToMusic);
-        _presenterBeforeSlideshow = AppWindow.Presenter.Kind;
-        if (AppWindow.Presenter.Kind != AppWindowPresenterKind.FullScreen)
-            AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
-        HideFrameForFullScreen(); // no line of the window frame at the top of the screen (Lasse 2026-12-16)
+        _slideshowMadeFullScreen = !IsFullScreen;
+        if (_slideshowMadeFullScreen)
+            EnterFullScreen(); // the app's own full screen: no line at the top (Lasse 2026-12-16)
         Native.KeepScreenOn.Set(true);
         var plan = ViewModel.MusicFor(slides);
         // The opening card: for an album, a folder or the photos listed (not for a Discover shelf).
@@ -106,13 +106,9 @@ public sealed partial class MainWindow
     private void Slideshow_Ended(string? lastPath)
     {
         Native.KeepScreenOn.Set(false);
-        if (_presenterBeforeSlideshow is { } before && before != AppWindowPresenterKind.FullScreen &&
-            AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen)
-        {
-            RestoreFrameAfterFullScreen();
-            AppWindow.SetPresenter(before);
-        }
-        _presenterBeforeSlideshow = null;
+        if (_slideshowMadeFullScreen)
+            LeaveFullScreen();
+        _slideshowMadeFullScreen = false;
         if (_replayPending)
         {
             _replayPending = false;

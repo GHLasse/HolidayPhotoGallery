@@ -154,7 +154,7 @@ public sealed partial class SlideshowPlayer
                 var a = compositor.CreateScalarKeyFrameAnimation();
                 a.Duration = TimeSpan.FromSeconds(hold);
                 foreach (var t in times)
-                    a.InsertKeyFrame((float)(t / hold), (float)value(NameLabelLayout.At(label, t, hold, _animations)), linear);
+                    a.InsertKeyFrame(Key(t, hold), (float)value(NameLabelLayout.At(label, t, hold, _animations)), linear);
                 return a;
             }
 
@@ -234,7 +234,7 @@ public sealed partial class SlideshowPlayer
             foreach (var t in times)
             {
                 var d = (float)(NameLabelLayout.At(label, t, hold, _animations).NameSlide * height);
-                move.InsertKeyFrame((float)(t / hold), label.Side switch
+                move.InsertKeyFrame(Key(t, hold), label.Side switch
                 {
                     NameSide.Right => new Vector3(d, 0, 0),
                     NameSide.Left => new Vector3(-d, 0, 0),
@@ -249,6 +249,12 @@ public sealed partial class SlideshowPlayer
             return;
         ElementCompositionPreview.SetElementChildVisual(NameWorld, root);
     }
+
+    /// <summary>
+    /// The key frame position of a moment: the composition refuses anything outside 0 to 1, and a rounded sample time can
+    /// lie a hair past the end (Lasse's log 2026-12-16: "normalizedProgressKey", the names did not show).
+    /// </summary>
+    private static float Key(double t, double hold) => hold <= 0 ? 0f : Math.Clamp((float)(t / hold), 0f, 1f);
 
     /// <summary>The moments to key: every <see cref="NameSampleStep"/> while the drawing changes (it grows, it fades out), the ends otherwise.</summary>
     private static List<double> SampleTimes(NameLabel label, double hold)

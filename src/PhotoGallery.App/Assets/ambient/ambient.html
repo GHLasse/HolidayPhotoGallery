@@ -136,7 +136,7 @@ window.A={
       if(my!==fadeGen)return;
       pending=cur=spec.kind==='flight'?prepareFlight(spec,ph):prepareTable(spec,ph);
       cur.seek(0);
-      post({type:'trace',text:`photos decoded after ${ms()} ms, page ${W}x${H} at ${devicePixelRatio}`});
+      post({type:'trace',text:`photos decoded after ${ms()} ms, page ${W}x${H} at ${devicePixelRatio}, ${document.visibilityState}`});
       stage.style.opacity=.01;await frames(4);cur.seek(0);await frames(2);
       if(my!==fadeGen)return;
       stage.style.opacity=1;await frames(3);
