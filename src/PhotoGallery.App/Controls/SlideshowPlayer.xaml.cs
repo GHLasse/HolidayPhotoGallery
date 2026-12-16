@@ -245,6 +245,9 @@ public sealed partial class SlideshowPlayer : UserControl
         await BeginNamesAsync(transition, version);
     }
 
+    /// <summary>The time since the slide now on show was recorded as a step (when the photo is really at rest, for the names in a saved video).</summary>
+    private readonly System.Diagnostics.Stopwatch _stepClock = new();
+
     private async Task ShowCurrentCoreAsync(ISlideTransition transition)
     {
         if (_session is not { } session)
@@ -252,6 +255,7 @@ public sealed partial class SlideshowPlayer : UserControl
         if (_recorder.StepCount > 0)
             _recorder.CloseStep(session.LastStay); // the slide before really stayed this long (the beat decided, not the plan)
         _recorder.Step(session.Current, transition, session.PhotoTime);
+        _stepClock.Restart();
         var version = ++_version;
         var slide = session.Current;
         UpdateCount();
