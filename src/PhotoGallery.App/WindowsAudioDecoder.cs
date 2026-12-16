@@ -13,41 +13,63 @@ public sealed class WindowsAudioDecoder : IAudioDecoder
 {
     public async Task<float[]?> DecodeAsync(string path, CancellationToken cancel)
     {
-        var temp = Path.Combine(Path.GetTempPath(), "HolidayPhotoGallery-beats-" + Guid.NewGuid().ToString("N") + ".wav");
+        string? last = null;
         try
         {
             var source = await StorageFile.GetFileFromPathAsync(path);
-            var folder = await StorageFolder.GetFolderFromPathAsync(Path.GetDirectoryName(temp)!);
-            var target = await folder.CreateFileAsync(Path.GetFileName(temp), CreationCollisionOption.ReplaceExisting);
-            var profile = MediaEncodingProfile.CreateWav(AudioEncodingQuality.Medium);
-            profile.Audio = AudioEncodingProperties.CreatePcm(BeatSampleRate, 1, 16);
-            var prepared = await new MediaTranscoder().PrepareFileTranscodeAsync(source, target, profile);
-            if (!prepared.CanTranscode)
+            var folder = await StorageFolder.GetFolderFromPathAsync(Path.GetTempPath().TrimEnd('\\', '/'));
+            // Windows may refuse a profile that is changed too much ("Unknown", e.g. for AAC in .m4a): the plain WAV profile
+            // first (the reader brings any rate and channels to mono 22,050 Hz), then the song's rate in mono, then 44.1 kHz stereo.
+            for (var attempt = 0; attempt < 3; attempt++)
             {
-                App.Trace($"beats: can't read {path}: {prepared.FailureReason}");
-                return null;
+                cancel.ThrowIfCancellationRequested();
+                var temp = Path.Combine(Path.GetTempPath(), "HolidayPhotoGallery-beats-" + Guid.NewGuid().ToString("N") + ".wav");
+                try
+                {
+                    var target = await folder.CreateFileAsync(Path.GetFileName(temp), CreationCollisionOption.ReplaceExisting);
+                    var profile = MediaEncodingProfile.CreateWav(AudioEncodingQuality.Medium);
+                    if (attempt == 1)
+                        profile.Audio = AudioEncodingProperties.CreatePcm(BeatSampleRate, 1, 16);
+                    else if (attempt == 2)
+                        profile.Audio = AudioEncodingProperties.CreatePcm(44100, 2, 16);
+                    var prepared = await new MediaTranscoder().PrepareFileTranscodeAsync(source, target, profile);
+                    if (!prepared.CanTranscode)
+                    {
+                        last = prepared.FailureReason.ToString();
+                        continue;
+                    }
+                    await prepared.TranscodeAsync().AsTask(cancel);
+                    var bytes = await File.ReadAllBytesAsync(temp, cancel);
+                    if (BeatWav.Read(bytes) is { } wav)
+                        return BeatWav.Resample(wav.Samples, wav.SampleRate, BeatSampleRate);
+                    last = "the converted sound is not a WAV the beat finder reads";
+                }
+                catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or IOException or UnauthorizedAccessException
+                                               or ArgumentException or InvalidOperationException or NotSupportedException)
+                {
+                    last = ex.Message;
+                }
+                finally
+                {
+                    try
+                    {
+                        File.Delete(temp);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        // left behind in the temp folder: Windows cleans it up
+                    }
+                }
             }
-            await prepared.TranscodeAsync().AsTask(cancel);
-            var bytes = await File.ReadAllBytesAsync(temp, cancel);
-            return BeatWav.Read(bytes) is { } wav ? BeatWav.Resample(wav.Samples, wav.SampleRate, BeatSampleRate) : null;
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or IOException or UnauthorizedAccessException
                                        or ArgumentException or InvalidOperationException or NotSupportedException)
         {
-            App.Trace($"beats: can't read {path}: {ex.Message}");
-            return null;
+            last = ex.Message;
         }
-        finally
-        {
-            try
-            {
-                File.Delete(temp);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // left behind in the temp folder: Windows cleans it up
-            }
-        }
+        // only when every way failed
+        App.Trace($"beats: can't read {path}: {last}");
+        return null;
     }
 
     private const int BeatSampleRate = LogMelSpectrogram.SampleRate;
