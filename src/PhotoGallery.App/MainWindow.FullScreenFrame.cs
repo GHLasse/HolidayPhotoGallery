@@ -56,6 +56,7 @@ public sealed partial class MainWindow
         }
         SetBorderColour(DwmColourNone);
         SetCorners(DwmCornersSquare);
+        PaintWindowBlack(true);
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, async () =>
         {
             await Task.Delay(600);
@@ -63,6 +64,7 @@ public sealed partial class MainWindow
             {
                 SetBorderColour(DwmColourNone); // again: changing the presenter may have set the frame up anew
                 SetCorners(DwmCornersSquare);
+                PaintWindowBlack(true);
             }
             LogFrame("after");
         });
@@ -79,6 +81,7 @@ public sealed partial class MainWindow
         }
         SetBorderColour(DwmColourDefault);
         SetCorners(DwmCornersDefault);
+        PaintWindowBlack(false);
         try
         {
             if (_presenterBeforeFullScreen is { } before && before.Kind != AppWindowPresenterKind.FullScreen)
@@ -99,6 +102,50 @@ public sealed partial class MainWindow
     }
 
     private const int Overshoot = 2;
+
+    private IntPtr _brushBeforeFullScreen;
+    private bool _brushSwapped;
+
+    /// <summary>
+    /// The window's own background (what shows where the app's content does not reach) is the light system grey
+    /// (240, 240, 240): Lasse's screenshot 2026-12-16 showed exactly one row of it at the top of the screen in a slideshow,
+    /// the row WinUI holds back. While full screen it is black, so that row looks like the rest of the show.
+    /// </summary>
+    private void PaintWindowBlack(bool black)
+    {
+        try
+        {
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            if (black && !_brushSwapped)
+            {
+                _brushBeforeFullScreen = SetClassLongPtr(hwnd, ClassBackground, GetStockObject(BlackBrush));
+                _brushSwapped = true;
+            }
+            else if (!black && _brushSwapped)
+            {
+                SetClassLongPtr(hwnd, ClassBackground, _brushBeforeFullScreen);
+                _brushSwapped = false;
+            }
+            RedrawWindow(hwnd, IntPtr.Zero, IntPtr.Zero, RedrawInvalidate | RedrawErase | RedrawFrame | RedrawAllChildren);
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+        {
+            App.Trace("full screen background: " + ex.Message);
+        }
+    }
+
+    private const int ClassBackground = -10, BlackBrush = 4;
+    private const uint RedrawInvalidate = 0x1, RedrawErase = 0x4, RedrawFrame = 0x400, RedrawAllChildren = 0x80;
+
+    [DllImport("user32.dll", EntryPoint = "SetClassLongPtrW")]
+    private static extern IntPtr SetClassLongPtr(IntPtr hwnd, int index, IntPtr value);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr GetStockObject(int index);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool RedrawWindow(IntPtr hwnd, IntPtr rect, IntPtr region, uint flags);
     private const int DwmCornerPreference = 33;
     private const uint DwmCornersDefault = 0, DwmCornersSquare = 1;
 
