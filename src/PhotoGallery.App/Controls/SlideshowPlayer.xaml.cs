@@ -215,6 +215,8 @@ public sealed partial class SlideshowPlayer : UserControl
                 _ = ShowCurrentAsync(_session is { } moved ? ChooseTransition(moved) : _options.Plain(_animations));
                 break;
             case SlideStep.Finished:
+                if (_session is { } over)
+                    _recorder.CloseStep(over.LastStay);
                 if (_ending || !EndCardEnabled || _recorder.StepCount == 0)
                     _ = CloseAsync();
                 else
@@ -236,6 +238,8 @@ public sealed partial class SlideshowPlayer : UserControl
     {
         if (_session is not { } session)
             return;
+        if (_recorder.StepCount > 0)
+            _recorder.CloseStep(session.LastStay); // the slide before really stayed this long (the beat decided, not the plan)
         _recorder.Step(session.Current, transition, session.PhotoTime);
         var version = ++_version;
         var slide = session.Current;

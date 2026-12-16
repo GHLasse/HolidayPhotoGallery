@@ -36,6 +36,23 @@ public interface ISlideTransition
     TransitionFrame At(double t);
 }
 
+/// <summary>
+/// A move that may run faster or slower than designed, so that it can start and end on beats of the music (Lasse
+/// 2026-12-16: a move is like a photo display, it may be longer or shorter, but starts and ends on a beat). All its
+/// frames are a function of <c>t</c> from 0 to 1, so stretching only changes how long it takes.
+/// </summary>
+public interface IStretchableMove : ISlideTransition
+{
+    /// <summary>How long it takes as designed.</summary>
+    TimeSpan NaturalDuration { get; }
+
+    /// <summary>The factor on <see cref="NaturalDuration"/> (1 as designed): <see cref="ISlideTransition.Duration"/> is the product.</summary>
+    double Stretch { get; set; }
+
+    /// <summary>The slowest and fastest it may run while still looking natural, as factors on <see cref="NaturalDuration"/>.</summary>
+    (double Min, double Max) StretchRange { get; }
+}
+
 /// <summary>Easing curves for transitions, all from 0 at t = 0 to 1 at t = 1.</summary>
 public static class Easing
 {

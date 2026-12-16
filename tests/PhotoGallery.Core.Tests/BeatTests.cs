@@ -163,4 +163,98 @@ public sealed class BeatTests
         var withBeats = songs.Count(t => catalogue.GridOf(t.Id) is not null);
         Assert.True(withBeats >= songs.Count * 0.8, $"{withBeats} of {songs.Count} songs have a usable grid");
     }
+
+    private static SlidePlace Far() => new(52.37, 4.9, "Amsterdam");
+
+    private static IEnumerable<IStretchableMove> Moves()
+    {
+        yield return new LightTableTransition();
+        yield return new PageTurnTransition();
+        yield return new TravelTransition(Far(), new SlidePlace(31.2, 121.5, "Shanghai"));
+        yield return new TripTransition(Far(), new SlidePlace(52.4, 5.0, "Zaandam"), TripVehicle.Car);
+    }
+
+    [Fact]
+    public void MovesEndOnABeatAndStayWithinTheirSpeedLimits()
+    {
+        var grid = Steady(); // beats every 0.5 s, bars of 2 s
+        foreach (var move in Moves())
+        {
+            foreach (var start in new[] { 0.0, 1.0, 3.5, 10.5 })
+            {
+                var length = MoveTiming.Fit(move, grid, start);
+                var natural = move.NaturalDuration.TotalSeconds;
+                var (min, max) = move.StretchRange;
+                Assert.InRange(length.TotalSeconds, min * natural - 0.001, max * natural + 0.001);
+                Assert.True(grid.Beats.Any(b => Math.Abs(b - (start + length.TotalSeconds)) < 0.001), $"{move.Key} from {start} ends on a beat");
+            }
+        }
+    }
+
+    [Fact]
+    public void MovesPreferToEndOnBarStarts()
+    {
+        var grid = Steady();
+        var bars = 0;
+        var total = 0;
+        foreach (var move in Moves())
+            foreach (var start in new[] { 0.0, 2.0, 4.0, 6.0 }) // starts on bar starts
+            {
+                total++;
+                if (grid.IsBarStart(start + MoveTiming.Fit(move, grid, start).TotalSeconds))
+                    bars++;
+            }
+        Assert.True(bars >= total - 2, $"{bars} of {total} moves end on a bar start");
+    }
+
+    [Fact]
+    public void MoveStaysAsDesignedWithoutBeats()
+    {
+        var move = new LightTableTransition();
+        Assert.Equal(move.NaturalDuration, MoveTiming.Fit(move, null, 3));
+        Assert.Equal(move.NaturalDuration, MoveTiming.Fit(move, new BeatGrid([0, 1], []), 3));
+        Assert.Equal(1, move.Stretch);
+    }
+
+    [Fact]
+    public void StretchedMoveFramesStillStartAndEndAtRest()
+    {
+        var move = new LightTableTransition { Stretch = 1.4 };
+        Assert.Equal(2.8, move.Duration.TotalSeconds, 3);
+        var end = move.At(1);
+        Assert.Equal(0, end.Outgoing.Opacity);
+        Assert.Equal(LayerFrame.Shown, end.Incoming);
+    }
+
+    [Fact]
+    public void SessionKnowsHowLongEachSlideReallyStayed()
+    {
+        var session = new SlideshowSession(Slides(3), TimeSpan.FromSeconds(5));
+        session.Tick(TimeSpan.FromSeconds(2));
+        session.Hold(TimeSpan.FromSeconds(3)); // a hold changes when the slide goes, not how long it was on show
+        session.Pause();
+        session.Tick(TimeSpan.FromSeconds(10)); // paused time does not count
+        session.Resume();
+        Assert.Equal(TimeSpan.FromSeconds(2), session.Stay);
+        session.Next();
+        Assert.Equal(TimeSpan.FromSeconds(2), session.LastStay);
+        Assert.Equal(TimeSpan.Zero, session.Stay);
+        session.Tick(TimeSpan.FromSeconds(1.5));
+        session.End();
+        Assert.Equal(TimeSpan.FromSeconds(1.5), session.LastStay);
+    }
+
+    [Fact]
+    public void RecordedScriptHoldsWhatReallyHappened()
+    {
+        var recorder = new PhotoGallery.Core.Video.ShowRecorder();
+        var slides = Slides(2);
+        recorder.Step(slides[0], SlideTransitions.Cut, TimeSpan.FromSeconds(5));
+        recorder.CloseStep(TimeSpan.FromSeconds(3.2)); // changed on a beat earlier than planned
+        recorder.Step(slides[1], new LightTableTransition { Stretch = 1.5 }, TimeSpan.FromSeconds(5));
+        recorder.CloseStep(TimeSpan.FromSeconds(1)); // stepped past: never shorter than its move
+        var script = recorder.Finish();
+        Assert.Equal(TimeSpan.FromSeconds(3.2), script.Steps[0].Hold);
+        Assert.Equal(TimeSpan.FromSeconds(3), script.Steps[1].Hold);
+    }
 }

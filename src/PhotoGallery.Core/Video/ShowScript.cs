@@ -57,6 +57,18 @@ public sealed class ShowRecorder
     public void Step(Slide slide, ISlideTransition transition, TimeSpan hold)
         => _steps.Add(new ShowStep(slide, transition, hold < transition.Duration ? transition.Duration : hold));
 
+    /// <summary>
+    /// The slide recorded last has been left (or the show is over): it really stayed <paramref name="stay"/>. The live
+    /// show changes photos on beats, so the planned time is not what happened; the video follows what happened.
+    /// </summary>
+    public void CloseStep(TimeSpan stay)
+    {
+        if (_steps.Count == 0)
+            return;
+        var last = _steps[^1];
+        _steps[^1] = last with { Hold = stay < last.Transition.Duration ? last.Transition.Duration : stay };
+    }
+
     /// <summary>The names shown on the slide recorded last.</summary>
     public void Names(StepNames names)
     {

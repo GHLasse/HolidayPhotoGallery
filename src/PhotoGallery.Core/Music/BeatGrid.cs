@@ -52,17 +52,27 @@ public sealed class BeatGrid
     /// </summary>
     public double Snap(double start, double photoTime)
     {
-        var plain = start + photoTime;
         if (!IsUsable || photoTime <= 0)
+            return start + photoTime;
+        return SnapEnd(start, photoTime, Math.Max(MinStay * photoTime, Math.Min(1.0, photoTime)), Math.Max(MaxStay * photoTime, photoTime + MedianGap));
+    }
+
+    /// <summary>
+    /// The beat a stretch that starts at <paramref name="start"/> and is meant to last <paramref name="length"/> seconds
+    /// should end on, between <paramref name="min"/> and <paramref name="max"/> seconds long: the best by distance from
+    /// the wanted end (in lengths) plus the cost of the beat (bar start 0, middle of a bar, other beat). The wanted end
+    /// itself when the grid isn't usable or no beat lies in range. Photos and moves both use it; <paramref name="weakBeatCost"/> makes the middle of a bar and the other beats count more against bar starts (moves).
+    /// </summary>
+    public double SnapEnd(double start, double length, double min, double max, double weakBeatCost = 1)
+    {
+        var plain = start + length;
+        if (!IsUsable || length <= 0 || max < min)
             return plain;
-        var min = start + Math.Max(MinStay * photoTime, Math.Min(1.0, photoTime));
-        var max = start + Math.Max(MaxStay * photoTime, photoTime + MedianGap);
         var best = plain;
         var bestCost = double.MaxValue;
-        var first = LowerBound(Beats, min);
-        for (var i = first; i < Beats.Count && Beats[i] <= max; i++)
+        for (var i = LowerBound(Beats, start + min); i < Beats.Count && Beats[i] <= start + max; i++)
         {
-            var cost = Math.Abs(Beats[i] - plain) / photoTime + Strength(Beats[i]);
+            var cost = Math.Abs(Beats[i] - plain) / length + Strength(Beats[i]) * weakBeatCost;
             if (cost < bestCost)
             {
                 bestCost = cost;
