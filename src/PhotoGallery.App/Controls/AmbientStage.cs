@@ -9,42 +9,106 @@ using PhotoGallery.Core.Library;
 namespace PhotoGallery.App.Controls;
 
 /// <summary>
-/// Draws the ambient slideshow moves (DS-2: the light table and the page-turn flight) in a WebView2 that sits in front
-/// of the slideshow's two picture layers, transparent and empty between moves. The page
-/// (Assets/ambient/ambient.html) is told which photos to use, shows the outgoing photo exactly as it rests on screen
-/// ("ready"), then moves when told to ("settled" when it has settled on the new photo, full screen). Photos reach the page
-/// as JPEG copies in a temporary folder (deleted again when the show ends); nothing goes to the network.
+/// Draws the ambient slideshow moves that are web pages (DS-2: the page turn, the globe flight and the map trip) in a
+/// WebView2 in front of the slideshow's two picture layers. Once loaded, the WebView2 stays up for the whole show, its page
+/// transparent and empty between moves ("parked"): showing and collapsing it for each move made it hand a stale, empty or
+/// half-drawn picture to the screen for a frame or more at the start and end of a move (Lasse 2026-12-16), because a
+/// collapsed WebView2 drops its picture and has to resize and draw again from nothing when it comes back.
+/// A move is a handshake: the page is told which photos to use, draws the first moment at 1 % first (so every picture is
+/// decoded and on the GPU), then covers the app's photo with exactly the same picture and only then says "ready". At the end
+/// it says "settled" on the new photo; the app draws that photo under the page, waits until the compositor has drawn it,
+/// and only then lets the page dissolve away. Photos reach the page as JPEG copies in a temporary folder (deleted again when
+/// the show ends); nothing goes to the network. Every step is written to activity.log ("stage ..." lines, ms since the move began).
 /// </summary>
 internal sealed class AmbientStage(WebView2 web, string assetFolder = "ambient", string page = "ambient.html")
 {
     private const string PhotoHost = "ambient-photos.photogallery.local";
 
     private readonly string _pageHost = assetFolder + ".photogallery.local";
+    private readonly string _name = page.Split('?')[0];
 
     private static readonly string s_photoFolder = Path.Combine(LibrarySettings.DefaultDataFolder, "slideshow-cache");
 
     private readonly Dictionary<string, Task<string?>> _photos = new(StringComparer.OrdinalIgnoreCase);
+    private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
     private TaskCompletionSource<bool>? _ready, _done;
     private Task? _init;
+    private long _moveStart;
 
-    private int _shown;
+    // Counts the moves: a hand-over still waiting when the next move begins must not empty the page under it.
+    private int _move;
+
+    /// <summary>Writes one step of the stage to activity.log, with the time since the move began.</summary>
+    public void Mark(string what) => App.Trace($"stage {_name}: {what} (+{_clock.ElapsedMilliseconds - _moveStart} ms)");
+
+    /// <summary>A new move begins now (the times in the log count from here).</summary>
+    public void BeginMove()
+    {
+        _move++;
+        _moveStart = _clock.ElapsedMilliseconds;
+    }
 
     /// <summary>
-    /// Puts the page in front of the pictures for a move (it is collapsed otherwise, so it can never hide a photo, and costs nothing between moves) and gives it a moment to get its size.
+    /// Loads the page if needed and parks it, empty and transparent, over the pictures for the show. From now on it is
+    /// not collapsed again until the show ends, so nothing has to be drawn from nothing at the start of a move.
     /// </summary>
+    public async Task StartAsync()
+    {
+        await InitAsync();
+        if (!IsReady)
+        {
+            Hide();
+            return;
+        }
+        await ResetAsync();
+        web.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
+        App.Trace($"stage {_name}: parked for the show ({Size()})");
+    }
+
+    /// <summary>Makes sure the page is up in front of the pictures for a move (it normally is: parked since the show began).</summary>
     public async Task ShowAsync()
     {
-        _shown++;
+        if (web.Visibility == Microsoft.UI.Xaml.Visibility.Visible)
+            return;
+        Mark("was not parked, shown now");
         web.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
+        await RenderedFramesAsync(4);
         await Task.Delay(80);
     }
 
-    /// <summary>Takes the page away again (at once).</summary>
+    /// <summary>Takes the page away (when the show ends, or when the page could not be used).</summary>
     public void Hide()
     {
-        _shown++;
-        // A WebView2 is a window of its own: it always sits in front of the XAML and ignores Translation and Opacity.
+        _move++;
+        // A WebView2 ignores Translation and Opacity, so it can only be taken away whole.
         web.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
+    }
+
+    private string Size()
+    {
+        var scale = web.XamlRoot?.RasterizationScale ?? 1;
+        return $"{web.ActualWidth * scale:0}x{web.ActualHeight * scale:0} px at {scale:0.##}x";
+    }
+
+    /// <summary>Waits until the compositor has drawn this many more frames of the window (so a change made before is on screen).</summary>
+    private static Task RenderedFramesAsync(int frames)
+    {
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var left = frames;
+        void OnRendering(object? sender, object e)
+        {
+            if (--left > 0)
+                return;
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= OnRendering;
+            done.TrySetResult();
+        }
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += OnRendering;
+        return Task.WhenAny(done.Task, Task.Delay(500)).ContinueWith(_ =>
+        {
+            // Rendering is only raised while something animates: don't wait for ever when nothing does.
+            if (!done.Task.IsCompleted)
+                Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= OnRendering;
+        }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
     /// <summary>Whether the page is loaded and can be used.</summary>
@@ -57,8 +121,11 @@ internal sealed class AmbientStage(WebView2 web, string assetFolder = "ambient",
         try
         {
             Directory.CreateDirectory(s_photoFolder);
-            var environment = await CoreWebView2Environment.CreateWithOptionsAsync(null, Path.Combine(LibrarySettings.DefaultDataFolder, "WebView2"),
-                                                                                  new CoreWebView2EnvironmentOptions());
+            // Its own browser data (and so its own browser): the page must not colour-manage the photos for the screen, as the
+            // app's own pictures are not either, or the page's copy of a photo looks a little different from the app's and the
+            // change between them shows at the start and end of every move on a screen with a colour profile.
+            var environment = await CoreWebView2Environment.CreateWithOptionsAsync(null, Path.Combine(LibrarySettings.DefaultDataFolder, "WebView2-slideshow"),
+                                                                                  new CoreWebView2EnvironmentOptions { AdditionalBrowserArguments = "--force-color-profile=srgb" });
             web.DefaultBackgroundColor = Microsoft.UI.Colors.Transparent; // as the panorama's page (MainWindow.Panorama)
             await web.EnsureCoreWebView2Async(environment);
             var core = web.CoreWebView2;
@@ -79,7 +146,8 @@ internal sealed class AmbientStage(WebView2 web, string assetFolder = "ambient",
             IsReady = await loaded.Task;
             _ready = null;
             App.Trace($"ambient stage {page}: {(IsReady ? "ready" : "did not load")}");
-            Hide(); // it only loaded while 1 pixel big: now it is out of the way until a move needs it
+            // It loaded while 1 pixel big (a collapsed WebView2 does not load its page); now it takes the whole stage once,
+            // long before the first move, and stays there (transparent) for the show: StartAsync.
             web.Width = double.NaN;
             web.Height = double.NaN;
             web.HorizontalAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Stretch;
@@ -109,6 +177,9 @@ internal sealed class AmbientStage(WebView2 web, string assetFolder = "ambient",
                     break;
                 case "settled":
                     _done?.TrySetResult(true);
+                    break;
+                case "trace":
+                    Mark("page " + (doc.RootElement.TryGetProperty("text", out var tx) ? tx.GetString() : ""));
                     break;
                 case "error":
                     App.Trace("ambient stage: " + (doc.RootElement.TryGetProperty("message", out var m) ? m.GetString() : "error"));
@@ -155,7 +226,10 @@ internal sealed class AmbientStage(WebView2 web, string assetFolder = "ambient",
         }
     }
 
-    /// <summary>Builds a move in the page. True when the page shows the outgoing photo and is ready to move.</summary>
+    /// <summary>
+    /// Builds a move in the page. True when the page covers the app's photo with exactly the same picture (all of the
+    /// move's pictures decoded and drawn once) and is ready to move.
+    /// </summary>
     public async Task<bool> PrepareAsync(string specJson, TimeSpan timeout)
     {
         if (!IsReady)
@@ -164,10 +238,13 @@ internal sealed class AmbientStage(WebView2 web, string assetFolder = "ambient",
         _ready = ready;
         try
         {
+            Mark($"prepare ({Size()})");
             await web.CoreWebView2.ExecuteScriptAsync($"A.prepare({specJson})");
             using var cts = new CancellationTokenSource(timeout);
             using var _ = cts.Token.Register(() => ready.TrySetResult(false));
-            return await ready.Task;
+            var ok = await ready.Task;
+            Mark(ok ? "ready: the page covers the photo" : "not ready (timed out or failed)");
+            return ok;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -187,10 +264,13 @@ internal sealed class AmbientStage(WebView2 web, string assetFolder = "ambient",
         _done = done;
         try
         {
+            Mark("go");
             await web.CoreWebView2.ExecuteScriptAsync("A.go()");
             using var cts = new CancellationTokenSource(timeout);
             using var _ = cts.Token.Register(() => done.TrySetResult(false));
-            return await done.Task;
+            var ok = await done.Task;
+            Mark(ok ? "settled on the new photo" : "stopped or timed out");
+            return ok;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -206,27 +286,24 @@ internal sealed class AmbientStage(WebView2 web, string assetFolder = "ambient",
     /// <summary>Stops waiting for the move now (a key was pressed during it).</summary>
     public void Stop() => _done?.TrySetResult(false);
 
-    /// <summary>The app shows the new photo itself now: the page dissolves away over it and empties.</summary>
+    /// <summary>
+    /// The app shows the new photo itself now, under the page: once the compositor has drawn it, the page dissolves away
+    /// over it (the two pictures are the same, so nothing seems to change) and stays parked, empty and transparent.
+    /// </summary>
     public async void Finish()
     {
         try
         {
-            if (IsReady)
-            {
-                var shown = _shown;
-                // The page's last picture is the same as the app's now, so it stays up while the app's photo is drawn
-                // and then goes away at once (a dissolve let the half-drawn photo underneath flicker through).
-                await Task.Delay(280);
-                if (shown == _shown)
-                {
-                    // Empty the page first and give it a moment to paint empty, then take it away: a window hidden while it still
-                    // holds the last picture shows that picture for a moment when it comes back for the next move.
-                    await web.CoreWebView2.ExecuteScriptAsync("A.reset()");
-                    await Task.Delay(80);
-                    if (shown == _shown)
-                        Hide();
-                }
-            }
+            if (!IsReady)
+                return;
+            var move = _move;
+            Mark("hand-over: the app's new photo is under the page");
+            await RenderedFramesAsync(3);
+            await Task.Delay(50);
+            if (move != _move)
+                return;
+            Mark("page dissolves away");
+            await web.CoreWebView2.ExecuteScriptAsync("A.finish ? A.finish() : A.reset()");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -234,8 +311,10 @@ internal sealed class AmbientStage(WebView2 web, string assetFolder = "ambient",
         }
     }
 
-    /// <summary>Empties the page at once.</summary>
-    public async void Clear()
+    /// <summary>Empties the page at once (it stays where it is).</summary>
+    public async void Clear() => await ResetAsync();
+
+    private async Task ResetAsync()
     {
         try
         {

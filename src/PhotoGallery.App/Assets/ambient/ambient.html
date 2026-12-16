@@ -48,6 +48,7 @@ function clear(){gen++;cancelAnimationFrame(raf);stage.getAnimations().forEach(x
 const BORDER=.055,bOf=f=>BORDER*Math.min(f.w,f.h);
 function theme(t){const r=document.documentElement.style;if(!t)return;r.setProperty('--t0',t.t0);r.setProperty('--t1',t.t1);r.setProperty('--acc',t.acc)}
 const bgOf=url=>`url('${url}')`;
+const frames=n=>new Promise(r=>{const f=()=>(--n>0?requestAnimationFrame(f):r());requestAnimationFrame(f)});
 const mkPrint=(p,css)=>{const f=fit(p,W,H);const d=el('print','<div class="sh"></div><div class="ph"></div>',`left:${(W-f.w)/2}px;top:${(H-f.h)/2}px;width:${f.w}px;height:${f.h}px;${css||''}`);d.lastChild.style.backgroundImage=bgOf(p.url);return d};
 
 /* ---- Light table: 2.0 s, lift 650 / glide 600 / settle 750 ---- */
@@ -121,27 +122,40 @@ function prepareFlight(s,ph){
 
 window.A={
   // spec: {kind:'table'|'flight', photos:[{url,date}...]}; table: from,to,ahead x4; flight: from,to,behind x7,ahead x7.
+  // The hand-over with the app (Lasse 2026-12-16, flicker at the start and end of the page turn): the page stays up,
+  // transparent, for the whole show. prepare() draws the first moment at 1 % first, so every picture is decoded and drawn
+  // once before it shows, then covers the app's photo with the same picture at once and says "ready" only when that has
+  // been on screen for a few frames; go() then only moves. A later prepare(), finish() or reset() cancels one still running.
   async prepare(spec){
+    const my=++fadeGen,t0=performance.now(),ms=()=>Math.round(performance.now()-t0);
     try{
-      fadeGen++;clear();theme(spec.theme);stage.style.opacity=0;
+      clear();theme(spec.theme);stage.style.opacity=0;
       for(let i=0;i<40&&!stage.clientWidth;i++)await new Promise(r=>requestAnimationFrame(r));   // the page may have just been shown
       W=stage.clientWidth;H=stage.clientHeight;
       const ph=await loadAll(spec.photos);
+      if(my!==fadeGen)return;
       pending=cur=spec.kind==='flight'?prepareFlight(spec,ph):prepareTable(spec,ph);
+      cur.seek(0);
+      post({type:'trace',text:`photos decoded after ${ms()} ms, page ${W}x${H} at ${devicePixelRatio}`});
+      stage.style.opacity=.01;await frames(4);cur.seek(0);await frames(2);
+      if(my!==fadeGen)return;
+      stage.style.opacity=1;await frames(3);
+      if(my!==fadeGen)return;
+      post({type:'trace',text:`covers the photo after ${ms()} ms`});
       post({type:'ready'});
-    }catch(e){clear();pending=null;post({type:'error',message:String(e&&e.message||e)})}
+    }catch(e){if(my===fadeGen){clear();pending=null;post({type:'error',message:String(e&&e.message||e)})}}
   },
   async go(){
     try{const p=pending;pending=null;if(!p)return post({type:'error',message:'not prepared'});
-      // The page appears over the same picture the app is showing (a short dissolve hides any difference), then moves.
-      const fi=stage.animate([{opacity:0},{opacity:1}],{duration:120,fill:'forwards'});await fi.finished;stage.style.opacity=1;
+      // The page already covers the app's photo with the same picture (prepare): it only moves now.
+      stage.getAnimations().forEach(x=>x.cancel());stage.style.opacity=1;
       await p.start();post({type:'settled'})}
     catch(e){post({type:'error',message:String(e&&e.message||e)})}
   },
   // Back to an empty black page (after the show has taken over).
   // The app now shows the new photo itself: dissolve the page away over it, then empty it.
-  async finish(){try{const g=++fadeGen;const fo=stage.animate([{opacity:1},{opacity:0}],{duration:200,fill:'forwards'});await fo.finished;if(g===fadeGen){stage.style.opacity=0;clear();pending=null;cur=null}}catch(e){}},
-  reset(){clear();stage.style.opacity=0;pending=null;cur=null},
+  async finish(){try{const g=++fadeGen;const fo=stage.animate([{opacity:1},{opacity:0}],{duration:200,fill:'forwards'});await fo.finished;if(g===fadeGen){stage.style.opacity=0;clear();pending=null;cur=null;post({type:'trace',text:'empty'})}}catch(e){}},
+  reset(){fadeGen++;clear();stage.style.opacity=0;pending=null;cur=null},
   // Shows one moment of the prepared move (0 to 1), for checking the look.
   seek(t){cur&&cur.seek(t)}
 };

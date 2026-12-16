@@ -58,6 +58,7 @@ public sealed partial class MainWindow
         _presenterBeforeSlideshow = AppWindow.Presenter.Kind;
         if (AppWindow.Presenter.Kind != AppWindowPresenterKind.FullScreen)
             AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
+        HideFrameForFullScreen(); // no line of the window frame at the top of the screen (Lasse 2026-12-16)
         Native.KeepScreenOn.Set(true);
         var plan = ViewModel.MusicFor(slides);
         // The opening card: for an album, a folder or the photos listed (not for a Discover shelf).
@@ -108,6 +109,7 @@ public sealed partial class MainWindow
         if (_presenterBeforeSlideshow is { } before && before != AppWindowPresenterKind.FullScreen &&
             AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen)
         {
+            RestoreFrameAfterFullScreen();
             AppWindow.SetPresenter(before);
         }
         _presenterBeforeSlideshow = null;

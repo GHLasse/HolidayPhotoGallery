@@ -483,27 +483,38 @@ function slideRender(time) {
   cur.style.opacity = time < 0.5 ? 1 - smooth(0, 0.07, time) : smooth(0.94, 1, time);
 }
 function slideWait() { return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); }
+function frames(n) { return new Promise(r => { const f = () => (--n > 0 ? requestAnimationFrame(f) : r()); requestAnimationFrame(f); }); }
+const trace = text => send({ type: "trace", text });
 let fadeGen = 0, themeKey = null;
 window.A = {
+  // The hand-over with the app (Lasse 2026-12-16, flicker at the start and end of the globe): the page stays up, transparent,
+  // for the whole show. prepare() draws the first moment at 1 % first, so every picture is decoded and drawn once before it
+  // shows, then covers the app's photo with the same picture at once (no fade: Lasse 2026-12-15) and says "ready" only when
+  // that has been on screen for a few frames. A later prepare(), finish() or reset() cancels one still running.
   async prepare(spec) {
+    const g = ++fadeGen, t0 = performance.now(), ms = () => Math.round(performance.now() - t0);
     try {
-      fadeGen++; playing = false;
+      playing = false;
       const wrap = document.getElementById("wrap"); wrap.getAnimations().forEach(a => a.cancel()); wrap.style.opacity = 0;
       for (let i = 0; i < 40 && !innerWidth; i++) await new Promise(r => requestAnimationFrame(r));   // the page may have just been shown
       map.resize(); redrawSpace();
       applyTheme(spec.theme);
       const [a, b] = await Promise.all(spec.photos.map(p => loadPhoto(p.url)));
+      if (g !== fadeGen) return;
       photos.a = a; photos.b = b;
       leg.seconds = spec.seconds || 8;
       setLeg({ from: spec.from, to: spec.to, seconds: leg.seconds });
       const key = JSON.stringify(spec.theme || {});
       if (key !== themeKey) { themeKey = key; buildEarth(await landData); }   // the globe in this theme's colours
-      render(0); await slideWait(); render(0); await slideWait();
-      // In a show the page already shows the photo you are on, exactly as the app does: reveal it here without a fade, so the
-      // photo never drops out and fades in again at the start of the move (Lasse 2026-12-15).
-      if (document.body.classList.contains("slide")) { wrap.style.opacity = 1; await slideWait(); }
+      if (g !== fadeGen) return;
+      trace(`photos decoded after ${ms()} ms, page ${innerWidth}x${innerHeight} at ${devicePixelRatio}`);
+      render(0); wrap.style.opacity = 0.01; await frames(4); render(0); await frames(2);
+      if (g !== fadeGen) return;
+      if (document.body.classList.contains("slide")) { wrap.style.opacity = 1; await frames(3); }
+      if (g !== fadeGen) return;
+      trace(`covers the photo after ${ms()} ms`);
       send({ type: "ready" });
-    } catch (e) { send({ type: "error", message: String(e && e.message || e) }); }
+    } catch (e) { if (g === fadeGen) send({ type: "error", message: String(e && e.message || e) }); }
   },
   async go() {
     try {
@@ -513,11 +524,12 @@ window.A = {
       wrap.style.opacity = 1; play();
     } catch (e) { send({ type: "error", message: String(e && e.message || e) }); }
   },
+  // The app shows the new photo under the page now (the same picture): dissolve away over it and empty.
   async finish() {
     const g = ++fadeGen, wrap = document.getElementById("wrap");
     try {
       await wrap.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: "forwards" }).finished;
-      if (g === fadeGen) { wrap.getAnimations().forEach(a => a.cancel()); wrap.style.opacity = 0; playing = false; photos.a = photos.b = null; }
+      if (g === fadeGen) { wrap.getAnimations().forEach(a => a.cancel()); wrap.style.opacity = 0; playing = false; photos.a = photos.b = null; trace("empty"); }
     } catch { /* superseded by the next prepare */ }
   },
   reset() { fadeGen++; playing = false; const w = document.getElementById("wrap"); w.getAnimations().forEach(a => a.cancel()); w.style.opacity = 0; },
