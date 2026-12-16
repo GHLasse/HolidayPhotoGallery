@@ -50,7 +50,7 @@ public sealed partial class MainWindow
             if (file is null)
                 return;
 
-            var export = new ShowVideoExport(script, format, withMusic, TableColours);
+            var export = new ShowVideoExport(script, format, withMusic, new PhotoGallery.App.Video.MoveStyle(TableColours, LineColours, MoveCulture()));
             var photos = script.Steps.Count;
             var stopwatch = Stopwatch.StartNew();
             var ran = await ViewModel.RunJobAsync(async (report, cancel) =>
@@ -91,5 +91,18 @@ public sealed partial class MainWindow
         var bad = Path.GetInvalidFileNameChars();
         var clean = new string(name.Select(c => bad.Contains(c) ? ' ' : c).ToArray()).Trim();
         return clean.Length == 0 ? "Slideshow" : clean;
+    }
+
+    /// <summary>The language of the dates written on a drawn move (the washing line's prints).</summary>
+    private static System.Globalization.CultureInfo MoveCulture()
+    {
+        try
+        {
+            return System.Globalization.CultureInfo.GetCultureInfo(Language);
+        }
+        catch (System.Globalization.CultureNotFoundException)
+        {
+            return System.Globalization.CultureInfo.CurrentCulture;
+        }
     }
 }
