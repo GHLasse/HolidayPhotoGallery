@@ -9,9 +9,11 @@ public sealed class ShowVideoExport
     private readonly ShowScript _script;
     private readonly VideoFormat _format;
     private readonly bool _withMusic;
+    private readonly Func<(Windows.UI.Color Centre, Windows.UI.Color Edge)>? tableColours;
 
-    public ShowVideoExport(ShowScript script, VideoFormat format, bool withMusic)
+    public ShowVideoExport(ShowScript script, VideoFormat format, bool withMusic, Func<(Windows.UI.Color Centre, Windows.UI.Color Edge)>? tableColours = null)
     {
+        this.tableColours = tableColours;
         _script = script;
         _format = format;
         _withMusic = withMusic && script.HasMusic;
@@ -38,7 +40,7 @@ public sealed class ShowVideoExport
     public async Task SaveAsync(string path, IProgress<int>? progress, CancellationToken cancel)
     {
         using var images = new SlideImages(CanvasDevice.GetSharedDevice(), _format.Width, _format.Height);
-        using var renderer = new ShowRenderer(Timeline, images, _format);
+        using var renderer = new ShowRenderer(Timeline, images, _format, tableColours);
         var audio = _withMusic ? AudioMix.For(_script, path =>
         {
             var clip = PcmDecoder.Decode(path);
