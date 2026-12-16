@@ -54,27 +54,29 @@ public sealed partial class MainWindow
         scan.Click += (_, _) => _ = ViewModel.ScanMusicAsync();
 
         var beatStatus = ProgressText(() => ViewModel.BeatStatusTextAsync());
-        var beatDownload = new Button { Content = Tr("Install the beat finder…"), Visibility = MainViewModel.IsBeatModelInstalled ? Visibility.Collapsed : Visibility.Visible };
+        // Settings is itself a dialog, and only one ContentDialog can be open: so no consent dialog here. The note under
+        // the button says what the download is, and pressing the button is the agreement.
+        var beatDownload = new Button
+        {
+            Content = Tr("Download the beat finder ({0:N0} MB)", BeatModel.DownloadSize / 1_000_000),
+            Visibility = MainViewModel.IsBeatModelInstalled ? Visibility.Collapsed : Visibility.Visible,
+        };
+        var beatNote = new TextBlock
+        {
+            Text = Tr("The beat finder lets photos change in the rhythm of your own songs: on the first beat of a bar, or on the beats in between. It works on this PC, so no song is sent anywhere.") + " " +
+                   Tr("It needs an AI model (Beat This!), which is downloaded once from GitHub and kept in the app's data folder."),
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
+            Visibility = beatDownload.Visibility,
+        };
         beatDownload.Click += async (_, _) =>
         {
-            var dialog = new ContentDialog
-            {
-                XamlRoot = Root.XamlRoot,
-                Title = Tr("Install the beat finder?"),
-                Content = Tr("The beat finder lets photos change in the rhythm of your own songs: on the first beat of a bar, or on the beats in between. It works on this PC, so no song is sent anywhere.") + " " +
-                          Tr("It needs an AI model (Beat This!) of about {0:N0} MB, which is downloaded once from GitHub and kept in the app's data folder.", BeatModel.DownloadSize / 1_000_000),
-                PrimaryButtonText = Tr("Download"),
-                CloseButtonText = Tr("Cancel"),
-                DefaultButton = ContentDialogButton.Primary,
-            };
-            if (await dialog.ShowThemedAsync() != ContentDialogResult.Primary)
-                return;
             beatDownload.IsEnabled = false;
             var original = beatDownload.Content;
             try
             {
                 var installed = await ViewModel.DownloadBeatModelAsync(new Progress<double>(p => beatDownload.Content = Tr("Downloading… {0:P0}", p)));
-                beatDownload.Visibility = installed ? Visibility.Collapsed : Visibility.Visible;
+                beatDownload.Visibility = beatNote.Visibility = installed ? Visibility.Collapsed : Visibility.Visible;
             }
             finally
             {
@@ -94,6 +96,7 @@ public sealed partial class MainWindow
                 status,
                 beatStatus,
                 beatDownload,
+                beatNote,
                 new TextBlock
                 {
                     Text = Tr("Your own songs can play during slideshows. They are only read, never changed or sent anywhere. Podcasts, audiobooks, very short or long files and one-star songs are left out."),
