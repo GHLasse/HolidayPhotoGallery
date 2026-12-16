@@ -11,7 +11,8 @@ namespace PhotoGallery.App.ViewModels;
 /// </summary>
 public sealed partial class MainViewModel
 {
-    private static readonly string BeatModelFolder = BeatModel.DefaultFolder(DataFolder);
+    // a property, not a field: static fields of the parts of this class start in file order, and DataFolder must exist first
+    private static string BeatModelFolder => BeatModel.DefaultFolder(DataFolder);
     private bool _findingBeats;
     private bool _findBeatsAgain;
     private int _beatsDone;
