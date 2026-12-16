@@ -81,7 +81,7 @@ public sealed class SlideImages(CanvasDevice device, int maxWidth, int maxHeight
             InterpolationMode = BitmapInterpolationMode.Fant,
         };
         using var software = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, transform,
-                                                                  ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.ConvertToSRgb);
+                                                                  ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.ConvertToSrgb);
         var bitmap = CanvasBitmap.CreateFromSoftwareBitmap(device, software);
         return new SlideImage(bitmap, UprightMatrix(orientation), turned ? software.PixelHeight : software.PixelWidth, turned ? software.PixelWidth : software.PixelHeight);
     }
