@@ -153,11 +153,14 @@ public sealed class SlideshowMusic : IDisposable, IBeatClock
         }
     }
 
+    /// <summary>How much of the volume stays while a video plays its own sound.</summary>
+    private const double DuckedShare = 0.2;
+
     private void Fade()
     {
         if (_disposed)
             return;
-        var target = _releasing || _muted || _ducked || _paused ? 0 : _volume;
+        var target = _releasing || _muted || _paused ? 0 : _ducked ? _volume * DuckedShare : _volume;
         if (_paused && !_releasing)
             target = _current; // a paused show keeps the volume it had
         if (!_animate)
