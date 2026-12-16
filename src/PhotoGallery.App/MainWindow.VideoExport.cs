@@ -61,7 +61,10 @@ public sealed partial class MainWindow
                 {
                     await export.SaveAsync(file.Path, progress, cancel);
                     var path = file.Path;
-                    ViewModel.Offer(Tr("The video is saved ({0} min to make).", Math.Max(1, (int)Math.Round(stopwatch.Elapsed.TotalMinutes))), (NoticeAction[])
+                    if (export.SongsMissing > 0)
+                        ViewModel.Warn(Tr("The video is saved, but the music could not be added: Windows could not read {0} of the songs.", export.SongsMissing));
+                    else
+                        ViewModel.Offer(Tr("The video is saved ({0} min to make).", Math.Max(1, (int)Math.Round(stopwatch.Elapsed.TotalMinutes))), (NoticeAction[])
                     [
                         new NoticeAction(Tr("Play"), () => { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); return Task.CompletedTask; }),
                         new NoticeAction(Tr("Show in File Explorer"), () => { Process.Start("explorer.exe", $"/select,\"{path}\""); return Task.CompletedTask; }),

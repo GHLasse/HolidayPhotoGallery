@@ -86,9 +86,28 @@ public sealed class SlideImages(CanvasDevice device, int maxWidth, int maxHeight
         return new SlideImage(bitmap, UprightMatrix(orientation), turned ? software.PixelHeight : software.PixelWidth, turned ? software.PixelWidth : software.PixelHeight);
     }
 
+    /// <summary>A still of a video file: a real frame from about a second in, else the shell thumbnail.</summary>
     private async Task<SlideImage> ThumbnailAsync(string path)
     {
         var file = await StorageFile.GetFileFromPathAsync(path);
+        try
+        {
+            var clip = await Windows.Media.Editing.MediaClip.CreateFromFileAsync(file);
+            var props = clip.GetVideoEncodingProperties();
+            var scale = Math.Min(1.0, Math.Min(maxWidth / (double)Math.Max(1u, props.Width), maxHeight / (double)Math.Max(1u, props.Height)));
+            var w = Math.Max(2, (int)(props.Width * scale));
+            var h = Math.Max(2, (int)(props.Height * scale));
+            var composition = new Windows.Media.Editing.MediaComposition();
+            composition.Clips.Add(clip);
+            var at = TimeSpan.FromSeconds(Math.Min(1, clip.OriginalDuration.TotalSeconds / 2));
+            using var frame = await composition.GetThumbnailAsync(at, w, h, Windows.Media.Editing.VideoFramePrecision.NearestFrame);
+            var poster = await CanvasBitmap.LoadAsync(device, frame);
+            return new SlideImage(poster, Matrix3x2.Identity, poster.SizeInPixels.Width, poster.SizeInPixels.Height);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.WriteLine($"video still: frame of {path} failed ({ex.Message}), using the thumbnail");
+        }
         using var thumb = await file.GetThumbnailAsync(ThumbnailMode.VideosView, (uint)Math.Max(maxWidth, maxHeight), ThumbnailOptions.ResizeThumbnail);
         var bitmap = await CanvasBitmap.LoadAsync(device, thumb);
         return new SlideImage(bitmap, Matrix3x2.Identity, bitmap.SizeInPixels.Width, bitmap.SizeInPixels.Height);
