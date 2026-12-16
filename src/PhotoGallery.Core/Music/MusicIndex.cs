@@ -44,6 +44,13 @@ public sealed class MusicIndex : IDisposable
                 bpm INTEGER,
                 skip INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS music_beats (
+                path TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                file_size INTEGER NOT NULL,
+                file_mtime INTEGER NOT NULL,
+                beats TEXT NOT NULL,
+                downbeats TEXT NOT NULL
+            );
             PRAGMA user_version = {SchemaVersion};
             """);
     }
@@ -87,7 +94,7 @@ public sealed class MusicIndex : IDisposable
             {
                 using var command = _connection.CreateCommand();
                 command.Transaction = transaction;
-                command.CommandText = "DELETE FROM music_tracks WHERE path = $path;";
+                command.CommandText = "DELETE FROM music_tracks WHERE path = $path; DELETE FROM music_beats WHERE path = $path;";
                 command.Parameters.AddWithValue("$path", path);
                 command.ExecuteNonQuery();
             }
@@ -96,7 +103,81 @@ public sealed class MusicIndex : IDisposable
     }
 
     /// <summary>Forgets everything; the next scan reads every file again.</summary>
-    public void Clear() => Execute("DELETE FROM music_tracks;");
+    public void Clear() => Execute("DELETE FROM music_tracks; DELETE FROM music_beats;");
+
+    /// <summary>
+    /// Remembers where a song's beats lie (an empty grid when none were found, so it isn't tried again) and its tempo.
+    /// The grid belongs to the file as it is now: when the file changes, it is found again.
+    /// </summary>
+    public void SaveBeats(MusicTrack track, BeatGrid grid)
+    {
+        static string Join(IReadOnlyList<double> times) =>
+            string.Join(',', times.Select(t => t.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)));
+        lock (_lock)
+        {
+            using var transaction = _connection.BeginTransaction();
+            using (var command = _connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText = """
+                    INSERT INTO music_beats (path, file_size, file_mtime, beats, downbeats) VALUES ($path, $size, $mtime, $beats, $downbeats)
+                    ON CONFLICT(path) DO UPDATE SET file_size = $size, file_mtime = $mtime, beats = $beats, downbeats = $downbeats;
+                    """;
+                command.Parameters.AddWithValue("$path", track.Path);
+                command.Parameters.AddWithValue("$size", track.FileSize);
+                command.Parameters.AddWithValue("$mtime", track.FileModifiedTicks);
+                command.Parameters.AddWithValue("$beats", Join(grid.Beats));
+                command.Parameters.AddWithValue("$downbeats", Join(grid.Downbeats));
+                command.ExecuteNonQuery();
+            }
+            if (grid.IsUsable)
+            {
+                using var command = _connection.CreateCommand();
+                command.Transaction = transaction;
+                command.CommandText = "UPDATE music_tracks SET bpm = $bpm WHERE path = $path;";
+                command.Parameters.AddWithValue("$bpm", (int)Math.Round(grid.Bpm));
+                command.Parameters.AddWithValue("$path", track.Path);
+                command.ExecuteNonQuery();
+            }
+            transaction.Commit();
+        }
+    }
+
+    /// <summary>The beats found for a song, or null when none were looked for yet (or the file has changed since).</summary>
+    public BeatGrid? GetBeats(string path)
+    {
+        lock (_lock)
+        {
+            using var command = _connection.CreateCommand();
+            command.CommandText = """
+                SELECT b.beats, b.downbeats FROM music_beats b JOIN music_tracks t ON t.path = b.path
+                WHERE b.path = $path AND b.file_size = t.file_size AND b.file_mtime = t.file_mtime;
+                """;
+            command.Parameters.AddWithValue("$path", path);
+            using var reader = command.ExecuteReader();
+            if (!reader.Read())
+                return null;
+            static double[] Split(string text) => text.Length == 0 ? [] :
+                text.Split(',').Select(x => double.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+            return new BeatGrid(Split(reader.GetString(0)), Split(reader.GetString(1)));
+        }
+    }
+
+    /// <summary>The playable songs whose beats haven't been looked for (or whose file changed since).</summary>
+    public IReadOnlyList<MusicTrack> GetWithoutBeats()
+    {
+        HashSet<string> done;
+        lock (_lock)
+        {
+            using var command = _connection.CreateCommand();
+            command.CommandText = "SELECT t.path FROM music_tracks t JOIN music_beats b ON b.path = t.path AND b.file_size = t.file_size AND b.file_mtime = t.file_mtime;";
+            using var reader = command.ExecuteReader();
+            done = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            while (reader.Read())
+                done.Add(reader.GetString(0));
+        }
+        return GetUsable().Where(t => !done.Contains(t.Path)).ToList();
+    }
 
     /// <summary>Size, date and folder of every indexed file, to see which ones changed.</summary>
     public Dictionary<string, (long Size, long Ticks, string Root)> GetKnown()

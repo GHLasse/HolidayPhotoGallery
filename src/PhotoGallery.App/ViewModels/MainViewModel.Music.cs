@@ -94,6 +94,7 @@ public sealed partial class MainViewModel
             ShowBackground("music", null);
             _scanningMusic = false;
         }
+        _ = FindBeatsAsync(); // the beats of new songs, once the beat finder is installed
     }
 
     private bool MusicIndexHasFiles() => File.Exists(MusicIndexPath) && MusicIndex.GetCounts().Total > 0;

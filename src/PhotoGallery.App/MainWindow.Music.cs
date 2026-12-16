@@ -1,5 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using PhotoGallery.App.ViewModels;
+using PhotoGallery.Core.Music;
 using Windows.Storage.Pickers;
 using static PhotoGallery.Core.Localization.Strings;
 
@@ -51,6 +53,36 @@ public sealed partial class MainWindow
         var scan = new Button { Content = Tr("Scan now") };
         scan.Click += (_, _) => _ = ViewModel.ScanMusicAsync();
 
+        var beatStatus = ProgressText(() => ViewModel.BeatStatusTextAsync());
+        var beatDownload = new Button { Content = Tr("Install the beat finder…"), Visibility = MainViewModel.IsBeatModelInstalled ? Visibility.Collapsed : Visibility.Visible };
+        beatDownload.Click += async (_, _) =>
+        {
+            var dialog = new ContentDialog
+            {
+                XamlRoot = Root.XamlRoot,
+                Title = Tr("Install the beat finder?"),
+                Content = Tr("The beat finder lets photos change in the rhythm of your own songs: on the first beat of a bar, or on the beats in between. It works on this PC, so no song is sent anywhere.") + " " +
+                          Tr("It needs an AI model (Beat This!) of about {0:N0} MB, which is downloaded once from GitHub and kept in the app's data folder.", BeatModel.DownloadSize / 1_000_000),
+                PrimaryButtonText = Tr("Download"),
+                CloseButtonText = Tr("Cancel"),
+                DefaultButton = ContentDialogButton.Primary,
+            };
+            if (await dialog.ShowThemedAsync() != ContentDialogResult.Primary)
+                return;
+            beatDownload.IsEnabled = false;
+            var original = beatDownload.Content;
+            try
+            {
+                var installed = await ViewModel.DownloadBeatModelAsync(new Progress<double>(p => beatDownload.Content = Tr("Downloading… {0:P0}", p)));
+                beatDownload.Visibility = installed ? Visibility.Collapsed : Visibility.Visible;
+            }
+            finally
+            {
+                beatDownload.Content = original;
+                beatDownload.IsEnabled = true;
+            }
+        };
+
         return new StackPanel
         {
             Spacing = 12,
@@ -60,6 +92,8 @@ public sealed partial class MainWindow
                 folders,
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { add, scan } },
                 status,
+                beatStatus,
+                beatDownload,
                 new TextBlock
                 {
                     Text = Tr("Your own songs can play during slideshows. They are only read, never changed or sent anywhere. Podcasts, audiobooks, very short or long files and one-star songs are left out."),
