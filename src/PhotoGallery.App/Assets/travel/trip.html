@@ -342,7 +342,7 @@ window.A = {
       await buildMap();
       if (my !== gen) return;
       buildScene();
-      send({ type: "trace", text: `map and photos ready after ${ms()} ms, page ${innerWidth}x${innerHeight} at ${devicePixelRatio}` });
+      send({ type: "trace", text: `map and photos ready after ${ms()} ms, page ${innerWidth}x${innerHeight} at ${devicePixelRatio}, ${document.visibilityState}` });
       render(0); wrap.style.opacity = 0.01; await frames(4); render(0); await frames(2);
       if (my !== gen) return;
       // The page shows the photo you are on, exactly as the app does, from now on: it is revealed here, with no fade, so the

@@ -507,7 +507,7 @@ window.A = {
       const key = JSON.stringify(spec.theme || {});
       if (key !== themeKey) { themeKey = key; buildEarth(await landData); }   // the globe in this theme's colours
       if (g !== fadeGen) return;
-      trace(`photos decoded after ${ms()} ms, page ${innerWidth}x${innerHeight} at ${devicePixelRatio}`);
+      trace(`photos decoded after ${ms()} ms, page ${innerWidth}x${innerHeight} at ${devicePixelRatio}, ${document.visibilityState}`);
       render(0); wrap.style.opacity = 0.01; await frames(4); render(0); await frames(2);
       if (g !== fadeGen) return;
       if (document.body.classList.contains("slide")) { wrap.style.opacity = 1; await frames(3); }

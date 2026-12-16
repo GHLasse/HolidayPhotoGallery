@@ -5,34 +5,51 @@ using Microsoft.UI.Xaml;
 namespace PhotoGallery.App;
 
 /// <summary>
-/// The window frame in full screen (slideshow, F11). The app draws its own title bar (content extended into the title bar):
-/// in full screen that left a thin light line at the very top of the screen through a whole slideshow (Lasse 2026-12-16),
-/// the top edge of the window frame that the extended title bar keeps for itself. So while the window is full screen the
-/// title bar is the system's again (which full screen hides completely), the frame border has no colour, and the app's title
-/// bar is taken away; all of it comes back before the window leaves full screen. The sizes of window, client area and
-/// display are written to activity.log ("full screen frame ..."), to tell from a log where a line comes from.
+/// Full screen (slideshow, F11). The system's full screen presenter left a one-pixel gap at the top of the window with the
+/// app's own title bar (content extended into the title bar): Lasse saw it as a thin white line through a whole slideshow
+/// (2026-12-16). His log showed the window, its frame and its client area all 3840x2160 but the app's content only 2159 px
+/// high, also with the title bar given back to the system, so the gap is inside the window and no frame setting removes it.
+/// So full screen is now a window without border and title bar, laid over the whole display and one pixel above it: the
+/// content then covers every pixel row of the screen even when the first one is held back. Windows treats a window that
+/// covers the whole display as full screen (no task bar). Sizes are written to activity.log ("full screen frame ...").
 /// </summary>
 public sealed partial class MainWindow
 {
-    private bool _frameHidden;
+    private bool _fullScreen;
+    private AppWindowPresenter? _presenterBeforeFullScreen;
+    private Windows.Graphics.RectInt32 _boundsBeforeFullScreen;
     private Visibility _titleBarBeforeFullScreen = Visibility.Visible;
 
-    /// <summary>Call right after the window went full screen.</summary>
-    private void HideFrameForFullScreen()
+    /// <summary>Whether the window is full screen (the app's own way, or the system's).</summary>
+    private bool IsFullScreen => _fullScreen || AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
+
+    /// <summary>Makes the window cover the whole display, without border, title bar or the gap at the top.</summary>
+    private void EnterFullScreen()
     {
-        if (_frameHidden)
+        if (_fullScreen)
             return;
-        _frameHidden = true;
         LogFrame("before");
+        _fullScreen = true; // set first: the window's own size while full screen is not remembered as its normal size
+        _presenterBeforeFullScreen = AppWindow.Presenter;
+        _boundsBeforeFullScreen = new Windows.Graphics.RectInt32(AppWindow.Position.X, AppWindow.Position.Y, AppWindow.Size.Width, AppWindow.Size.Height);
         _titleBarBeforeFullScreen = AppTitleBar.Visibility;
         AppTitleBar.Visibility = Visibility.Collapsed;
         try
         {
-            ExtendsContentIntoTitleBar = false;
+            var display = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).OuterBounds;
+            var bare = OverlappedPresenter.Create();
+            bare.SetBorderAndTitleBar(false, false);
+            bare.IsResizable = false;
+            bare.IsMaximizable = false;
+            bare.IsMinimizable = false;
+            AppWindow.SetPresenter(bare);
+            // One pixel above the display and one taller: the content covers the top row even when it keeps one back.
+            AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(display.X, display.Y - 1, display.Width, display.Height + 1));
         }
         catch (Exception ex)
         {
-            App.Trace("full screen frame: " + ex.Message);
+            App.Trace("full screen: " + ex.Message + "; the system's full screen instead");
+            AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
         }
         SetBorderColour(DwmColourNone);
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, async () =>
@@ -42,28 +59,33 @@ public sealed partial class MainWindow
         });
     }
 
-    /// <summary>Call right before the window leaves full screen (while it still is, so the system's title bar never shows).</summary>
-    private void RestoreFrameAfterFullScreen()
+    /// <summary>Puts the window back as it was before full screen (place, size, maximized or not, title bar).</summary>
+    private void LeaveFullScreen()
     {
-        if (!_frameHidden)
+        if (!_fullScreen)
+        {
+            if (AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen)
+                AppWindow.SetPresenter(AppWindowPresenterKind.Default);
             return;
-        _frameHidden = false;
+        }
         SetBorderColour(DwmColourDefault);
         try
         {
-            var theme = AppWindow.TitleBar.PreferredTheme;
-            ExtendsContentIntoTitleBar = true;
-            SetTitleBar(AppTitleBar);
-            AppWindow.TitleBar.PreferredHeightOption = Microsoft.UI.Windowing.TitleBarHeightOption.Tall;
-            AppWindow.TitleBar.ButtonBackgroundColor = Microsoft.UI.Colors.Transparent;
-            AppWindow.TitleBar.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
-            AppWindow.TitleBar.PreferredTheme = theme;
+            if (_presenterBeforeFullScreen is { } before && before.Kind != AppWindowPresenterKind.FullScreen)
+                AppWindow.SetPresenter(before);
+            else
+                AppWindow.SetPresenter(AppWindowPresenterKind.Default);
+            if (AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Maximized })
+                AppWindow.MoveAndResize(_boundsBeforeFullScreen);
         }
         catch (Exception ex)
         {
-            App.Trace("full screen frame: " + ex.Message);
+            App.Trace("leave full screen: " + ex.Message);
+            AppWindow.SetPresenter(AppWindowPresenterKind.Default);
         }
         AppTitleBar.Visibility = _titleBarBeforeFullScreen;
+        _presenterBeforeFullScreen = null;
+        _fullScreen = false;
     }
 
     private const uint DwmColourNone = 0xFFFFFFFE, DwmColourDefault = 0xFFFFFFFF;
@@ -95,7 +117,7 @@ public sealed partial class MainWindow
             var hasFrame = DwmGetWindowAttribute(hwnd, DwmExtendedFrameBounds, out var frame, Marshal.SizeOf<NativeRect>()) == 0;
             var display = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).OuterBounds;
             var scale = Root.XamlRoot?.RasterizationScale ?? 1;
-            App.Trace($"full screen frame {when}: presenter {AppWindow.Presenter.Kind}, extended {ExtendsContentIntoTitleBar}, " +
+            App.Trace($"full screen frame {when}: presenter {AppWindow.Presenter.Kind}, own full screen {_fullScreen}, " +
                       $"display {display.X},{display.Y} {display.Width}x{display.Height}, window {window.Left},{window.Top} {window.Right - window.Left}x{window.Bottom - window.Top}, " +
                       (hasFrame ? $"frame {frame.Left},{frame.Top} {frame.Right - frame.Left}x{frame.Bottom - frame.Top}, " : "") +
                       $"client at {origin.X},{origin.Y} {client.Right}x{client.Bottom}, " +

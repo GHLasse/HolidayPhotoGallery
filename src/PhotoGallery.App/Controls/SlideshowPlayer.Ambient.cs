@@ -8,10 +8,11 @@ namespace PhotoGallery.App.Controls;
 
 /// <summary>
 /// The ambient style of the slideshow (DS-2): the light table between photos and now and then a page-turn flight.
-/// Core's <see cref="AmbientPlanner"/> picks the move; <see cref="AmbientStage"/> (a WebView2 behind the pictures)
-/// draws it on a transparent page in front of both layers. The incoming layer is already filled and hidden under it: when
-/// the page has settled on the new photo (full screen, exactly where the layer draws it) the layer is shown and the page
-/// dissolves away over it, as it dissolved in over the outgoing photo, so no small difference between the two shows. If the page can't be used the move is a plain dissolve.
+/// Core's <see cref="AmbientPlanner"/> picks the move; the page moves (flight, trip, page turn) are drawn by an
+/// <see cref="AmbientStage"/>, a WebView2 parked beside the screen: the page draws the first moment there exactly as the
+/// app shows the outgoing photo, then the view is brought onto the screen and moves. When it has settled on the new photo
+/// (full screen, exactly where the layer draws it) the layer is shown under it and the view is taken off the screen again.
+/// If the page can't be used the move is a plain dissolve.
 /// </summary>
 public sealed partial class SlideshowPlayer
 {
@@ -176,7 +177,7 @@ public sealed partial class SlideshowPlayer
             SetFrame(outgoing.Root, LayerFrame.Hidden, stop: true);
             if (!ReferenceEquals(outgoing, _front))
                 ClearLayer(outgoing);
-            stage.Finish(); // once the new photo is drawn under it, the page dissolves away over it
+            stage.Finish(); // once the new photo is drawn under it, the view (same picture) is moved off the screen
         }
 
         // A key during the move ends it at once on the new photo.
@@ -189,14 +190,12 @@ public sealed partial class SlideshowPlayer
         App.Trace($"ambient move {transition.Key}: spec {(spec is null ? "missing" : "made")}");
         if (spec is not null && !handedOver)
         {
-            // The page is a window of its own and covers the XAML while it runs: the new photo has to be drawn by the
-            // GPU before that (almost invisibly, behind the page's start), or it takes a moment after the page leaves and
-            // the screen stays empty meanwhile.
+            // The view covers the XAML while it runs: the new photo has to be drawn by the GPU before that (almost
+            // invisibly, before the view comes), or it takes a moment after the view leaves and the screen stays empty meanwhile.
             incoming.Root.Opacity = 0.02;
             await Task.Delay(250);
         }
-        if (spec is not null && !handedOver)
-            await stage.ShowAsync();
+        // The page draws the first moment beside the screen, exactly as the app shows the photo; only then is it brought on.
         var ready = spec is not null && !handedOver && await stage.PrepareAsync(spec, TimeSpan.FromSeconds(transition is TripTransition ? 9 : 5));
         if (handedOver || version != _version)
         {
@@ -206,13 +205,19 @@ public sealed partial class SlideshowPlayer
         App.Trace($"ambient move {transition.Key}: page {(ready ? "ready" : "not ready")}");
         if (!ready)
         {
-            stage.Clear(); // empty again (a late answer of the page is ignored); it stays parked
+            stage.Clear(); // parked and empty again (a late answer of the page is never seen)
             _finishTransition = null;
             RunTransition(new FadeTransition(SlideTransitions.FadeTime), outgoing, incoming, () =>
             {
                 if (!ReferenceEquals(outgoing, _front))
                     ClearLayer(outgoing);
             });
+            return;
+        }
+        await stage.ShowAsync();
+        if (handedOver || version != _version)
+        {
+            HandOver();
             return;
         }
         var finished = await stage.GoAsync(transition.Duration + TimeSpan.FromSeconds(3));
