@@ -53,20 +53,20 @@ public sealed partial class SlideshowPlayer
             return;
         _stage ??= new AmbientStage(AmbientWeb);
         _stage.DeletePhotos(); // leftovers of a show that was cut short
-        _ = _stage.InitAsync();
+        _ = _stage.StartAsync(); // loaded once, then parked (transparent) over the pictures for the whole show
         // The plane page is only started when the show has a journey in it (two neighbours far apart).
         if (options.IsOn(AmbientOptions.Travel) && Enumerable.Range(1, slides.Count - 1).Any(i => AmbientPlanner.IsFar(slides[i - 1], slides[i])))
         {
             _travelStage ??= new AmbientStage(TravelWeb, "travel", $"travel.html?mode=slide&lang={Uri.EscapeDataString(Language)}");
             _travelStage.DeletePhotos();
-            _ = _travelStage.InitAsync();
+            _ = _travelStage.StartAsync();
         }
         // The map page of the trip move (car or boat) likewise only when the show has a short trip in it.
         if (options.IsOn(AmbientOptions.Trip) && Enumerable.Range(1, slides.Count - 1).Any(i => AmbientPlanner.IsShortTrip(slides[i - 1], slides[i])))
         {
             _tripStage ??= new AmbientStage(TripWeb, "travel", "trip.html");
             _tripStage.DeletePhotos();
-            _ = _tripStage.InitAsync();
+            _ = _tripStage.StartAsync();
         }
     }
 
@@ -155,6 +155,7 @@ public sealed partial class SlideshowPlayer
     private async Task RunAmbientAsync(ISlideTransition transition, Slide from, Layer outgoing, Layer incoming, SlideshowSession session, int version)
     {
         var stage = StageFor(transition)!;
+        stage.BeginMove();
         var handedOver = false;
         void HandOver()
         {
@@ -168,7 +169,7 @@ public sealed partial class SlideshowPlayer
             SetFrame(outgoing.Root, LayerFrame.Hidden, stop: true);
             if (!ReferenceEquals(outgoing, _front))
                 ClearLayer(outgoing);
-            stage.Finish(); // the page dissolves away over the photo now on screen
+            stage.Finish(); // once the new photo is drawn under it, the page dissolves away over it
         }
 
         // A key during the move ends it at once on the new photo.
@@ -198,7 +199,7 @@ public sealed partial class SlideshowPlayer
         App.Trace($"ambient move {transition.Key}: page {(ready ? "ready" : "not ready")}");
         if (!ready)
         {
-            stage.Hide();
+            stage.Clear(); // empty again (a late answer of the page is ignored); it stays parked
             _finishTransition = null;
             RunTransition(new FadeTransition(SlideTransitions.FadeTime), outgoing, incoming, () =>
             {

@@ -322,24 +322,36 @@ function setTheme(t) {
   document.getElementById("attr").style.color = TH.bright;
 }
 window.A = {
+  // The hand-over with the app, as in travel.html (Lasse 2026-12-16): the page stays up, transparent, for the whole show;
+  // prepare() draws the first moment at 1 % first (every picture decoded and drawn once), then covers the app's photo with
+  // the same picture at once and says "ready" only when that has been on screen for a few frames. A later prepare() or
+  // reset() cancels one still running.
   async prepare(s) {
+    const my = ++gen, t0 = performance.now(), ms = () => Math.round(performance.now() - t0);
+    const frames = n => new Promise(r => { const f = () => (--n > 0 ? requestAnimationFrame(f) : r()); requestAnimationFrame(f); });
     try {
-      gen++; cancelAnimationFrame(raf);
+      cancelAnimationFrame(raf);
       spec = s; A = s.from; B = s.to; vehicle = s.vehicle === "boat" ? "boat" : "car"; setTheme(s.theme);
       wrap.getAnimations().forEach(a => a.cancel()); wrap.style.opacity = 0;
       document.getElementById("curtain").style.opacity = 1;
       for (let i = 0; i < 40 && !innerWidth; i++) await new Promise(r => requestAnimationFrame(r));
       const [a, b] = await Promise.all(s.photos.map(p => loadPhoto(p.url)));
+      if (my !== gen) return;
       photos.a = a; photos.b = b;
       if (!landData) landData = await (await fetch("land.json")).json();
       await buildMap();
+      if (my !== gen) return;
       buildScene();
-      render(0); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); render(0);
+      send({ type: "trace", text: `map and photos ready after ${ms()} ms, page ${innerWidth}x${innerHeight} at ${devicePixelRatio}` });
+      render(0); wrap.style.opacity = 0.01; await frames(4); render(0); await frames(2);
+      if (my !== gen) return;
       // The page shows the photo you are on, exactly as the app does, from now on: it is revealed here, with no fade, so the
       // photo never drops out and fades in again at the start of the move (Lasse 2026-12-15).
-      wrap.style.opacity = 1; await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      wrap.style.opacity = 1; await frames(3);
+      if (my !== gen) return;
+      send({ type: "trace", text: `covers the photo after ${ms()} ms` });
       send({ type: "ready" });
-    } catch (e) { send({ type: "error", message: String(e && e.message || e) }); }
+    } catch (e) { if (my === gen) send({ type: "error", message: String(e && e.message || e) }); }
   },
   async go() {
     try {
@@ -354,6 +366,13 @@ window.A = {
       };
       raf = requestAnimationFrame(step);
     } catch (e) { send({ type: "error", message: String(e && e.message || e) }); }
+  },
+  // The app shows the new photo under the page now (the same picture): dissolve away over it, then empty.
+  async finish() {
+    const my = ++gen;
+    cancelAnimationFrame(raf);
+    try { await wrap.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: "forwards" }).finished; } catch { return; }
+    if (my === gen) { window.A.reset(); send({ type: "trace", text: "empty" }); }
   },
   reset() {
     gen++; cancelAnimationFrame(raf); wrap.getAnimations().forEach(a => a.cancel()); wrap.style.opacity = 0;

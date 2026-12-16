@@ -683,9 +683,14 @@ public sealed partial class MainWindow : Window
     private void ToggleFullScreen()
     {
         var full = AppWindow.Presenter.Kind == Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen;
+        // Full screen has no window buttons, so the title bar goes too (and the frame line at the top: MainWindow.FullScreenFrame).
+        if (full)
+            RestoreFrameAfterFullScreen();
         AppWindow.SetPresenter(full ? Microsoft.UI.Windowing.AppWindowPresenterKind.Default : Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen);
-        // Full screen has no window buttons, so the title bar goes too.
-        AppTitleBar.Visibility = full ? Visibility.Visible : Visibility.Collapsed;
+        if (full)
+            AppTitleBar.Visibility = Visibility.Visible;
+        else
+            HideFrameForFullScreen();
     }
 
     private bool _showingShortcuts;
