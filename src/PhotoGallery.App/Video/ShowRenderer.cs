@@ -100,6 +100,8 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
             DrawLayer(ds, current, frames.Incoming);
         if (moment.TitleT is { } titleT && timeline.Script.Title is { } card)
             DrawTitle(ds, card, cover, titleT);
+        if (moment.Step.Names is { } names)
+            DrawNames(ds, names, local.TotalSeconds, style?.FaceColours().Accent ?? Color.FromArgb(255, 255, 122, 61));
         // The end of the show fades to black, like the player's closing fade.
         var left = (timeline.Length - time).TotalSeconds;
         if (left < 1)
@@ -482,6 +484,64 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
         await PrintAsync(0, true);
         if (swapped)
             await PrintAsync(pile.Picked, true);
+    }
+
+
+    /// <summary>The names on the faces of a photo: a ring drawn round each face, then its name on a dark pill beside it.</summary>
+    private void DrawNames(CanvasDrawingSession ds, StepNames names, double seconds, Color accent)
+    {
+        var t = seconds - names.RestAt;
+        if (t < 0)
+            return;
+        var px = (float)(H / 900.0);
+        foreach (var label in names.Labels)
+        {
+            var state = NameLabelLayout.At(label, t, names.HoldAtRest);
+            if (!state.IsVisible)
+                continue;
+            var centre = new Vector2((float)(label.X * H), (float)(label.Y * H));
+            var radius = (float)(label.Radius * H);
+            if (state.RingAlpha > 0.002 && state.RingProgress > 0.002)
+            {
+                DrawRing(ds, centre, radius + 3 * px, state.RingProgress, WithAlpha(Color.FromArgb(120, 0, 0, 0), state.RingAlpha), 11 * px);
+                DrawRing(ds, centre, radius + 7 * px, state.RingProgress, WithAlpha(Color.FromArgb(230, 255, 255, 255), state.RingAlpha), 1.6f * px);
+                DrawRing(ds, centre, radius, state.RingProgress, WithAlpha(accent, state.RingAlpha), 4.5f * px);
+            }
+            if (state.NameAlpha <= 0.002)
+                continue;
+            var fontSize = (float)Math.Max(14, label.FontSize * H);
+            using var textFormat = new CanvasTextFormat { FontSize = fontSize, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontFamily = "Segoe UI Variable Text", WordWrapping = CanvasWordWrapping.NoWrap, TrimmingGranularity = CanvasTextTrimmingGranularity.Character };
+            using var layout = new CanvasTextLayout(ds, label.Name, textFormat, (float)Math.Max(120, 0.45 * W), H);
+            var padX = fontSize * 0.55f;
+            var padTop = fontSize * 0.15f;
+            var padBottom = fontSize * 0.2f;
+            var textBounds = layout.LayoutBounds;
+            var width = (float)textBounds.Width + 2 * padX;
+            var height = (float)textBounds.Height + padTop + padBottom;
+            var ax = (float)(label.AnchorX * H);
+            var ay = (float)(label.AnchorY * H);
+            var (left, top) = label.Side switch
+            {
+                NameSide.Right => (ax, ay - height / 2),
+                NameSide.Left => (ax - width, ay - height / 2),
+                NameSide.Below => (ax - width / 2, ay),
+                _ => (ax - width / 2, ay - height),
+            };
+            left = Math.Clamp(left, 0, Math.Max(0, W - width));
+            top = Math.Clamp(top, 0, Math.Max(0, H - height));
+            var slide = (float)(state.NameSlide * H);
+            var (dx, dy) = label.Side switch
+            {
+                NameSide.Right => (slide, 0f),
+                NameSide.Left => (-slide, 0f),
+                NameSide.Below => (0f, slide),
+                _ => (0f, -slide),
+            };
+            left += dx;
+            top += dy;
+            ds.FillRoundedRectangle(left, top, width, height, fontSize * 0.6f, fontSize * 0.6f, WithAlpha(Color.FromArgb(150, 0, 0, 0), state.NameAlpha));
+            ds.DrawTextLayout(layout, left + padX, top + padTop, WithAlpha(Color.FromArgb(255, 255, 255, 255), state.NameAlpha));
+        }
     }
 
     private const float PrintBorder = 0.055f;
