@@ -43,6 +43,9 @@ public sealed class SlideshowMusic : IDisposable, IBeatClock
         };
     }
 
+    /// <summary>A song starts playing: the first one, and each one that follows when a song ends.</summary>
+    public event Action<Song>? SongStarted;
+
     /// <summary>The song playing now.</summary>
     public Song? Current => _index >= 0 && _index < _plan.Tracks.Count ? _plan.Tracks[_index] : null;
 
@@ -145,6 +148,7 @@ public sealed class SlideshowMusic : IDisposable, IBeatClock
             old?.Dispose();
             if (!_paused)
                 _player.Play();
+            SongStarted?.Invoke(_plan.Tracks[_index]);
             return;
         }
     }
