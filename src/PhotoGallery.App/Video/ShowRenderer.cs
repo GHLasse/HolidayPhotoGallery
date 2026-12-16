@@ -1,6 +1,7 @@
 using System.Numerics;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Brushes;
+using Microsoft.Graphics.Canvas.Effects;
 using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.Graphics.Canvas.Text;
 using PhotoGallery.Core.Slideshow;
@@ -25,7 +26,7 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
     /// <summary>What a move without a drawing of its own is shown as.</summary>
     public static readonly ISlideTransition Fallback = new FadeTransition(SlideTransitions.FadeTime);
 
-    private static readonly HashSet<string> Native = ["fade", "cut", "fade-in", "fade-out", "light-table", "washing-line", "face-to-face"];
+    private static readonly HashSet<string> Native = ["fade", "cut", "fade-in", "fade-out", "light-table", "washing-line", "face-to-face", "photo-pile"];
 
     private readonly Dictionary<string, SlideImage?> _covers = [];
 
@@ -39,6 +40,8 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
             await FitLineAsync(lineMove);
         if (moment.Previous is not null && moment.Step.Transition is FaceToFaceTransition faceMove)
             await FitFacesAsync(faceMove, moment);
+        if (moment.Previous is not null && moment.Step.Transition is PhotoPileTransition pileMove)
+            await FitPileAsync(pileMove, moment);
         var current = await images.GetAsync(moment.Step.Slide);
         SlideImage? outgoing = null;
         TransitionFrame frames;
@@ -82,6 +85,12 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
         if (inMove && moment.Step.Transition is FaceToFaceTransition faces)
         {
             await DrawFacesAsync(ds, faces, moment.MoveT, frames, outgoing, current);
+            outgoing = null;
+            current = null;
+        }
+        if (inMove && moment.Step.Transition is PhotoPileTransition pile)
+        {
+            await DrawPileAsync(ds, pile, moment.MoveT, outgoing, current);
             outgoing = null;
             current = null;
         }
@@ -352,6 +361,127 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
                 ds.FillCircle(tip, 6 * px, WithAlpha(Color.FromArgb(255, 255, 255, 255), lineAlpha));
         }
         ds.Transform = Matrix3x2.Identity;
+    }
+
+
+    private readonly HashSet<PhotoPileTransition> _fittedPiles = [];
+
+    private async Task FitPileAsync(PhotoPileTransition pile, ShowMoment moment)
+    {
+        if (!_fittedPiles.Add(pile))
+            return;
+        var aspects = new double[pile.Count];
+        for (var m = 0; m < aspects.Length; m++)
+        {
+            SlideImage? image = null;
+            if (m == 0)
+                image = await images.GetAsync(moment.Previous!.Slide);
+            else if (m == pile.Picked)
+                image = await images.GetAsync(moment.Step.Slide);
+            else if (pile.Prints[m] is { } print && thumbs is not null)
+                image = await thumbs.GetAsync(print);
+            aspects[m] = image is { Height: > 0 } ? image.Width / image.Height : 1.5;
+        }
+        pile.Fit(aspects, W / H);
+    }
+
+    /// <summary>One flat picture of a print drawn into a command list at the size it has at rest (origin top left).</summary>
+    private static CanvasCommandList Flat(CanvasDrawingSession ds, float width, float height, Action<CanvasDrawingSession> draw)
+    {
+        var list = new CanvasCommandList(ds);
+        using (var inner = list.CreateDrawingSession())
+            draw(inner);
+        return list;
+    }
+
+    private static void DrawPhotoInto(CanvasDrawingSession ds, SlideImage? image, float x, float y, float width, float height)
+    {
+        if (image is null)
+        {
+            ds.FillRectangle(x, y, width, height, Color.FromArgb(255, 70, 70, 76));
+            return;
+        }
+        var stored = image.Bitmap.SizeInPixels;
+        ds.Transform = Matrix3x2.CreateTranslation(-stored.Width / 2f, -stored.Height / 2f) * image.Upright
+                     * Matrix3x2.CreateScale(width / image.Width, height / image.Height)
+                     * Matrix3x2.CreateTranslation(x + width / 2, y + height / 2);
+        ds.DrawImage(image.Bitmap, new Rect(0, 0, stored.Width, stored.Height), new Rect(0, 0, stored.Width, stored.Height), 1f, CanvasImageInterpolation.HighQualityCubic);
+        ds.Transform = Matrix3x2.Identity;
+    }
+
+    private static void DrawFlat(CanvasDrawingSession ds, CanvasCommandList content, Matrix4x4 matrix)
+    {
+        using var effect = new Transform3DEffect { Source = content, TransformMatrix = matrix, InterpolationMode = CanvasImageInterpolation.Linear };
+        ds.DrawImage(effect);
+    }
+
+    /// <summary>The photo pile as the player draws it: a loose pile of prints on the table seen in perspective, the next photo pulled out and risen to fill the screen.</summary>
+    private async Task DrawPileAsync(CanvasDrawingSession ds, PhotoPileTransition pile, double t, SlideImage? outgoing, SlideImage? incoming)
+    {
+        var u = H;
+        var props = (float)PhotoPileTransition.Props(t);
+        var (centre, edge) = style?.TableColours() ?? (Color.FromArgb(255, 30, 70, 70), Color.FromArgb(255, 10, 30, 30));
+        if (props > 0.002f)
+        {
+            using var table = new CanvasLinearGradientBrush(ds, [new CanvasGradientStop { Position = 0, Color = centre }, new CanvasGradientStop { Position = 1, Color = edge }])
+            { StartPoint = new Vector2(W / 2, 0), EndPoint = new Vector2(W / 2, H), Opacity = props };
+            ds.FillRectangle(0, 0, W, H, table);
+            // The soft shadow under the pile.
+            var sw = (float)(PhotoPileTransition.ShadowWidth * u);
+            var sh = (float)(PhotoPileTransition.ShadowHeight * u);
+            using var shadowBrush = new CanvasRadialGradientBrush(ds, [new CanvasGradientStop { Position = 0, Color = Color.FromArgb(140, 0, 0, 0) }, new CanvasGradientStop { Position = 1, Color = Color.FromArgb(0, 0, 0, 0) }])
+            { Center = new Vector2(sw / 2, sh / 2), RadiusX = sw / 2, RadiusY = sh / 2 };
+            using var shadow = Flat(ds, sw, sh, d => d.FillRectangle(0, 0, sw, sh, shadowBrush));
+            var shadowFit = Matrix4x4.CreateTranslation(-sw / 2, -sh / 2, 0) * Matrix4x4.CreateScale(1f / (float)u, 1f / (float)u, 1);
+            using var layer = ds.CreateLayer(props);
+            DrawFlat(ds, shadow, shadowFit * pile.ShadowToScreen(t) * Matrix4x4.CreateScale((float)u, (float)u, 1));
+        }
+
+        async Task PrintAsync(int m, bool main)
+        {
+            var aspect = pile.Aspect(m);
+            var border = pile.Border(m);
+            var w = (float)((aspect + 2 * border) * u);
+            var h = (float)((1 + 2 * border) * u);
+            var fit = Matrix4x4.CreateTranslation(-w / 2, -h / 2, 0) * Matrix4x4.CreateScale(1f / (float)u, 1f / (float)u, 1);
+            var matrix = fit * pile.PrintToScreen(m, t) * Matrix4x4.CreateScale((float)u, (float)u, 1);
+            SlideImage? photo = m == 0 ? outgoing : m == pile.Picked ? incoming
+                : pile.Prints[m] is { } slide && thumbs is not null ? await thumbs.GetAsync(slide) : null;
+            var blank = m != 0 && m != pile.Picked && pile.Prints[m] is null;
+            using var card = Flat(ds, w, h, d => d.FillRectangle(0, 0, w, h, Color.FromArgb(255, 0xFB, 0xFA, 0xF6)));
+            using var picture = Flat(ds, w, h, d => DrawPhotoInto(d, blank ? null : photo, (float)(border * u), (float)(border * u), (float)(aspect * u), (float)u));
+            if (main)
+            {
+                // A photo layer: its white border comes and goes with the props, the photo has its own opacity.
+                using (var l1 = ds.CreateLayer(props))
+                    DrawFlat(ds, card, matrix);
+                using (var l2 = ds.CreateLayer((float)(m == 0 ? pile.PhotoOpacity(0, t) : 1)))
+                    DrawFlat(ds, picture, matrix);
+                return;
+            }
+            // A print of the pile: card, picture and a dark veil for how deep it lies, faded together.
+            using var whole = ds.CreateLayer(m == pile.Picked ? (float)pile.PhotoOpacity(m, t) : props);
+            DrawFlat(ds, card, matrix);
+            DrawFlat(ds, picture, matrix);
+            var veil = (float)(1 - pile.Shade(m, t));
+            if (veil > 0.002f)
+            {
+                using var dark = Flat(ds, w, h, d => d.FillRectangle(0, 0, w, h, Color.FromArgb(255, 0, 0, 0)));
+                using var shade = ds.CreateLayer(veil);
+                DrawFlat(ds, dark, matrix);
+            }
+        }
+
+        var swapped = t >= PhotoPileTransition.SwapTime;
+        if (props > 0.002f)
+        {
+            for (var m = pile.Count - 1; m >= 1; m--)
+                if (!(m == pile.Picked && swapped))
+                    await PrintAsync(m, false);
+        }
+        await PrintAsync(0, true);
+        if (swapped)
+            await PrintAsync(pile.Picked, true);
     }
 
     private const float PrintBorder = 0.055f;
