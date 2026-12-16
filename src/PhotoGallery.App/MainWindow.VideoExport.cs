@@ -63,6 +63,8 @@ public sealed partial class MainWindow
                     var path = file.Path;
                     if (export.SongsMissing > 0)
                         ViewModel.Warn(Tr("The video is saved, but the music could not be added: Windows could not read {0} of the songs.", export.SongsMissing));
+                    else if (export.HasMusic && export.SoundTracksInFile == 0)
+                        ViewModel.Warn(Tr("The video is saved without sound ({0} s of music were given to the encoder). Please tell us this number.", (int)export.SoundSeconds));
                     else
                         ViewModel.Offer(Tr("The video is saved ({0} min to make).", Math.Max(1, (int)Math.Round(stopwatch.Elapsed.TotalMinutes))), (NoticeAction[])
                     [

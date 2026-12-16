@@ -1624,6 +1624,7 @@
     "The video could not be saved: {0}": "No se pudo guardar el vídeo: {0}",
     "The video is as long as the show was: about {0} min. 4K takes the longest to make.": "El vídeo dura lo mismo que la presentación: unos {0} min. El 4K es el que más tarda.",
     "The video is saved ({0} min to make).": "El vídeo está guardado (tardó {0} min).",
+    "The video is saved without sound ({0} s of music were given to the encoder). Please tell us this number.": "El vídeo se guardó sin sonido (se entregaron {0} s de música al codificador). Por favor, comunícanos este número.",
     "The video is saved, but the music could not be added: Windows could not read {0} of the songs.": "El vídeo está guardado, pero no se pudo añadir la música: Windows no pudo leer {0} de las canciones.",
     "The Windows share dialog could not be opened ({0}).": "No se pudo abrir el cuadro de diálogo Compartir de Windows ({0}).",
     "The {0} sign-in has expired. Sign in again in {1}.": "El inicio de sesión de {0} expiró. Vuelve a iniciar sesión en {1}.",

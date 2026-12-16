@@ -23,6 +23,11 @@ public sealed class ShowVideoExport
     /// <summary>How many songs could not be decoded and are missing from the soundtrack (known after saving).</summary>
     public int SongsMissing { get; private set; }
 
+    /// <summary>Seconds of sound the encoder received, and how many sound tracks the saved file holds (-1 unknown); only with music.</summary>
+    public double SoundSeconds { get; private set; }
+
+    public int SoundTracksInFile { get; private set; } = -1;
+
     public bool HasMusic => _withMusic;
 
     public int FrameCount => _format.FrameCount(Timeline.Length);
@@ -44,5 +49,20 @@ public sealed class ShowVideoExport
         App.Trace($"save video: {_script.Steps.Count} slides, {Timeline.Length.TotalSeconds:0} s, songs {(_withMusic ? _script.Songs.Count : 0)}");
         var encoder = new VideoEncoder(_format, Timeline.Length, renderer.RenderAsync, audio);
         await encoder.SaveAsync(path, progress, cancel);
+        if (audio is not null)
+        {
+            SoundSeconds = encoder.SoundSeconds;
+            try
+            {
+                var clip = await Windows.Media.Editing.MediaClip.CreateFromFileAsync(await Windows.Storage.StorageFile.GetFileFromPathAsync(path));
+                SoundTracksInFile = clip.EmbeddedAudioTracks.Count;
+            }
+            catch (Exception ex)
+            {
+                App.Trace("video sound: could not look into the saved file: " + ex.Message);
+                SoundTracksInFile = -1; // unknown
+            }
+            App.Trace($"video sound: {SoundTracksInFile} sound track(s) in the file, {SoundSeconds:0.0} s given, {SongsMissing} song(s) not read");
+        }
     }
 }
