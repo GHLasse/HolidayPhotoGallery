@@ -23,9 +23,12 @@ public sealed class VideoEncoder
     private readonly VideoFormat _format;
     private readonly int _frames;
     private readonly RenderFrame _render;
+    private readonly AudioMix? _audio;
 
-    public VideoEncoder(VideoFormat format, TimeSpan length, RenderFrame render)
+    /// <param name="audio">The soundtrack, or null for a silent video.</param>
+    public VideoEncoder(VideoFormat format, TimeSpan length, RenderFrame render, AudioMix? audio = null)
     {
+        _audio = audio;
         _format = format;
         _frames = format.FrameCount(length);
         _render = render;
@@ -53,9 +56,58 @@ public sealed class VideoEncoder
             Duration = _format.FrameTime(_frames),
             CanSeek = false,
         };
+        if (_audio is not null)
+            source.AddStreamDescriptor(new AudioStreamDescriptor(AudioEncodingProperties.CreatePcm((uint)AudioMix.SampleRate, (uint)AudioMix.Channels, 16)));
+        var audioNext = 0L;
+        var audioLock = new object();
         source.SampleRequested += async (_, args) =>
         {
             var deferral = args.Request.GetDeferral();
+            if (args.Request.StreamDescriptor is AudioStreamDescriptor && _audio is not null)
+            {
+                // The sound comes in pieces of about 0.1 s, made off the UI thread (a song is decoded when its turn comes).
+                try
+                {
+                    if (cancel.IsCancellationRequested)
+                    {
+                        args.Request.Sample = null;
+                        return;
+                    }
+                    const int pieceFrames = 4410;
+                    var (first, count, bytes) = await Task.Run(() =>
+                    {
+                        lock (audioLock)
+                        {
+                            var firstFrame = audioNext;
+                            var buffer = new short[pieceFrames * AudioMix.Channels];
+                            var made = _audio.Render(firstFrame, pieceFrames, buffer);
+                            audioNext += made;
+                            var data = new byte[made * AudioMix.Channels * 2];
+                            System.Buffer.BlockCopy(buffer, 0, data, 0, data.Length);
+                            return (firstFrame, made, data);
+                        }
+                    });
+                    if (count == 0)
+                    {
+                        args.Request.Sample = null; // the end of the sound
+                        return;
+                    }
+                    var audioSample = MediaStreamSample.CreateFromBuffer(bytes.AsBuffer(), AudioMix.TimeOf(first));
+                    audioSample.Duration = AudioMix.TimeOf(first + count) - AudioMix.TimeOf(first);
+                    args.Request.Sample = audioSample;
+                }
+                catch (Exception ex)
+                {
+                    App.Trace("video sound: " + ex);
+                    args.Request.Sample = null;
+                    _error = ex;
+                }
+                finally
+                {
+                    deferral.Complete();
+                }
+                return;
+            }
             await gate.WaitAsync();
             try
             {
@@ -86,7 +138,7 @@ public sealed class VideoEncoder
         };
 
         var profile = MediaEncodingProfile.CreateMp4(VideoEncodingQuality.HD1080p);
-        profile.Audio = null;   // the sound arrives with the show script (PR 2)
+        profile.Audio = _audio is null ? null : AudioEncodingProperties.CreateAac((uint)AudioMix.SampleRate, (uint)AudioMix.Channels, 192_000);
         profile.Video.Width = (uint)_format.Width;
         profile.Video.Height = (uint)_format.Height;
         profile.Video.Bitrate = _format.BitRate;
