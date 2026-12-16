@@ -329,4 +329,18 @@ public sealed class BeatTests
         Assert.InRange(left, 1.7, 5.6);
         Assert.Equal(0.0, (40 + left + SlideshowSession.BeatLead) % 0.5, 2);
     }
+
+    [Fact]
+    public void MoveStillRunningIsNeverCutOff()
+    {
+        var session = new SlideshowSession(Slides(3), TimeSpan.FromSeconds(3.5));
+        session.Next();
+        var token = session.BeginMove();
+        var move = TimeSpan.FromSeconds(3.8); // longer than the photo's time, starts running now
+        session.MoveSettled(token, move, TimeSpan.FromSeconds(2.5), move);
+        var shown = 0.0;
+        while (session.Tick(TimeSpan.FromSeconds(0.1)) != SlideStep.Moved && shown < 20)
+            shown += 0.1;
+        Assert.InRange(shown, 3.8 + 2.5 - 0.15, 3.8 + 2.5 + 0.15); // the move plays fully, then the photo rests
+    }
 }
