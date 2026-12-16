@@ -1,7 +1,7 @@
 namespace PhotoGallery.Core.Music;
 
 /// <summary>Reads a WAV file (16-bit, 24-bit or 32-bit PCM, or 32-bit float) into a mono signal in -1 to 1.</summary>
-public static class WavReader
+public static class BeatWav
 {
     /// <summary>The samples (channels averaged) and the sample rate; null when it isn't a WAV this reader knows.</summary>
     public static (float[] Samples, int SampleRate)? Read(ReadOnlySpan<byte> wav)

@@ -100,15 +100,15 @@ public sealed class BeatScanTests : IDisposable
         BitConverter.GetBytes((short)-32768).CopyTo(pcm16, 2);
         BitConverter.GetBytes((short)8192).CopyTo(pcm16, 4);
         BitConverter.GetBytes((short)8192).CopyTo(pcm16, 6);
-        var (mono, rate) = WavReader.Read(Wav(1, 1, 22050, 16, pcm16))!.Value;
+        var (mono, rate) = BeatWav.Read(Wav(1, 1, 22050, 16, pcm16))!.Value;
         Assert.Equal(22050, rate);
         Assert.Equal([0.5f, -1f, 0.25f, 0.25f], mono);
-        var (stereo, _) = WavReader.Read(Wav(1, 2, 22050, 16, pcm16))!.Value;
+        var (stereo, _) = BeatWav.Read(Wav(1, 2, 22050, 16, pcm16))!.Value;
         Assert.Equal([-0.25f, 0.25f], stereo); // channels averaged
         var floats = new byte[4];
         BitConverter.GetBytes(0.75f).CopyTo(floats, 0);
-        Assert.Equal([0.75f], WavReader.Read(Wav(3, 1, 44100, 32, floats))!.Value.Samples);
-        Assert.Null(WavReader.Read("not a wav file at all, but long enough to be looked at......"u8));
+        Assert.Equal([0.75f], BeatWav.Read(Wav(3, 1, 44100, 32, floats))!.Value.Samples);
+        Assert.Null(BeatWav.Read("not a wav file at all, but long enough to be looked at......"u8));
     }
 
     [Fact]
@@ -154,9 +154,9 @@ public sealed class BeatScanTests : IDisposable
     public void ResamplingKeepsTheLengthInSeconds()
     {
         var one = new float[44100];
-        Assert.Equal(22050, WavReader.Resample(one, 44100, 22050).Length);
-        Assert.Same(one, WavReader.Resample(one, 44100, 44100));
+        Assert.Equal(22050, BeatWav.Resample(one, 44100, 22050).Length);
+        Assert.Same(one, BeatWav.Resample(one, 44100, 44100));
         var ramp = Enumerable.Range(0, 100).Select(i => (float)i).ToArray();
-        Assert.Equal(10f, WavReader.Resample(ramp, 100, 50)[5], 3);
+        Assert.Equal(10f, BeatWav.Resample(ramp, 100, 50)[5], 3);
     }
 }

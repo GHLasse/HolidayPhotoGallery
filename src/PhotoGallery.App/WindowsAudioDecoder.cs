@@ -29,7 +29,7 @@ public sealed class WindowsAudioDecoder : IAudioDecoder
             }
             await prepared.TranscodeAsync().AsTask(cancel);
             var bytes = await File.ReadAllBytesAsync(temp, cancel);
-            return WavReader.Read(bytes) is { } wav ? WavReader.Resample(wav.Samples, wav.SampleRate, BeatSampleRate) : null;
+            return BeatWav.Read(bytes) is { } wav ? BeatWav.Resample(wav.Samples, wav.SampleRate, BeatSampleRate) : null;
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or IOException or UnauthorizedAccessException
                                        or ArgumentException or InvalidOperationException or NotSupportedException)
