@@ -81,7 +81,11 @@ public sealed class SlideImages(CanvasDevice device, int maxWidth, int maxHeight
         };
         using var software = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, transform,
                                                                   ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);
-        var bitmap = CanvasBitmap.CreateFromSoftwareBitmap(device, software, 96);
+        // Always 96 dpi: Win2D draws in device-independent pixels, so a photo stored at 72 or 300 dpi would come out cut off and zoomed.
+        var pixels = new byte[software.PixelWidth * software.PixelHeight * 4];
+        software.CopyToBuffer(System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.AsBuffer(pixels));
+        var bitmap = CanvasBitmap.CreateFromBytes(device, pixels, software.PixelWidth, software.PixelHeight,
+                                                  Windows.Graphics.DirectX.DirectXPixelFormat.B8G8R8A8UIntNormalized, 96);
         return new SlideImage(bitmap, UprightMatrix(orientation), turned ? software.PixelHeight : software.PixelWidth, turned ? software.PixelWidth : software.PixelHeight);
     }
 
