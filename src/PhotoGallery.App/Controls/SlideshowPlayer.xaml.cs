@@ -671,8 +671,16 @@ public sealed partial class SlideshowPlayer : UserControl
         Ended?.Invoke(last);
     }
 
+    /// <summary>Shows the "why this song" note (null or empty hides it).</summary>
+    public void ShowWhy(string? text)
+    {
+        WhyText.Text = text ?? "";
+        WhyPanel.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     private void StopEverything()
     {
+        WhyPanel.Visibility = Visibility.Collapsed;
         ClearNames();
         _endCardUp = false;
         _endScript = null;

@@ -130,4 +130,35 @@ public sealed class MoodTests
         Assert.Equal("folder:own-calm", merged[1].Id);
         Assert.Equal(3, merged.Count);
     }
+
+    [Fact]
+    public void WhyReportListsPhotoMoodsChosenSongPartsAndNextBest()
+    {
+        string[] ids = ["calm", "party", "sad"];
+        var photos = MoodProfile.FromSimilarities([0.9f, 0.1f, 0.1f]);
+        (MusicTrack, MoodProfile)[] songs =
+        [
+            (Track("party.mp3", rating: 5), MoodProfile.FromSimilarities([0.1f, 0.9f, 0.1f])),
+            (Track("calm.mp3", rating: 4), MoodProfile.FromSimilarities([0.9f, 0.1f, 0.1f])),
+        ];
+        var scored = MoodChooser.RankScored(photos, songs, ids, null, 180, new HashSet<string> { "party.mp3" }, 1, 10);
+        Assert.Equal(MoodChooser.Rank(photos, songs, ids, null, 180, new HashSet<string> { "party.mp3" }, 1, 10).Select(r => r.Track.Path), scored.Select(r => r.Track.Path));
+        Assert.Equal(0.8, scored[0].Parts.Rating, 3);
+        Assert.Equal(0, scored.Single(r => r.Track.Path == "party.mp3").Parts.Fresh);
+        var entries = scored.Select(r => new WhyEntry(r.Track.Title, true, r.Fit, r.Parts, r.Mood)).ToList();
+        var report = WhyReport.Build(photos, ids, entries)!;
+        Assert.Equal("calm", report.Photos[0].Mood);
+        Assert.Equal("calm.mp3", report.Chosen.Title);
+        Assert.Equal("calm", report.ChosenMoods[0].Mood);
+        Assert.Equal(["party.mp3"], report.Next.Select(n => n.Title));
+        Assert.Null(WhyReport.Build(photos, ids, []));
+    }
+
+    [Fact]
+    public void WhyReportLeavesOutTinySharesAndShowsAtMostFourMoods()
+    {
+        string[] ids = ["a", "b", "c", "d", "e", "f"];
+        var top = WhyReport.Top(new MoodProfile([0.5f, 0.02f, 0.1f, 0.1f, 0.1f, 0.18f]), ids);
+        Assert.Equal(["a", "f", "c", "d"], top.Select(t => t.Mood));
+    }
 }

@@ -16,13 +16,18 @@ public static class MoodChooser
     /// </summary>
     public static IReadOnlyList<(MusicTrack Track, float Fit)> Rank(MoodProfile photos, IEnumerable<(MusicTrack Track, MoodProfile Mood)> songs,
         IReadOnlyList<string> moodIds, int? tripYear, double showSeconds, ISet<string>? lately, int seed, int count)
+        => RankScored(photos, songs, moodIds, tripYear, showSeconds, lately, seed, count).Select(r => (r.Track, r.Fit)).ToList();
+
+    /// <summary>The same ranking as <see cref="Rank"/>, with each song's mood profile and the parts of its score (for "why this song").</summary>
+    public static IReadOnlyList<ScoredSong> RankScored(MoodProfile photos, IEnumerable<(MusicTrack Track, MoodProfile Mood)> songs,
+        IReadOnlyList<string> moodIds, int? tripYear, double showSeconds, ISet<string>? lately, int seed, int count)
     {
         var sad = moodIds.ToList().IndexOf("sad");
         var nostalgic = moodIds.ToList().IndexOf("nostalgic");
         var photosSad = (sad >= 0 && sad < photos.Shares.Count ? photos.Shares[sad] : 0) +
                         (nostalgic >= 0 && nostalgic < photos.Shares.Count ? photos.Shares[nostalgic] : 0);
         var random = new Random(seed);
-        var ranked = new List<(MusicTrack Track, float Fit, double Score)>();
+        var ranked = new List<(ScoredSong Song, double Score)>();
         foreach (var (track, mood) in songs)
         {
             if (mood.Shares.Count == 0)
@@ -35,9 +40,9 @@ public static class MoodChooser
             var fresh = lately is not null && lately.Contains(track.Path) ? 0 : 1;
             var length = showSeconds > 0 && track.Seconds > 0 ? Math.Max(0, 1 - Math.Abs(track.Seconds - showSeconds) / Math.Max(showSeconds, track.Seconds)) : 0.5;
             var score = 0.55 * fit + 0.15 * rating + 0.10 * year + 0.10 * fresh + 0.10 * length + random.NextDouble() * 0.02; // a little chance among equals
-            ranked.Add((track, fit, score));
+            ranked.Add((new ScoredSong(track, fit, new ScoreParts(fit, rating, year, fresh, length), mood), score));
         }
-        return ranked.OrderByDescending(r => r.Score).Take(count).Select(r => (r.Track, r.Fit)).ToList();
+        return ranked.OrderByDescending(r => r.Score).Take(count).Select(r => r.Song).ToList();
     }
 
     /// <summary>
@@ -68,3 +73,9 @@ public static class MoodChooser
     public static IReadOnlyList<Song> Merge(IReadOnlyList<(Song Song, float Fit)> own, IReadOnlyList<(Song Song, float Fit)> builtIn, int count)
         => own.Concat(builtIn).OrderByDescending(s => s.Fit).Take(count).Select(s => s.Song).ToList();
 }
+
+/// <summary>The five parts of an own song's score, each 0 to 1 (weights 55 / 15 / 10 / 10 / 10 %).</summary>
+public sealed record ScoreParts(double Mood, double Rating, double Year, double Fresh, double Length);
+
+/// <summary>An own song with its mood fit, score parts and mood profile.</summary>
+public sealed record ScoredSong(MusicTrack Track, float Fit, ScoreParts Parts, MoodProfile Mood);
