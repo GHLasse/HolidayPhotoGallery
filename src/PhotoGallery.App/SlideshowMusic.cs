@@ -127,13 +127,38 @@ public sealed class SlideshowMusic : IDisposable, IBeatClock
             _player.Play();
     }
 
-    /// <summary>Fades out and disposes itself when quiet.</summary>
-    public void Release()
+    /// <summary>
+    /// Fades out and disposes itself when quiet. With <paramref name="atPhraseEnd"/> (the show ran out of photos before the
+    /// song did) the song plays on to the end of its phrase and fades out over that stretch, so it never stops in mid-bar;
+    /// a second call, or a song without beats, fades out at once.
+    /// </summary>
+    public void Release(bool atPhraseEnd = false)
     {
+        if (_disposed)
+            return;
+        if (atPhraseEnd && !_releasing && _animate && Grid is { } grid && Position is { } now && Current is { } song)
+        {
+            var at = now.TotalSeconds;
+            var left = song.DurationSec - at;
+            if (left > PhraseFadeMin + 1 && grid.PhraseEnd(at, PhraseFadeMin, PhraseFadeMax) is { } end && end > at + 1 && end < song.DurationSec - 0.5)
+            {
+                _phraseEnd = end;
+                _phraseFrom = at;
+                _phraseVolume = _current;
+                _releasing = true;
+                return;
+            }
+        }
+        _phraseEnd = null;
         _releasing = true;
         if (_current <= 0.001 || !_animate)
             Dispose();
     }
+
+    /// <summary>An early fade-out lasts at least this long and ends on a phrase end at most this many seconds away.</summary>
+    private const double PhraseFadeMin = 2.5, PhraseFadeMax = 14;
+    private double? _phraseEnd;
+    private double _phraseFrom, _phraseVolume;
 
     private void PlayNext()
     {
@@ -159,6 +184,19 @@ public sealed class SlideshowMusic : IDisposable, IBeatClock
     {
         if (_disposed)
             return;
+        if (_releasing && _phraseEnd is { } end)
+        {
+            if (Position is not { } at || at.TotalSeconds >= end - 0.02)
+            {
+                _current = 0;
+                _player.Volume = 0;
+                Dispose();
+                return;
+            }
+            _current = _muted ? 0 : _phraseVolume * Math.Clamp((end - at.TotalSeconds) / Math.Max(end - _phraseFrom, 0.1), 0, 1);
+            _player.Volume = _current;
+            return;
+        }
         var target = _releasing || _muted || _paused ? 0 : _ducked ? _volume * DuckShare : _volume;
         if (_paused && !_releasing)
             target = _current; // a paused show keeps the volume it had

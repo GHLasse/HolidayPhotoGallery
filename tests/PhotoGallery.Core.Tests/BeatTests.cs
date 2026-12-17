@@ -20,6 +20,23 @@ public sealed class BeatTests
     private static IReadOnlyList<Slide> Slides(int n) => Enumerable.Range(0, n).Select(i => new Slide($"{i}.jpg", false)).ToList();
 
     [Fact]
+    public void PhraseEndIsTheNextFourBarEndAfterTheMinimum()
+    {
+        var grid = Steady(); // bars every 2 s, phrases of 4 bars = 8 s
+        Assert.Equal(8.0, grid.PhraseEnd(1.0, 2.5, 14));
+        Assert.Equal(16.0, grid.PhraseEnd(6.0, 2.5, 14));
+        Assert.Equal(8.0, grid.PhraseEnd(5.4, 2.5, 14)); // 5.4 + 2.5 = 7.9: still before 8
+    }
+
+    [Fact]
+    public void PhraseEndFallsBackToABarEndThenTheBeat()
+    {
+        var grid = Steady();
+        Assert.Equal(10.0, grid.PhraseEnd(7.0, 2.5, 4.0)); // no phrase end within 4 s, a bar end is
+        Assert.Null(new BeatGrid([0, 1, 2], [0]).PhraseEnd(1, 2.5, 14)); // not usable
+    }
+
+    [Fact]
     public void SnapPrefersBarStartsThenMiddleOfBarThenAnyBeat()
     {
         var grid = Steady(); // beats every 0.5 s, bars of 2 s

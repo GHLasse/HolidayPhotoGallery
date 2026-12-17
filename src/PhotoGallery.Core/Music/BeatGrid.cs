@@ -116,6 +116,33 @@ public sealed class BeatGrid
         }
     }
 
+    /// <summary>A musical phrase is this many bars (the usual 4).</summary>
+    public const int PhraseBars = 4;
+
+    /// <summary>
+    /// Where a song that has to stop early should be silent: the end of the phrase (a whole number of
+    /// <see cref="PhraseBars"/> bars from the first bar start) that ends at least <paramref name="minAfter"/> seconds after
+    /// <paramref name="now"/> and, if there is none within <paramref name="maxAfter"/> seconds, the end of a bar, else the
+    /// end of a beat, else <c>now + minAfter</c>. Null when the grid has no bars.
+    /// </summary>
+    public double? PhraseEnd(double now, double minAfter, double maxAfter)
+    {
+        if (!IsUsable || Downbeats.Count == 0)
+            return null;
+        var from = now + minAfter;
+        var limit = now + maxAfter;
+        for (var i = LowerBound(Downbeats, from); i < Downbeats.Count && Downbeats[i] <= limit; i++)
+        {
+            if (i % PhraseBars == 0)
+                return Downbeats[i];
+        }
+        var bar = LowerBound(Downbeats, from);
+        if (bar < Downbeats.Count && Downbeats[bar] <= limit)
+            return Downbeats[bar];
+        var beat = LowerBound(Beats, from);
+        return beat < Beats.Count && Beats[beat] <= limit ? Beats[beat] : from;
+    }
+
     private static int LowerBound(IReadOnlyList<double> sorted, double value)
     {
         var lo = 0;
