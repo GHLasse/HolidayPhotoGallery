@@ -79,6 +79,7 @@ public sealed partial class MainWindow
         SlideshowLayer.ShowNames = ViewModel.SlideshowNames;
         SlideshowLayer.TripPath = (a, b) => ViewModel.TripPathAsync(a.Taken, b.Taken);
         SlideshowLayer.Play(slides, ViewModel.SlideshowPhotoTime, s_animations, startAt, ViewModel.SlideshowLightTable, music, card, ViewModel.SlideshowMoves, chronological, fit is { HasMusic: true } ? fit.SongSeconds : null, departure);
+        SlideshowLayer.ShowWhy(ViewModel.WhySongText(plan));
         if (ViewModel.SlideshowLightTable && s_animations)
         {
             _ = LoadPersonLinksAsync(slides);

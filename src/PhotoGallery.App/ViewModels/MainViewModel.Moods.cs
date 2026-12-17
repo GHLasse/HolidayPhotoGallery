@@ -148,8 +148,9 @@ public sealed partial class MainViewModel
         var years = slides.Select(s => s.Taken?.Year).Where(y => y is not null).Select(y => y!.Value).OrderBy(y => y).ToList();
         var seconds = slides.Count * SlideshowPhotoTime.TotalSeconds;
         var moodIds = moods.Moods.Select(m => m.Id).ToList();
-        var ranked = MoodChooser.Rank(photos, songs, moodIds, years.Count > 0 ? years[years.Count / 2] : null,
-                                      seconds, _recentSongs, seed, OwnMusic.Candidates);
+        var scored = MoodChooser.RankScored(photos, songs, moodIds, years.Count > 0 ? years[years.Count / 2] : null,
+                                            seconds, _recentSongs, seed, OwnMusic.Candidates);
+        var ranked = scored.Select(r => (r.Track, r.Fit)).ToList();
         // The built-in songs compete on mood too (their vectors ship with the app), so a calm trip may get a built-in song
         // when it suits better than anything in the music folder.
         var built = withBuiltIn
@@ -163,6 +164,14 @@ public sealed partial class MainViewModel
         foreach (var (track, _) in ranked.Take(3))
             _recentSongs.Add(track.Path);
         var merged = MoodChooser.Merge(ownFits, built, OwnMusic.Candidates);
+        if (SlideshowWhySong)
+        {
+            // The same order as Merge: best fit first, own songs ahead of built-in ones among equals.
+            var entries = scored.Select(r => new WhyEntry(OwnMusic.ToSong(r.Track).Title, true, r.Fit, r.Parts, r.Mood))
+                .Concat(built.Select(b => new WhyEntry(b.Song.Title, false, b.Fit, null, moods.ProfileOf(moods.BuiltInSongs[b.Song.Id]))))
+                .OrderByDescending(e => e.Fit).ToList();
+            _why = WhyReport.Build(photos, moodIds, entries);
+        }
         var reason = MusicReason.OwnMusic; // "chosen by mood": built-in and own songs mixed
         return new MusicPlan(merged, reason);
     }

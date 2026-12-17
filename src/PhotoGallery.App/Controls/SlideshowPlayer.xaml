@@ -73,6 +73,12 @@
             </StackPanel>
         </Border>
 
+        <!-- "Why this song" (Settings › Slideshow, off by default): a small note at the top left. -->
+        <Border x:Name="WhyPanel" Canvas.ZIndex="6" Visibility="Collapsed" IsHitTestVisible="False" HorizontalAlignment="Left" VerticalAlignment="Top"
+                Margin="24" Padding="12,8" CornerRadius="8" Background="#B3000000" MaxWidth="560">
+            <TextBlock x:Name="WhyText" FontSize="13" Foreground="#E6FFFFFF" TextWrapping="Wrap" IsTextSelectionEnabled="False" />
+        </Border>
+
         <!-- The end card: when the show has run through, it waits here instead of closing (Lasse 2026-12-15): save it as a video, play it again or close. -->
         <Grid x:Name="EndCard" Canvas.ZIndex="11" Opacity="0" Visibility="Collapsed" Background="#99000000">
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="28">

@@ -118,6 +118,9 @@ public sealed class LibrarySettings
 
     public string? HomeName { get; set; }
 
+    /// <summary>A slideshow shows why its song was chosen (mood shares, score parts, next best songs). Off by default (Settings › Slideshow).</summary>
+    public bool SlideshowWhySong { get; set; }
+
     /// <summary>Slideshows play music (built-in songs chosen from the photos' places and tags).</summary>
     public bool SlideshowMusic { get; set; } = true;
 

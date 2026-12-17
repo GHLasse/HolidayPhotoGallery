@@ -173,8 +173,15 @@ public sealed partial class MainViewModel
     public IReadOnlyList<Song> PlayableSongs =>
         MusicSource.Tracks.Where(t => !t.Pending && MusicSource.PathOf(t) is not null).ToList();
 
-    public void SaveSlideshowMusic(bool on, int volume, string? trackId, bool endWithMusic, int ownMusic)
+    public bool SlideshowWhySong => _settings.SlideshowWhySong;
+
+    public void SaveSlideshowMusic(bool on, int volume, string? trackId, bool endWithMusic, int ownMusic, bool whySong = false)
     {
+        if (whySong != _settings.SlideshowWhySong)
+        {
+            _settings.SlideshowWhySong = whySong;
+            _settings.Save(SettingsPath);
+        }
         if (ownMusic == _settings.SlideshowOwnMusic && on == _settings.SlideshowMusic && volume == _settings.SlideshowMusicVolume && trackId == _settings.SlideshowMusicTrack &&
             endWithMusic == _settings.SlideshowEndWithMusic)
             return;
@@ -217,6 +224,7 @@ public sealed partial class MainViewModel
     /// <summary>The music for a show of these slides: the song picked in Settings, else chosen from the photos' places and tags.</summary>
     public MusicPlan MusicFor(IReadOnlyList<Slide> slides)
     {
+        _why = null;
         if (!SlideshowMusic)
             return MusicPlan.None;
         bool Available(Song t) => MusicSource.PathOf(t) is not null;
