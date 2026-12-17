@@ -51,6 +51,12 @@ public sealed class MusicIndex : IDisposable
                 beats TEXT NOT NULL,
                 downbeats TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS music_moods (
+                path TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                file_size INTEGER NOT NULL,
+                file_mtime INTEGER NOT NULL,
+                embedding BLOB NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS music_flags (name TEXT NOT NULL UNIQUE);
             PRAGMA user_version = {SchemaVersion};
             """);
@@ -104,7 +110,7 @@ public sealed class MusicIndex : IDisposable
     }
 
     /// <summary>Forgets everything; the next scan reads every file again.</summary>
-    public void Clear() => Execute("DELETE FROM music_tracks; DELETE FROM music_beats;");
+    public void Clear() => Execute("DELETE FROM music_tracks; DELETE FROM music_beats; DELETE FROM music_moods;");
 
     /// <summary>
     /// Remembers where a song's beats lie (an empty grid when none were found, so it isn't tried again) and its tempo.
@@ -186,6 +192,64 @@ public sealed class MusicIndex : IDisposable
             transaction.Commit();
             return fresh;
         }
+    }
+
+    /// <summary>Remembers a song's mood fingerprint (an empty one when it could not be read, so it isn't tried again until the file changes).</summary>
+    public void SaveMood(MusicTrack track, float[] embedding)
+    {
+        var bytes = new byte[embedding.Length * 4];
+        Buffer.BlockCopy(embedding, 0, bytes, 0, bytes.Length);
+        lock (_lock)
+        {
+            using var command = _connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO music_moods (path, file_size, file_mtime, embedding) VALUES ($path, $size, $mtime, $embedding)
+                ON CONFLICT(path) DO UPDATE SET file_size = $size, file_mtime = $mtime, embedding = $embedding;
+                """;
+            command.Parameters.AddWithValue("$path", track.Path);
+            command.Parameters.AddWithValue("$size", track.FileSize);
+            command.Parameters.AddWithValue("$mtime", track.FileModifiedTicks);
+            command.Parameters.AddWithValue("$embedding", bytes);
+            command.ExecuteNonQuery();
+        }
+    }
+
+    /// <summary>The fingerprints of all songs whose file is unchanged since (empty ones left out), by path.</summary>
+    public Dictionary<string, float[]> GetMoods()
+    {
+        var found = new Dictionary<string, float[]>(StringComparer.OrdinalIgnoreCase);
+        lock (_lock)
+        {
+            using var command = _connection.CreateCommand();
+            command.CommandText = """
+                SELECT m.path, m.embedding FROM music_moods m JOIN music_tracks t ON t.path = m.path
+                WHERE m.file_size = t.file_size AND m.file_mtime = t.file_mtime AND length(m.embedding) > 0;
+                """;
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                var bytes = (byte[])reader[1];
+                var vector = new float[bytes.Length / 4];
+                Buffer.BlockCopy(bytes, 0, vector, 0, vector.Length * 4);
+                found[reader.GetString(0)] = vector;
+            }
+        }
+        return found;
+    }
+
+    /// <summary>The playable songs whose mood hasn't been looked at (or whose file changed since).</summary>
+    public IReadOnlyList<MusicTrack> GetWithoutMood()
+    {
+        var done = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        lock (_lock)
+        {
+            using var command = _connection.CreateCommand();
+            command.CommandText = "SELECT t.path FROM music_tracks t JOIN music_moods m ON m.path = t.path AND m.file_size = t.file_size AND m.file_mtime = t.file_mtime;";
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+                done.Add(reader.GetString(0));
+        }
+        return GetUsable().Where(t => !done.Contains(t.Path)).ToList();
     }
 
     /// <summary>The playable songs whose beats haven't been looked for (or whose file changed since).</summary>
