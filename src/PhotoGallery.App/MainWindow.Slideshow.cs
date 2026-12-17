@@ -61,11 +61,14 @@ public sealed partial class MainWindow
             EnterFullScreen(); // the app's own full screen: no line at the top (Lasse 2026-12-16)
         Native.KeepScreenOn.Set(true);
         var plan = ViewModel.MusicFor(slides);
-        // The opening card: for an album, a folder or the photos listed (not for a Discover shelf).
+        // The opening card: for an album, a folder, the photos listed or a Discover shelf (its name, else the photos' tags).
         var wantsCard = ViewModel.SlideshowTitleCard && (titleCard || titleName is not null || titleCover is not null);
         // The show ends with the song: songs are taken until they last as long as the photos want (not endless shows, not from the middle).
+        // A trip show may start with the flight from home to its first photo (Settings › Slideshow).
+        var departure = ViewModel.SlideshowFromHome && ViewModel.SlideshowLightTable && s_animations
+            ? Departure.Plan(ViewModel.SlideshowHome(), slides, startAt, chronological) : null;
         var fit = fitToMusic && startAt == 0 && ViewModel.SlideshowEndWithMusic && plan.Tracks.Count > 0
-            ? MusicFit.Fit(slides, plan, plan.Reason == MusicReason.Picked, wantsCard && !slides[0].IsVideo)
+            ? MusicFit.Fit(slides, plan, plan.Reason == MusicReason.Picked, wantsCard && !slides[0].IsVideo, Departure.Seconds(departure))
             : null;
         if (fit is { HasMusic: true })
             plan = new MusicPlan(fit.Songs, plan.Reason);
@@ -75,7 +78,7 @@ public sealed partial class MainWindow
         var card = wantsCard ? TitleCards.Build(slides, titleName, titleCover, plan.Tracks.Count > 0 ? plan.Tracks[0] : null) : null;
         SlideshowLayer.ShowNames = ViewModel.SlideshowNames;
         SlideshowLayer.TripPath = (a, b) => ViewModel.TripPathAsync(a.Taken, b.Taken);
-        SlideshowLayer.Play(slides, ViewModel.SlideshowPhotoTime, s_animations, startAt, ViewModel.SlideshowLightTable, music, card, ViewModel.SlideshowMoves, chronological, fit is { HasMusic: true } ? fit.SongSeconds : null);
+        SlideshowLayer.Play(slides, ViewModel.SlideshowPhotoTime, s_animations, startAt, ViewModel.SlideshowLightTable, music, card, ViewModel.SlideshowMoves, chronological, fit is { HasMusic: true } ? fit.SongSeconds : null, departure);
         if (ViewModel.SlideshowLightTable && s_animations)
         {
             _ = LoadPersonLinksAsync(slides);

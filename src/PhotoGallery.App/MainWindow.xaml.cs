@@ -2265,6 +2265,79 @@ public sealed partial class MainWindow : Window
         animationOptions.Children.Add(titleCardBox);
         slideLightTable.Toggled += (_, _) => animationOptions.Opacity = slideLightTable.IsOn ? 1 : 0.5;
         animationOptions.Opacity = slideLightTable.IsOn ? 1 : 0.5;
+        // A trip show may start with the globe at home and a flight to the first photo (Lasse 2026-12-17). Home comes from the photos
+        // (the area with pictures in most months); a place typed here wins.
+        var fromHome = new ToggleSwitch { Header = Tr("Start trips from home"), OnContent = Tr("On"), OffContent = Tr("Off"), IsOn = ViewModel.SlideshowFromHome };
+        var typedHome = ViewModel.TypedHome;
+        var homeNow = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var homeBox = new TextBox { PlaceholderText = Tr("Type a place, for example Hamburg"), MinWidth = 280 };
+        var homeFind = new Button { Content = Tr("Find") };
+        var homeAuto = new Button { Content = Tr("Use the place from my photos") };
+        var homeFound = (SlidePlace?)null;
+        var homeFoundKnown = false;
+        void ShowHome()
+        {
+            homeAuto.Visibility = typedHome is null ? Visibility.Collapsed : Visibility.Visible;
+            static string Name(SlidePlace p) => p.Name ?? $"{p.Latitude:0.0}, {p.Longitude:0.0}";
+            if (typedHome is not null)
+                homeNow.Text = Tr("Home: {0}", Name(typedHome));
+            else if (!homeFoundKnown)
+                homeNow.Text = Tr("Looking for home in your photos…");
+            else if (homeFound is not null)
+                homeNow.Text = Tr("Home: {0} (found from your photos)", Name(homeFound));
+            else
+                homeNow.Text = Tr("No home found yet. It needs photos with positions from several months; type a place instead.");
+        }
+        ShowHome();
+        _ = Task.Run(() => ViewModel.FoundHome()).ContinueWith(t =>
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                homeFound = t.IsCompletedSuccessfully ? t.Result : null;
+                homeFoundKnown = true;
+                ShowHome();
+            });
+        });
+        homeFind.Click += async (_, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(homeBox.Text))
+                return;
+            homeFind.IsEnabled = false;
+            var hit = await ViewModel.FindPlaceAsync(homeBox.Text);
+            homeFind.IsEnabled = true;
+            if (hit is null)
+            {
+                homeNow.Text = Tr("That place was not found (or there is no internet connection).");
+                return;
+            }
+            typedHome = hit;
+            homeBox.Text = "";
+            ShowHome();
+        };
+        homeAuto.Click += (_, _) =>
+        {
+            typedHome = null;
+            ShowHome();
+        };
+        var fromHomePanel = new StackPanel
+        {
+            Spacing = 8,
+            Children =
+            {
+                fromHome,
+                homeNow,
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { homeBox, homeFind } },
+                homeAuto,
+                new TextBlock
+                {
+                    Text = Tr("A show of a trip then starts with the globe at home: the plane flies to the first photo’s place. Only when that is 500 km or more from home, and only for shows that start at their first photo in time order. A place typed here replaces the one found from your photos."),
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
+                },
+            },
+        };
+        slideLightTable.Toggled += (_, _) => fromHomePanel.Opacity = slideLightTable.IsOn ? 1 : 0.5;
+        fromHomePanel.Opacity = slideLightTable.IsOn ? 1 : 0.5;
         // Slideshow music: on or off, how loud, and one song or chosen from the photos.
         var slideMusic = new ToggleSwitch { Header = Tr("Music"), OnContent = Tr("On"), OffContent = Tr("Off"), IsOn = ViewModel.SlideshowMusic };
         var endWithMusic = new ToggleSwitch { Header = Tr("Show ends with the song"), OnContent = Tr("On"), OffContent = Tr("Off"), IsOn = ViewModel.SlideshowEndWithMusic };
@@ -2315,6 +2388,7 @@ public sealed partial class MainWindow : Window
                     TextWrapping = TextWrapping.Wrap,
                     Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
                 },
+                fromHomePanel,
                 new TextBlock { Text = Tr("People"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], Margin = new Thickness(0, 8, 0, 0) },
                 slideNames,
                 new TextBlock
@@ -2732,6 +2806,7 @@ public sealed partial class MainWindow : Window
         ViewModel.SaveAutoAdvance(autoAdvance.IsOn);
         ViewModel.SaveSlideshow(MainViewModel.SlideshowSecondChoices[Math.Max(0, slideSeconds.SelectedIndex)], Math.Max(0, slideRating.SelectedIndex), slideLightTable.IsOn,
             moveBoxes.Where(m => m.Value.IsChecked != true).Select(m => m.Key).ToList(), Math.Max(0, slideGap.SelectedIndex), titleCardBox.IsChecked == true, slideBetween.SelectedIndex == 1, slideNames.IsOn);
+        ViewModel.SaveSlideshowHome(fromHome.IsOn, typedHome);
         ViewModel.SaveSlideshowMusic(slideMusic.IsOn, (int)musicVolume.Value, musicSong.SelectedIndex > 0 && musicSong.SelectedIndex <= musicSongs.Count ? musicSongs[musicSong.SelectedIndex - 1].Id : null, endWithMusic.IsOn, Math.Max(0, ownMusic.SelectedIndex));
         ViewModel.SaveDiscoverMinRating(Math.Max(0, discoverRating.SelectedIndex) + 1);
         ViewModel.SaveDiscoverPlayCount(SlideSampler.CountChoices[Math.Max(0, discoverCount.SelectedIndex)]);

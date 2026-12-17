@@ -52,6 +52,20 @@ public sealed class HighlightsTests
     }
 
     [Fact]
+    public void HomePlaceIsNamedAfterTheTownAroundIt()
+    {
+        var photos = HomeLife();
+        photos.AddRange(Enumerable.Range(0, 40).Select(i => Photo(new DateTime(2024, 6, 1).AddHours(i), 5, Lisbon, "Lisbon", "Portugal")));
+        var home = Highlights.FindHomePlace(photos);
+        Assert.NotNull(home);
+        Assert.Equal("Hamburg", home!.Name);
+        Assert.True(Highlights.DistanceKm(home.Position, Hamburg) < 5);
+    }
+
+    [Fact]
+    public void NoPositionsNoHomePlace() => Assert.Null(Highlights.FindHomePlace([Photo(new DateTime(2024, 1, 1))]));
+
+    [Fact]
     public void AFormerHomeCountsAsHomeToo()
     {
         var photos = HomeLife();

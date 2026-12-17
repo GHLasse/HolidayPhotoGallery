@@ -34,10 +34,10 @@ public static class MusicFit
     public const int MaxSongs = 40;
 
     /// <summary>How long the show takes at the aimed time per photo: the title card, the photos, a guess for each video.</summary>
-    public static double TargetSeconds(IReadOnlyList<Slide> slides, bool titleCard)
+    public static double TargetSeconds(IReadOnlyList<Slide> slides, bool titleCard, double extraSeconds = 0)
     {
         var videos = slides.Count(s => s.IsVideo);
-        return (titleCard ? TitleSeconds : 0) + (slides.Count - videos) * AimPhoto + videos * Math.Min(VideoGuess, MaxVideo);
+        return extraSeconds + (titleCard ? TitleSeconds : 0) + (slides.Count - videos) * AimPhoto + videos * Math.Min(VideoGuess, MaxVideo);
     }
 
     /// <summary>
@@ -45,9 +45,9 @@ public static class MusicFit
     /// first, then the plan's order. For the last song, the one of the same kind (role) that ends the show closest after the
     /// aimed time is taken, so there is no long tail. (Songs are added in the plan's order while they are not enough.) When the songs run out the plan starts over rather than leave the show silent.
     /// </summary>
-    public static FitPlan Fit(IReadOnlyList<Slide> slides, MusicPlan plan, bool firstFixed, bool titleCard)
+    public static FitPlan Fit(IReadOnlyList<Slide> slides, MusicPlan plan, bool firstFixed, bool titleCard, double extraSeconds = 0)
     {
-        var target = TargetSeconds(slides, titleCard);
+        var target = TargetSeconds(slides, titleCard, extraSeconds);
         var songs = plan.Tracks.Where(t => t.DurationSec > 1).ToList();
         if (songs.Count == 0 || slides.Count == 0)
             return new FitPlan([], 0, target);
