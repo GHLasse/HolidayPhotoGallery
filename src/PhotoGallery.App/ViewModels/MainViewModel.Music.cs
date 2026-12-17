@@ -95,6 +95,7 @@ public sealed partial class MainViewModel
             _scanningMusic = false;
         }
         _ = FindBeatsAsync(); // the beats of new songs, once the beat finder is installed
+        _ = FindMoodsAsync(); // and their moods, once the mood model is installed
     }
 
     private bool MusicIndexHasFiles() => File.Exists(MusicIndexPath) && MusicIndex.GetCounts().Total > 0;
