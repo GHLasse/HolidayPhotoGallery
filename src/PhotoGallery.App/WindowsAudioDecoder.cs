@@ -31,7 +31,7 @@ public sealed class WindowsAudioDecoder : IAudioDecoder
                     var target = await folder.CreateFileAsync(Path.GetFileName(temp), CreationCollisionOption.ReplaceExisting);
                     var profile = MediaEncodingProfile.CreateWav(AudioEncodingQuality.Medium);
                     if (attempt == 1)
-                        profile.Audio = AudioEncodingProperties.CreatePcm(sampleRate, 1, 16);
+                        profile.Audio = AudioEncodingProperties.CreatePcm((uint)sampleRate, 1, 16);
                     else if (attempt == 2)
                         profile.Audio = AudioEncodingProperties.CreatePcm(44100, 2, 16);
                     var prepared = await new MediaTranscoder().PrepareFileTranscodeAsync(source, target, profile);
