@@ -160,14 +160,19 @@ public static class NameLabelLayout
     public const double FirstStart = 0.4, Step = 0.6;
     public const double RingTime = 0.7, NameTime = 0.35, NameDelay = 0.35, FadeOutTime = 0.4, FadeOutBefore = 0.2, ShortFade = 0.3;
     public const double FontSize = 0.03, Gap = 0.012, Margin = 0.02, SlideDistance = 0.012;
+    private static readonly NameSide[] WideSides = [NameSide.Right, NameSide.Left, NameSide.Below, NameSide.Above];
+
+    /// <summary>On an upright screen there is little room beside a face, so the name goes below the ring, else above, then beside it.</summary>
+    private static readonly NameSide[] UprightSides = [NameSide.Below, NameSide.Above, NameSide.Right, NameSide.Left];
+
     private const double CharWidth = 0.56; // of the text size: a good guess for a semibold sans, only used to keep names apart
 
     /// <summary>
     /// Places the names of <paramref name="faces"/> on a photo: right of the ring if there is room, else left, below or above;
-    /// a name that finds no free place isn't shown. <paramref name="beatGap"/> is the time between beats of the song, if known.
+    /// a name that finds no free place isn't shown. With <paramref name="upright"/> (a screen taller than wide) it is below the ring, else above, then beside it. <paramref name="beatGap"/> is the time between beats of the song, if known.
     /// </summary>
     public static IReadOnlyList<NameLabel> Layout(IReadOnlyList<SlideFace> faces, double photoAspect, double screenAspect, double holdSeconds, double? beatGap = null,
-                                                  double firstStart = FirstStart)
+                                                  double firstStart = FirstStart, bool upright = false)
     {
         var rings = faces.Select(f => (Face: f, Ring: NameIntros.RingOf(f, photoAspect, screenAspect))).OrderBy(r => r.Ring.X).ToList();
         var taken = rings.Select(r => (r.Ring.X - r.Ring.Radius, r.Ring.Y - r.Ring.Radius, r.Ring.X + r.Ring.Radius, r.Ring.Y + r.Ring.Radius)).ToList();
@@ -180,7 +185,7 @@ public static class NameLabelLayout
             var (face, (cx, cy, r)) = rings[i];
             var w = face.Name.Length * FontSize * CharWidth;
             var h = FontSize * 1.3;
-            foreach (var side in new[] { NameSide.Right, NameSide.Left, NameSide.Below, NameSide.Above })
+            foreach (var side in upright ? UprightSides : WideSides)
             {
                 var (rect, ax, ay) = Place(side, cx, cy, r, w, h);
                 if (rect.L < Margin || rect.T < Margin || rect.R > screenAspect - Margin || rect.B > 1 - Margin)

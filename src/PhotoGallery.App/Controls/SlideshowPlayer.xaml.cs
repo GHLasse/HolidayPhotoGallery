@@ -113,15 +113,8 @@ public sealed partial class SlideshowPlayer : UserControl
         }
         if (_recordedCard is { } card)
             recorder.Title(card, script.TitleLength);
-        var length = script.Length;
-        var total = TimeSpan.Zero;
-        for (var i = 0; songs.Count > 0 && total < length && i < MusicFit.MaxSongs; i++)
-        {
-            var (song, path) = songs[i % songs.Count];
-            var songLength = TimeSpan.FromSeconds(song.DurationSec);
-            recorder.Song(song, path, songLength);
-            total += songLength;
-        }
+        foreach (var song in ShowRecorder.LaySongs(songs, script.Length, music.PlayOnce))
+            recorder.Song(song.Song, song.Path, song.Length);
         return recorder.Finish();
     }
 

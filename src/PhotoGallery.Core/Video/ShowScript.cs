@@ -18,7 +18,24 @@ public sealed record ShowStep(Slide Slide, ISlideTransition Transition, TimeSpan
 /// <param name="RestAt">Seconds from the start of the slide's move until the photo is at rest.</param>
 /// <param name="HoldAtRest">How long the photo stays once it is at rest.</param>
 /// <param name="PhotoAspect">The photo's width over height (the labels' positions are laid out for it and the screen at the time).</param>
-public sealed record StepNames(IReadOnlyList<NameLabel> Labels, double RestAt, double HoldAtRest, double PhotoAspect);
+public sealed record StepNames(IReadOnlyList<NameLabel> Labels, double RestAt, double HoldAtRest, double PhotoAspect)
+{
+    /// <summary>The same names laid out for a screen of <paramref name="screenAspect"/> (null when none fits there).</summary>
+    public StepNames? ForScreen(Slide slide, double screenAspect)
+    {
+        if (Labels.Count == 0)
+            return null;
+        var faces = new List<SlideFace>();
+        foreach (var label in Labels.OrderBy(l => l.Start))
+            if ((slide.Faces ?? []).FirstOrDefault(f => f.Name == label.Name) is { } face)
+                faces.Add(face);
+        var first = Labels.Min(l => l.Start);
+        var ordered = Labels.Select(l => l.Start).Order().ToList();
+        double? gap = ordered.Count > 1 ? ordered[1] - ordered[0] : null;
+        var labels = NameLabelLayout.Layout(faces, PhotoAspect, screenAspect, HoldAtRest, gap, first, upright: screenAspect < 1);
+        return labels.Count == 0 ? null : this with { Labels = labels };
+    }
+}
 
 /// <summary>A song of a show: it plays from <paramref name="Start"/> (counted from the start of the video) for its whole length.</summary>
 public sealed record ShowSong(Song Song, string Path, TimeSpan Start, TimeSpan Length);
@@ -40,6 +57,13 @@ public sealed record ShowScript(IReadOnlyList<ShowStep> Steps, TitleCard? Title,
     public bool HasMusic => Songs.Count > 0;
 
     /// <summary>The same show without the names on faces (the "Show names" check box of the save dialog off).</summary>
+    /// <summary>
+    /// The names laid out again for a video of another shape than the live screen (the upright mobile version): the same people
+    /// at the same times, but placed for <paramref name="screenAspect"/> (width over height); upright, names go above and below the face.
+    /// A person who finds no free place on the new screen is left out.
+    /// </summary>
+    public ShowScript NamesForScreen(double screenAspect) => this with { Steps = Steps.Select(s => s.Names is { } n ? s with { Names = n.ForScreen(s.Slide, screenAspect) } : s).ToList() };
+
     public ShowScript WithoutNames() => this with { Steps = Steps.Select(s => s with { Names = null }).ToList() };
 }
 
@@ -80,6 +104,24 @@ public sealed class ShowRecorder
     {
         _title = card;
         _titleLength = length;
+    }
+
+    /// <summary>
+    /// The songs of a show laid one after another until they cover <paramref name="length"/>. A show that ends with its music
+    /// (<paramref name="once"/>) plays them once and the music simply ends; otherwise the list starts again when it runs out.
+    /// </summary>
+    public static IReadOnlyList<ShowSong> LaySongs(IReadOnlyList<(Song Song, string Path)> songs, TimeSpan length, bool once, int maxSongs = 40)
+    {
+        var result = new List<ShowSong>();
+        var total = TimeSpan.Zero;
+        for (var i = 0; songs.Count > 0 && total < length && i < maxSongs && (!once || i < songs.Count); i++)
+        {
+            var (song, path) = songs[i % songs.Count];
+            var songLength = TimeSpan.FromSeconds(song.DurationSec);
+            result.Add(new ShowSong(song, path, total, songLength));
+            total += songLength;
+        }
+        return result;
     }
 
     /// <summary>A song follows the ones before it.</summary>
