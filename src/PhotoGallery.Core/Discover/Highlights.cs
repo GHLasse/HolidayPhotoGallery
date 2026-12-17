@@ -233,6 +233,26 @@ public static class Highlights
             .ToList();
     }
 
+    /// <summary>
+    /// Home with a name for the Settings page and the flight from home: <see cref="FindHomes"/>' first area, called after
+    /// the town most of the photos around it carry (null name when none has one).
+    /// </summary>
+    public static Slideshow.SlidePlace? FindHomePlace(IReadOnlyList<IndexedPhoto> photos)
+    {
+        var homes = FindHomes(photos);
+        if (homes.Count == 0)
+            return null;
+        var home = homes[0];
+        var name = photos
+            .Where(p => p.Location is { IsValid: true } at && DistanceKm(home, at) <= HomeRadiusKm)
+            .Select(p => p.Place?.City ?? p.Place?.State)
+            .Where(n => !string.IsNullOrWhiteSpace(n))
+            .GroupBy(n => n!)
+            .OrderByDescending(g => g.Count())
+            .FirstOrDefault()?.Key;
+        return new Slideshow.SlidePlace(home.Latitude, home.Longitude, name);
+    }
+
     /// <summary>Great-circle distance in kilometres.</summary>
     public static double DistanceKm(GeoPosition a, GeoPosition b)
     {

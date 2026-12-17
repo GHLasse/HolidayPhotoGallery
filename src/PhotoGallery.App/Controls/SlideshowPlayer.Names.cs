@@ -79,7 +79,7 @@ public sealed partial class SlideshowPlayer
             if (!ShowNames || _session is null || version != _version)
                 return;
             var waited = 0;
-            while ((_finishTransition is not null || _titleLeft > TimeSpan.Zero || _loading) && waited < 200)
+            while ((_finishTransition is not null || _titleLeft > TimeSpan.Zero || _departing || _loading) && waited < 500)
             {
                 await Task.Delay(50);
                 waited++;

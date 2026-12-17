@@ -47,6 +47,7 @@ public sealed partial class SlideshowPlayer
     private void StartAmbient(bool ambient, bool animations, IReadOnlyList<Slide> slides, AmbientOptions options, bool chronological = true)
     {
         _options = options;
+        _departureId++; // a flight from home of the show before is over
         _planner = ambient ? new AmbientPlanner(LoadLand(), options: options) { Chronological = chronological } : null;
         _sceneCheck = null; // the one of the show before may not fit these photos
         _prev = null;
@@ -56,7 +57,7 @@ public sealed partial class SlideshowPlayer
         _stage.DeletePhotos(); // leftovers of a show that was cut short
         _ = _stage.StartAsync(); // loaded once, then parked (transparent) over the pictures for the whole show
         // The plane page is only started when the show has a journey in it (two neighbours far apart).
-        if (options.IsOn(AmbientOptions.Travel) && Enumerable.Range(1, slides.Count - 1).Any(i => AmbientPlanner.IsFar(slides[i - 1], slides[i])))
+        if (_departure is not null || (options.IsOn(AmbientOptions.Travel) && Enumerable.Range(1, slides.Count - 1).Any(i => AmbientPlanner.IsFar(slides[i - 1], slides[i]))))
         {
             _travelStage ??= new AmbientStage(TravelWeb, "travel", $"travel.html?mode=slide&lang={Uri.EscapeDataString(Language)}");
             _travelStage.DeletePhotos();
@@ -80,6 +81,7 @@ public sealed partial class SlideshowPlayer
 
     private void StopAmbient()
     {
+        _departureId++;
         _planner = null;
         _prev = null;
         foreach (var stage in new[] { _stage, _travelStage, _tripStage })
@@ -234,6 +236,89 @@ public sealed partial class SlideshowPlayer
         var finished = await stage.GoAsync(transition.Duration + TimeSpan.FromSeconds(3));
         App.Trace($"ambient move {transition.Key}: {(finished ? "settled" : "stopped or timed out")}");
         HandOver();
+    }
+
+    // ---- The flight from home at the start of a trip show (Settings › Slideshow "Start from home") ----
+
+    private TravelTransition? _departure;
+    private bool _departing;
+    private int _departureId;
+
+    /// <summary>
+    /// Flies from home to the first photo, which the app already shows: the globe fades in over it, the plane flies, and the
+    /// photo grows out of its pin. The show waits (no photo time passes) until it is over; a key skips it.
+    /// </summary>
+    private void StartDeparture()
+    {
+        var move = _departure;
+        _departure = null;
+        if (move is null || _session is null || _travelStage is not { } stage)
+            return;
+        _departing = true;
+        _ = RunDepartureAsync(move, stage, _departureId);
+    }
+
+    private async Task RunDepartureAsync(TravelTransition move, AmbientStage stage, int id)
+    {
+        var skipped = false;
+        var shownOn = false;
+        Action ours = () =>
+        {
+            skipped = true;
+            stage.Stop();
+            if (!shownOn)
+                _departing = false; // not on the screen yet: the show goes on at once
+        };
+        _finishTransition = ours;
+        try
+        {
+            for (var waited = 0; waited < 200 && _loading && id == _departureId; waited++)
+                await Task.Delay(50); // the first photo is drawn under the globe's page
+            await stage.InitAsync();
+            if (id != _departureId || skipped || _session is not { } session || !stage.IsReady)
+                return;
+            stage.BeginMove();
+            var url = await stage.PhotoUrlAsync(session.Current.Path, Math.Min(_maxSize, StagePhotoSize));
+            if (url is null || id != _departureId || skipped)
+                return;
+            var spec = JsonSerializer.Serialize(new
+            {
+                seconds = move.NaturalDuration.TotalSeconds,
+                from = new { lat = move.From.Latitude, lon = move.From.Longitude, name = move.From.Name ?? "" },
+                to = new { lat = move.To.Latitude, lon = move.To.Longitude, name = move.To.Name ?? "" },
+                theme = MainWindow.TravelTheme(),
+                photos = new object?[] { null, new { url } }, // no photo to leave: the flight starts at home
+            });
+            var ready = await stage.PrepareAsync(spec, TimeSpan.FromSeconds(6));
+            App.Trace($"departure from home: page {(ready ? "ready" : "not ready")}");
+            if (!ready || id != _departureId || skipped)
+            {
+                stage.Clear();
+                return;
+            }
+            await stage.ShowAsync();
+            shownOn = true;
+            if (id == _departureId && !skipped)
+            {
+                var finished = await stage.GoAsync(TimeSpan.FromSeconds(Departure.Seconds(move) + 3));
+                App.Trace($"departure from home: {(finished ? "settled" : "stopped or timed out")}");
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            App.Trace($"departure from home failed: {ex.Message}");
+        }
+        finally
+        {
+            if (id == _departureId)
+            {
+                _departing = false;
+                if (ReferenceEquals(_finishTransition, ours))
+                    _finishTransition = null;
+                if (shownOn)
+                    stage.Finish(); // the photo is under the page already (the same picture)
+            }
+        }
     }
 
     private async Task<string?> BuildSpecAsync(ISlideTransition transition, Slide from, SlideshowSession session, AmbientStage stage)

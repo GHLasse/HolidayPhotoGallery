@@ -63,6 +63,49 @@ public sealed class ReverseGeocoder : IDisposable
         }
     }
 
+    /// <summary>The place a typed name stands for ("Hamburg"), with its position; null when Nominatim knows none (Settings › Slideshow, home).</summary>
+    /// <exception cref="HttpRequestException">No connection, or the service refused the request.</exception>
+    public async Task<(GeoPosition Position, string Name)?> SearchAsync(string query, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+            return null;
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var wait = _lastRequest + MinInterval - DateTime.UtcNow;
+            if (wait > TimeSpan.Zero)
+                await Task.Delay(wait, cancellationToken).ConfigureAwait(false);
+            _lastRequest = DateTime.UtcNow;
+            var url = "search?format=jsonv2&limit=1&q=" + Uri.EscapeDataString(query.Trim()) +
+                      (_language.Length == 0 ? "" : "&accept-language=" + Uri.EscapeDataString(_language));
+            using var doc = await _http.GetFromJsonAsync<JsonDocument>(url, cancellationToken).ConfigureAwait(false);
+            return doc is null ? null : ParseSearch(doc.RootElement);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>The first hit of a search answer: its position and the first part of its name ("Hamburg, Germany" gives "Hamburg").</summary>
+    internal static (GeoPosition Position, string Name)? ParseSearch(JsonElement answer)
+    {
+        if (answer.ValueKind != JsonValueKind.Array || answer.GetArrayLength() == 0)
+            return null;
+        var hit = answer[0];
+        if (!hit.TryGetProperty("lat", out var lat) || !hit.TryGetProperty("lon", out var lon) ||
+            !double.TryParse(lat.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var la) ||
+            !double.TryParse(lon.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var lo))
+            return null;
+        var position = new GeoPosition(la, lo);
+        if (!position.IsValid)
+            return null;
+        string? name = hit.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null;
+        if (string.IsNullOrWhiteSpace(name) && hit.TryGetProperty("display_name", out var d) && d.ValueKind == JsonValueKind.String)
+            name = d.GetString()?.Split(',')[0];
+        return (position, string.IsNullOrWhiteSpace(name) ? $"{la:0.##}, {lo:0.##}" : name.Trim());
+    }
+
     /// <summary>Picks country, region, city and district out of Nominatim's address, which varies by country.</summary>
     internal static PlaceName? Parse(JsonElement result)
     {

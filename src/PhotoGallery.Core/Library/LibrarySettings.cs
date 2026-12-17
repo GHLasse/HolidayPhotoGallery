@@ -108,6 +108,16 @@ public sealed class LibrarySettings
     /// <summary>Slideshows (and videos made from them) draw a ring round a person's face and their name beside it, once per person.</summary>
     public bool SlideshowNames { get; set; } = true;
 
+    /// <summary>A trip show starts with the globe and a flight from home to the first photo's place (Settings › Slideshow).</summary>
+    public bool SlideshowFromHome { get; set; }
+
+    /// <summary>Home as typed in Settings; empty uses the place found from the photos (the area with photos in most months).</summary>
+    public double? HomeLatitude { get; set; }
+
+    public double? HomeLongitude { get; set; }
+
+    public string? HomeName { get; set; }
+
     /// <summary>Slideshows play music (built-in songs chosen from the photos' places and tags).</summary>
     public bool SlideshowMusic { get; set; } = true;
 
