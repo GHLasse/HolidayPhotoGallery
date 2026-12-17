@@ -1,3 +1,4 @@
+using PhotoGallery.Core.Faces;
 using PhotoGallery.Core.Music;
 using PhotoGallery.Core.Slideshow;
 using PhotoGallery.Core.Video;
@@ -100,6 +101,44 @@ public class ShowScriptTests
         Assert.Equal(TimeSpan.Zero, script.Songs[0].Start);
         Assert.Equal(10 * Sec, script.Songs[1].Start);
         Assert.True(script.HasMusic);
+    }
+
+    private static (Song, string) Tune(string id, int seconds) => (new Song(id, MusicSources.Lyria, null, "t", id, "C", "l", seconds, [], [], [], null), id + ".mp3");
+
+    [Fact]
+    public void A_show_that_ends_with_its_music_plays_each_song_once_and_never_starts_the_first_again()
+    {
+        var songs = new[] { Tune("a", 60), Tune("b", 60) };
+        var once = ShowRecorder.LaySongs(songs, TimeSpan.FromSeconds(130), once: true);
+        Assert.Equal(["a", "b"], once.Select(x => x.Song.Id));
+        Assert.Equal(TimeSpan.FromSeconds(60), once[1].Start);
+        var looped = ShowRecorder.LaySongs(songs, TimeSpan.FromSeconds(130), once: false);
+        Assert.Equal(["a", "b", "a"], looped.Select(x => x.Song.Id));
+    }
+
+    [Fact]
+    public void Songs_stop_being_added_once_they_cover_the_show()
+    {
+        var songs = new[] { Tune("a", 60), Tune("b", 60), Tune("c", 60) };
+        Assert.Equal(2, ShowRecorder.LaySongs(songs, TimeSpan.FromSeconds(100), once: true).Count);
+    }
+
+    [Fact]
+    public void Names_are_laid_out_again_for_an_upright_video_below_or_above_the_face()
+    {
+        var face = new SlideFace("Mia", new FaceBox(0.4, 0.3, 0.1, 0.2));
+        var slide = new Slide("a.jpg", false, Faces: [face], Aspect: 1.5);
+        var wide = NameLabelLayout.Layout([face], 1.5, 16 / 9.0, 6);
+        Assert.Equal(NameSide.Right, wide.Single().Side);
+        var r = new ShowRecorder();
+        r.Step(slide, new CutTransition(), 6 * Sec);
+        r.Names(new StepNames(wide, 0.5, 6, 1.5));
+        var upright = r.Finish().NamesForScreen(9 / 16.0).Steps[0].Names;
+        Assert.NotNull(upright);
+        var label = upright!.Labels.Single();
+        Assert.True(label.Side is NameSide.Below or NameSide.Above);
+        Assert.Equal(wide.Single().Start, label.Start);
+        Assert.True(label.AnchorX - 0.001 >= 0 && label.AnchorX <= 9 / 16.0);
     }
 }
 
@@ -272,5 +311,4 @@ public class WavReaderTests
         Assert.Null(WavReader.Parse([1, 2, 3]));
         Assert.Null(WavReader.Parse(new byte[100]));
     }
-
 }

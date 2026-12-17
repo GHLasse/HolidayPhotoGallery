@@ -554,7 +554,7 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
                 continue;
             var fontSize = (float)Math.Max(14, label.FontSize * H);
             using var textFormat = new CanvasTextFormat { FontSize = fontSize, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontFamily = "Segoe UI Variable Text", WordWrapping = CanvasWordWrapping.NoWrap, TrimmingGranularity = CanvasTextTrimmingGranularity.Character };
-            using var layout = new CanvasTextLayout(ds, label.Name, textFormat, (float)Math.Max(120, 0.45 * W), H);
+            using var layout = new CanvasTextLayout(ds, label.Name, textFormat, (float)Math.Max(120, 0.9 * W), H);
             var padX = fontSize * 0.55f;
             var padTop = fontSize * 0.15f;
             var padBottom = fontSize * 0.2f;

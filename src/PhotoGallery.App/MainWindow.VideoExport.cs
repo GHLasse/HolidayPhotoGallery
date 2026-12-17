@@ -34,9 +34,6 @@ public sealed partial class MainWindow
             panel.Children.Add(mobile);
             panel.Children.Add(music);
             panel.Children.Add(names);
-            mobile.Checked += (_, _) => names.IsEnabled = false;
-            hd.Checked += (_, _) => names.IsEnabled = true;
-            fourK.Checked += (_, _) => names.IsEnabled = true;
             var dialog = new ContentDialog
             {
                 XamlRoot = Root.XamlRoot,
@@ -50,9 +47,9 @@ public sealed partial class MainWindow
                 return;
             var format = mobile.IsChecked == true ? VideoFormat.Mobile : fourK.IsChecked == true ? VideoFormat.FourK : VideoFormat.Hd;
             var withMusic = music.IsChecked == true;
-            // The names were laid out for the screen of the live show; the upright video has other proportions, so it goes without them.
-            if (hasNames && (names.IsChecked != true || format == VideoFormat.Mobile))
-                script = script.WithoutNames();
+            // The names were laid out for the screen of the live show; the video may have other proportions (upright), so they are laid out again for it.
+            if (hasNames)
+                script = names.IsChecked != true ? script.WithoutNames() : script.NamesForScreen(format.Width / (double)format.Height);
 
             var picker = new FileSavePicker { SuggestedStartLocation = PickerLocationId.VideosLibrary, SuggestedFileName = SafeFileName(script.Title?.Title ?? Tr("Slideshow")) };
             picker.FileTypeChoices.Add("MP4", [".mp4"]);
