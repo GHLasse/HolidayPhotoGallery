@@ -10,6 +10,17 @@ public sealed class ReverseGeocoderTests
     private static PlaceName? Parse(string json) => ReverseGeocoder.Parse(JsonDocument.Parse(json).RootElement);
 
     [Fact]
+    public void A_search_answer_gives_the_first_hits_position_and_name()
+    {
+        var hit = ReverseGeocoder.ParseSearch(JsonDocument.Parse("""[{"lat":"53.550","lon":"10.000","name":"Hamburg","display_name":"Hamburg, Germany"}]""").RootElement);
+        Assert.Equal("Hamburg", hit!.Value.Name);
+        Assert.Equal(new GeoPosition(53.55, 10.0), hit.Value.Position);
+        var noName = ReverseGeocoder.ParseSearch(JsonDocument.Parse("""[{"lat":"1","lon":"2","display_name":"Bar, Foo"}]""").RootElement);
+        Assert.Equal("Bar", noName!.Value.Name);
+        Assert.Null(ReverseGeocoder.ParseSearch(JsonDocument.Parse("[]").RootElement));
+    }
+
+    [Fact]
     public void A_district_of_a_german_city()
     {
         var place = Parse("""

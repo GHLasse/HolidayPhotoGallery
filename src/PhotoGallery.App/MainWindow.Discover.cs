@@ -73,7 +73,7 @@ public sealed partial class MainWindow
         if (set.Trips.Count > 0)
         {
             DiscoverShelves.Children.Add(Shelf(Tr("Your trips"), set.Trips.Select(TripCard),
-                                               () => PlayShelf(set.Trips.SelectMany(t => t.Photos))));
+                                               () => PlayShelf(set.Trips.SelectMany(t => t.Photos), title: Tr("Your trips"))));
         }
         else
             DiscoverShelves.Children.Add(ShelfHint(Tr("Your trips"), set.Homes.Count == 0
@@ -153,7 +153,7 @@ public sealed partial class MainWindow
         _heroCaption.Text = HeroCaption(_heroPhotos[0]);
 
         var all = groups.SelectMany(g => g.Photos).ToList();
-        var play = PlayButton(Tr("Play"), () => PlayShelf(all));
+        var play = PlayButton(Tr("Play"), () => PlayShelf(all, title: Tr("On this day")));
         play.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
         var text = new StackPanel
         {
@@ -216,7 +216,7 @@ public sealed partial class MainWindow
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, Tr("On this day"));
         ToolTipService.SetToolTip(button, Tr("Click to play the photos of this day in earlier years"));
-        button.Click += (_, _) => PlayShelf(all, all.IndexOf(_heroPhotos[_heroIndex]));
+        button.Click += (_, _) => PlayShelf(all, all.IndexOf(_heroPhotos[_heroIndex]), title: Tr("On this day"));
         button.ContextFlyout = PhotoMenu(() => _heroPhotos[_heroIndex]);
         return button;
     }
@@ -351,7 +351,7 @@ public sealed partial class MainWindow
         return button;
     }
 
-    private void PlayShelf(IEnumerable<IndexedPhoto> photos, int startAt = 0, bool chronological = false)
+    private void PlayShelf(IEnumerable<IndexedPhoto> photos, int startAt = 0, bool chronological = false, string? title = null, string? cover = null)
     {
         StopDiscoverHero();
         var all = ViewModel.SlidesOf(photos);
@@ -362,7 +362,8 @@ public sealed partial class MainWindow
         }
         // A long list (a trip with thousands of highlights) plays as a random but time-ordered pick of a few.
         var (slides, start) = SlideSampler.Sample(all, ViewModel.DiscoverPlayCount, startAt);
-        StartSlideshow(slides, Math.Clamp(start, 0, slides.Count - 1), chronological: chronological);
+        // The opening title card like an album's (Lasse 2026-12-17): the shelf's or the trip's name, else the photos' tags.
+        StartSlideshow(slides, Math.Clamp(start, 0, slides.Count - 1), titleName: title, titleCover: cover, titleCard: true, chronological: chronological);
     }
 
     /// <summary>A card with a picture, a title and a line under it; a click plays, right-click shows the menu.</summary>
@@ -473,7 +474,7 @@ public sealed partial class MainWindow
             menu.Items.Add(DiscoverMenuItem(Tr("Open the album"), "", () => Reveal(album, (string[])[trip.Cover.Path])));
         else
             menu.Items.Add(DiscoverMenuItem(Tr("Show in its folder"), "", () => Reveal(trip.Cover.Folder, (string[])[trip.Cover.Path])));
-        return Card(trip.Cover.Path, name, subtitle, () => PlayShelf(trip.Photos, chronological: true), menu);
+        return Card(trip.Cover.Path, name, subtitle, () => PlayShelf(trip.Photos, chronological: true, title: name, cover: trip.Cover.Path), menu);
     }
 
     private static string DateSpan(DateTime from, DateTime to)
@@ -503,7 +504,7 @@ public sealed partial class MainWindow
         period.Items.Add(Tr("All time"));
         period.SelectedIndex = allTime ? 1 : 0;
         period.IsEnabled = recent;
-        var shelf = Shelf(Tr("Favourite people"), [], () => PlayShelf(Shown().SelectMany(p => p.Photos).Distinct()), period);
+        var shelf = Shelf(Tr("Favourite people"), [], () => PlayShelf(Shown().SelectMany(p => p.Photos).Distinct(), title: Tr("Favourite people")), period);
         var cards = (Panel)shelf.Children[1];
         IReadOnlyList<FavouritePerson> Shown() => _discoverAllTimePeople || !recent ? set.People : set.PeopleLastYear;
         void Fill()
@@ -545,7 +546,7 @@ public sealed partial class MainWindow
         {
             Items = { DiscoverMenuItem(Tr("Show all photos with them"), "", () => ShowPersonInLibrary(person.Name)) },
         };
-        return CardButton(card, person.Name, () => PlayShelf(person.Photos), menu);
+        return CardButton(card, person.Name, () => PlayShelf(person.Photos, title: person.Name), menu);
     }
 
     private async Task FillFaceAsync(Ellipse face, string name)
@@ -580,7 +581,7 @@ public sealed partial class MainWindow
             picker.Items.Add(y.Year.ToString(CultureInfo.CurrentCulture));
         picker.SelectedIndex = years.ToList().FindIndex(y => y.Year == _discoverYear);
         YearBest Shown() => years.First(y => y.Year == _discoverYear);
-        var shelf = Shelf(Tr("Best of the year"), [], () => PlayShelf(Shown().Photos), picker);
+        var shelf = Shelf(Tr("Best of the year"), [], () => PlayShelf(Shown().Photos, title: $"{Tr("Best of the year")} {_discoverYear}"), picker);
         var cards = (Panel)shelf.Children[1];
         void Fill()
         {
@@ -615,7 +616,7 @@ public sealed partial class MainWindow
         kind.Items.Add(Tr("Cities"));
         kind.SelectedIndex = _discoverCities && set.Cities.Count > 0 ? 1 : 0;
         IReadOnlyList<Destination> Shown() => (kind.SelectedIndex == 1 ? set.Cities : set.Countries).Where(d => d.Photos.Count > 0).Take(24).ToList();
-        var shelf = Shelf(Tr("Top destinations"), [], () => PlayShelf(Shown().SelectMany(d => d.Photos.Take(10)).Distinct()), kind);
+        var shelf = Shelf(Tr("Top destinations"), [], () => PlayShelf(Shown().SelectMany(d => d.Photos.Take(10)).Distinct(), title: Tr("Top destinations")), kind);
         var cards = (Panel)shelf.Children[1];
         void Fill()
         {
@@ -626,7 +627,7 @@ public sealed partial class MainWindow
                 var subtitle = place.City is null ? $"{Trips(place.Trips)} · {Days(place.Days)}"
                                                   : $"{place.Country} · {Trips(place.Trips)} · {Days(place.Days)}";
                 cards.Children.Add(Card(cover.Path, place.Name, subtitle,
-                                        () => PlayShelf(place.Photos.OrderBy(p => p.DateTaken!.Value.Local)), PhotoMenu(() => cover)));
+                                        () => PlayShelf(place.Photos.OrderBy(p => p.DateTaken!.Value.Local), title: place.Name), PhotoMenu(() => cover)));
             }
         }
         kind.SelectionChanged += (_, _) =>

@@ -1,4 +1,5 @@
 using PhotoGallery.Core.Culling;
+using PhotoGallery.Core.Discover;
 using PhotoGallery.Core.Library;
 using PhotoGallery.Core.Music;
 using PhotoGallery.Core.Slideshow;
@@ -61,6 +62,62 @@ public sealed partial class MainViewModel
     public AmbientOptions SlideshowMoves => new(_settings.SlideshowOffMoves, _settings.SlideshowSpecialGap, _settings.SlideshowFadeBetween);
 
     public bool SlideshowFadeBetween => _settings.SlideshowFadeBetween;
+
+    // ---- Start from home (Lasse 2026-12-17) ----
+
+    public bool SlideshowFromHome => _settings.SlideshowFromHome;
+
+    /// <summary>The home typed in Settings (null = none: the one found from the photos is used).</summary>
+    public SlidePlace? TypedHome => Departure.Home(_settings.HomeLatitude, _settings.HomeLongitude, _settings.HomeName, null);
+
+    private (long Change, SlidePlace? Place)? _foundHome;
+
+    /// <summary>Home as found from the photos (the area with photos in the most months, named after its town); worked out again when the library changes.</summary>
+    public SlidePlace? FoundHome()
+    {
+        try
+        {
+            var change = _index.ChangeCount;
+            if (_foundHome is { } cached && cached.Change == change)
+                return cached.Place;
+            var place = Highlights.FindHomePlace(_index.Search(new PhotoQuery()));
+            _foundHome = (change, place);
+            return place;
+        }
+        catch (Exception ex)
+        {
+            App.Trace($"slideshow home: {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>Where a trip show starts its flight, or null when the option is off (typed home first, else the found one).</summary>
+    public SlidePlace? SlideshowHome() =>
+        !_settings.SlideshowFromHome ? null : TypedHome ?? FoundHome();
+
+    /// <summary>The place a typed name stands for (OpenStreetMap's Nominatim, like the place names), or null when not found or offline.</summary>
+    public async Task<SlidePlace?> FindPlaceAsync(string name)
+    {
+        try
+        {
+            _geocoder ??= new PhotoGallery.Core.Geocoding.ReverseGeocoder(PlaceNameLanguageCode);
+            return await _geocoder.SearchAsync(name) is { } hit ? new SlidePlace(hit.Position.Latitude, hit.Position.Longitude, hit.Name) : null;
+        }
+        catch (Exception ex)
+        {
+            App.Trace($"find place: {ex.Message}");
+            return null;
+        }
+    }
+
+    public void SaveSlideshowHome(bool fromHome, SlidePlace? typed)
+    {
+        _settings.SlideshowFromHome = fromHome;
+        _settings.HomeLatitude = typed?.Latitude;
+        _settings.HomeLongitude = typed?.Longitude;
+        _settings.HomeName = typed?.Name;
+        _settings.Save(SettingsPath);
+    }
 
     public bool SlideshowNames => _settings.SlideshowNames;
 

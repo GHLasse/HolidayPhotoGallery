@@ -455,16 +455,16 @@ function placeSnap(el, p, W, H, cx, cy, scale, border, opacity, tip) {
 }
 const BORDER = 0.055;
 function slideRender(time) {
-  if (!photos.a || !photos.b) return;
+  if (!photos.b) return;   // photos.a is missing for a departure from home (no photo to leave)
   const W = innerWidth, H = innerHeight, cur = document.getElementById("curtain");
   const pa = map.project([leg.from.lon, leg.from.lat]), pb = map.project([leg.to.lon, leg.to.lat]);
   pinA = { x: pa.x, y: pa.y }; pinB = { x: pb.x, y: pb.y };
-  const fa = fitBox(photos.a, W, H), fb = fitBox(photos.b, W, H);
+  const fa = photos.a ? fitBox(photos.a, W, H) : null, fb = fitBox(photos.b, W, H);
   const sc = f => Math.min(0.17 * W / f.w, 0.26 * H / f.h);   // the size of a pinned photo
   const ease = x => x * x * (3 - 2 * x);
   const tipLen = 10;
   // The photo you leave.
-  if (time < 0.2) {
+  if (photos.a && time < 0.2) {
     const q1 = ease(smooth(0.03, 0.13, time)), q2 = ease(smooth(0.15, 0.2, time)), s1 = sc(fa);
     const tx1 = pinA.x, ty1 = pinA.y - tipLen - fa.h * s1 / 2;   // a pinned photo stands on its pin
     let cx = lerp(W / 2, tx1, q1), cy = lerp(H / 2, ty1, q1), s = lerp(1, s1, q1);
@@ -499,7 +499,7 @@ window.A = {
       for (let i = 0; i < 40 && !innerWidth; i++) await new Promise(r => requestAnimationFrame(r));   // the page may have just been shown
       map.resize(); redrawSpace();
       applyTheme(spec.theme);
-      const [a, b] = await Promise.all(spec.photos.map(p => loadPhoto(p.url)));
+      const [a, b] = await Promise.all(spec.photos.map(p => (p && p.url) ? loadPhoto(p.url) : null));   // the first may be null: a departure from home
       if (g !== fadeGen) return;
       photos.a = a; photos.b = b;
       leg.seconds = spec.seconds || 8;
@@ -510,7 +510,9 @@ window.A = {
       trace(`photos decoded after ${ms()} ms, page ${innerWidth}x${innerHeight} at ${devicePixelRatio}, ${document.visibilityState}`);
       render(0); wrap.style.opacity = 0.01; await frames(4); render(0); await frames(2);
       if (g !== fadeGen) return;
-      if (document.body.classList.contains("slide")) { wrap.style.opacity = 1; await frames(3); }
+      // A departure from home has no photo to cover: the page stays all but invisible (the app shows the photo it lands on)
+      // and go() fades the globe in over it.
+      if (document.body.classList.contains("slide") && photos.a) { wrap.style.opacity = 1; await frames(3); }
       if (g !== fadeGen) return;
       trace(`covers the photo after ${ms()} ms`);
       send({ type: "ready" });
@@ -521,6 +523,8 @@ window.A = {
       const wrap = document.getElementById("wrap");
       if (!document.body.classList.contains("slide"))
         await wrap.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, fill: "forwards" }).finished;
+      else if (!photos.a)   // a departure from home: the globe fades in over the photo the app shows
+        await wrap.animate([{ opacity: 0.01 }, { opacity: 1 }], { duration: 700, fill: "forwards" }).finished;
       wrap.style.opacity = 1; play();
     } catch (e) { send({ type: "error", message: String(e && e.message || e) }); }
   },

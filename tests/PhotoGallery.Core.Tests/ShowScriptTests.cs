@@ -121,6 +121,21 @@ public class AudioMixTests
     }
 
     [Fact]
+    public void A_video_clip_has_its_own_sound_and_the_music_goes_quiet_under_it()
+    {
+        var Sec = TimeSpan.FromSeconds(1);
+        var r = new ShowRecorder();
+        r.Step(new Slide("a.jpg", false), new CutTransition(), 4 * Sec);
+        r.Step(new Slide("clip.mp4", true), new CutTransition(), 4 * Sec);
+        r.Step(new Slide("c.jpg", false), new CutTransition(), 4 * Sec);
+        var script = r.Finish() with { Songs = [new ShowSong(new PhotoGallery.Core.Music.Song("x", PhotoGallery.Core.Music.MusicSources.Lyria, null, "t", "T", "C", "l", 10, [], [], [], null), "song", TimeSpan.Zero, 12 * Sec)] };
+        var mix = AudioMix.For(script, _ => Constant(10000, 12), 1.0, _ => Constant(2000, 4));
+        Assert.Equal(10000, Render(mix, 2 * AudioMix.SampleRate, 1)[0]); // music alone, after its fade in
+        Assert.Equal(2000 + 2000, Render(mix, 6 * AudioMix.SampleRate, 1)[0]); // the clip on top of music at a fifth
+        Assert.Equal(10000, Render(mix, 9 * AudioMix.SampleRate, 1)[0]); // after the clip the music is back (the end fade comes later)
+    }
+
+    [Fact]
     public void A_track_is_placed_at_its_start_with_volume()
     {
         var clip = Constant(10000, 3);
@@ -257,4 +272,5 @@ public class WavReaderTests
         Assert.Null(WavReader.Parse([1, 2, 3]));
         Assert.Null(WavReader.Parse(new byte[100]));
     }
+
 }

@@ -90,6 +90,13 @@ public sealed class PageMoves(DispatcherQueue queue, Panel host, ShowScript scri
         if (_stages.TryGetValue(kind, out var known))
             return known;
         var web = new WebView2 { Width = 1, Height = 1, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false, IsTabStop = false };
+        // In the window's stretching row and column: in the first row (sized to its content) the page, as big as the video,
+        // pushed the title bar to the middle of the window and the library to the bottom (Lasse 2026-12-16).
+        if (host is Grid grid)
+        {
+            Grid.SetRow(web, Math.Max(0, grid.RowDefinitions.Count - 1));
+            Grid.SetColumn(web, Math.Min(2, Math.Max(0, grid.ColumnDefinitions.Count - 1)));
+        }
         host.Children.Add(web);
         _views.Add(web);
         var stage = kind switch

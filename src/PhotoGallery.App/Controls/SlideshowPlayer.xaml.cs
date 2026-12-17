@@ -144,7 +144,8 @@ public sealed partial class SlideshowPlayer : UserControl
     /// <paramref name="animations"/> is Windows' "Animation effects": off, slides change without fading.
     /// </summary>
     public void Play(IReadOnlyList<Slide> slides, TimeSpan photoTime, bool animations, int startAt = 0, bool ambient = false,
-                     SlideshowMusic? music = null, TitleCard? card = null, AmbientOptions? options = null, bool chronological = true, double? musicSeconds = null)
+                     SlideshowMusic? music = null, TitleCard? card = null, AmbientOptions? options = null, bool chronological = true, double? musicSeconds = null,
+                     TravelTransition? departure = null)
     {
         if (slides.Count == 0)
             return;
@@ -156,8 +157,10 @@ public sealed partial class SlideshowPlayer : UserControl
         ResetNames();
         var titleShown = card is not null && startAt == 0 && !slides[0].IsVideo;
         if (musicSeconds is > 0) // the show ends with the song: the title card's time is part of it
-            _session.FitTo(TimeSpan.FromSeconds(Math.Max(musicSeconds.Value - (titleShown ? MusicFit.TitleSeconds : 0), MusicFit.MinPhoto)));
+            _session.FitTo(TimeSpan.FromSeconds(Math.Max(musicSeconds.Value - (titleShown ? MusicFit.TitleSeconds : 0) - Departure.Seconds(departure), MusicFit.MinPhoto)));
         _animations = animations;
+        _departing = false;
+        _departure = ambient && animations ? departure : null; // before StartAmbient: the flight needs the globe page
         StartAmbient(ambient, animations, slides, options ?? AmbientOptions.Default, chronological);
         StartMusic(music, slides[Math.Clamp(startAt, 0, slides.Count - 1)].IsVideo, titleShown);
         ControlBar.OpacityTransition = animations ? new ScalarTransition { Duration = TimeSpan.FromMilliseconds(250) } : null;
@@ -175,6 +178,8 @@ public sealed partial class SlideshowPlayer : UserControl
                 _recorder.Title(card, TimeSpan.FromSeconds(MusicFit.TitleSeconds));
                 _ = ShowTitleAsync(card);
             }
+        else
+            StartDeparture();
         ShowBar(true); // a moment, so the controls can be found; it hides after a few seconds
     }
 
@@ -200,7 +205,7 @@ public sealed partial class SlideshowPlayer : UserControl
                 HideTitle();
             return;
         }
-        if (_session is null || _loading)
+        if (_session is null || _loading || _departing)
             return; // a photo still being decoded doesn't lose its time
         Apply(_session.Tick(elapsed));
     }
@@ -681,6 +686,8 @@ public sealed partial class SlideshowPlayer : UserControl
         StopAmbient();
         _titleVersion++;
         _titleLeft = TimeSpan.Zero;
+        _departing = false;
+        _departure = null;
         HideNowPlaying(fade: false);
         TitleCardView.Opacity = 0;
         TitleCardView.Visibility = Visibility.Collapsed;
@@ -894,6 +901,7 @@ public sealed partial class SlideshowPlayer : UserControl
     private void HideTitle()
     {
         _titleLeft = TimeSpan.Zero;
+        StartDeparture(); // the flight from home, if the show has one, comes after the card
         FadeTitle(0);
         var version = _titleVersion;
         // Collapse once faded, so the card is not laid out behind the photos.
@@ -912,6 +920,11 @@ public sealed partial class SlideshowPlayer : UserControl
     /// <summary>A key or button while the card shows takes the card away instead; true when it did.</summary>
     private bool SkipTitle()
     {
+        if (_departing)
+        {
+            _finishTransition?.Invoke(); // a key during the flight from home ends it on the first photo
+            return true;
+        }
         if (_titleLeft <= TimeSpan.Zero)
             return false;
         HideTitle();

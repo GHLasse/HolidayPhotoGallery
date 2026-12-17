@@ -44,13 +44,15 @@ public sealed class ShowVideoExport
         using var images = new SlideImages(CanvasDevice.GetSharedDevice(), _format.Width, _format.Height);
         using var thumbs = new SlideImages(CanvasDevice.GetSharedDevice(), Math.Max(2, _format.Width / 3), Math.Max(2, _format.Height / 3), 24);
         using var renderer = new ShowRenderer(Timeline, images, _format, _style, thumbs, _pages is null ? null : _pages.FrameAsync);
-        var audio = _withMusic ? AudioMix.For(_script, path =>
+        // The soundtrack: the songs (if wanted) and the sound of the video clips in the show, the music quiet under them.
+        var hasClips = _script.Steps.Any(step => step.Slide.IsVideo);
+        var audio = _withMusic || hasClips ? AudioMix.For(_withMusic ? _script : _script with { Songs = [] }, path =>
         {
             var clip = PcmDecoder.Decode(path);
             if (clip is null)
                 SongsMissing++;
             return clip;
-        }) : null;
+        }, 0.8, hasClips ? path => PcmDecoder.Decode(path) : null) : null;
         App.Trace($"save video: {_script.Steps.Count} slides, {Timeline.Length.TotalSeconds:0} s, songs {(_withMusic ? _script.Songs.Count : 0)}");
         // Which moves the show used and which of them the video draws as the player does (the others come out as a plain fade).
         var moves = _script.Steps.GroupBy(step => step.Transition.Key).Select(g => (Key: g.Key, Count: g.Count())).ToList();

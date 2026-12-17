@@ -329,7 +329,7 @@ internal sealed class AmbientStage(WebView2 web, string assetFolder = "ambient",
         using var stream = new InMemoryRandomAccessStream();
         await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream);
         stream.Seek(0);
-        return await CanvasBitmap.LoadAsync(device, stream);
+        return await CanvasBitmap.LoadAsync(device, stream, 96);
     }
 
     /// <summary>Stops waiting for the move now (a key was pressed during it).</summary>
