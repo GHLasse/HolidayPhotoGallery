@@ -39,4 +39,32 @@ public static class MoodChooser
         }
         return ranked.OrderByDescending(r => r.Score).Take(count).Select(r => (r.Track, r.Fit)).ToList();
     }
+
+    /// <summary>
+    /// Built-in songs ranked by mood overlap alone (they have no rating, year or play history here), with a little chance
+    /// among equals. Sad songs only for sad or nostalgic photos, as for own songs. Songs of the list without a mood
+    /// profile are left out.
+    /// </summary>
+    public static IReadOnlyList<(Song Song, float Fit)> RankBuiltIn(MoodProfile photos, IEnumerable<(Song Song, MoodProfile Mood)> songs,
+        IReadOnlyList<string> moodIds, int seed, int count)
+    {
+        var sad = moodIds.ToList().IndexOf("sad");
+        var nostalgic = moodIds.ToList().IndexOf("nostalgic");
+        var photosSad = (sad >= 0 && sad < photos.Shares.Count ? photos.Shares[sad] : 0) +
+                        (nostalgic >= 0 && nostalgic < photos.Shares.Count ? photos.Shares[nostalgic] : 0);
+        var random = new Random(seed);
+        return songs
+            .Where(s => s.Mood.Shares.Count > 0 && !(sad >= 0 && sad < s.Mood.Shares.Count && s.Mood.Shares[sad] >= SadShare && photosSad < 0.2))
+            .Select(s => (s.Song, Fit: MoodProfile.Fit(photos, s.Mood)))
+            .OrderByDescending(s => s.Fit + random.NextDouble() * 0.01)
+            .Take(count)
+            .ToList();
+    }
+
+    /// <summary>
+    /// Built-in and own songs in one list, best mood fit first (own songs first among equals, because they are the user's choice).
+    /// Within each list the order is kept for songs of the same fit.
+    /// </summary>
+    public static IReadOnlyList<Song> Merge(IReadOnlyList<(Song Song, float Fit)> own, IReadOnlyList<(Song Song, float Fit)> builtIn, int count)
+        => own.Concat(builtIn).OrderByDescending(s => s.Fit).Take(count).Select(s => s.Song).ToList();
 }

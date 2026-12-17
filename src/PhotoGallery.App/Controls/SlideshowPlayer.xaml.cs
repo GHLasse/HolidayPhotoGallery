@@ -619,7 +619,8 @@ public sealed partial class SlideshowPlayer : UserControl
         _ticker.Stop();
         ShowBar(false);
         _endScript = RecordedScript(); // before the music is let go: the script holds its songs
-        _music?.Release();
+        _endMusic = _music; // a show that ran out of photos early lets the song play to the end of its phrase
+        _music?.Release(atPhraseEnd: _endMusic?.PlayOnce == true);
         _music = null;
         EndCard.OpacityTransition = _animations ? new ScalarTransition { Duration = TimeSpan.FromMilliseconds(300) } : null;
         EndCard.Visibility = Visibility.Visible;
@@ -651,6 +652,8 @@ public sealed partial class SlideshowPlayer : UserControl
         var last = _session?.Current.Path;
         _ticker.Stop();
         ShowBar(false);
+        _endMusic?.Release(); // a song still waiting for its phrase end stops now
+        _endMusic = null;
         _music?.Release(); // fades out while the picture does
         _music = null;
         var closing = SlideTransitions.Closing(_animations);
@@ -682,6 +685,8 @@ public sealed partial class SlideshowPlayer : UserControl
         _departing = false;
         _departure = null;
         HideNowPlaying(fade: false);
+        _endMusic?.Release();
+        _endMusic = null;
         TitleCardView.Opacity = 0;
         TitleCardView.Visibility = Visibility.Collapsed;
         _music?.Release();
@@ -926,7 +931,7 @@ public sealed partial class SlideshowPlayer : UserControl
 
     // ---- Music ----
 
-    private SlideshowMusic? _music;
+    private SlideshowMusic? _music, _endMusic;
 
     private bool _firstSongOnCard;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _nowPlayingHider;

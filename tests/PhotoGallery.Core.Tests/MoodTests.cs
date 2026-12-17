@@ -110,4 +110,24 @@ public sealed class MoodTests
         public Task<float[]?> DecodeAsync(string path, int sampleRate, CancellationToken cancel) =>
             Task.FromResult<float[]?>(path == readable ? new float[sampleRate] : null);
     }
+
+    private static Song BuiltIn(string id) => new(id, "lyria", id + ".mp3", "", id, "", "", 180, [], [], [], null);
+
+    [Fact]
+    public void BuiltInSongsAreRankedByMoodAndMergedWithOwnSongs()
+    {
+        var ids = new[] { "calm", "party", "sad" };
+        var photos = MoodProfile.FromSimilarities([0.9f, 0.1f, 0.1f]);
+        var calm = MoodProfile.FromSimilarities([0.9f, 0.1f, 0.1f]);
+        var party = MoodProfile.FromSimilarities([0.1f, 0.9f, 0.1f]);
+        var sad = MoodProfile.FromSimilarities([0.1f, 0.1f, 0.9f]);
+        var built = MoodChooser.RankBuiltIn(photos, [(BuiltIn("b-party"), party), (BuiltIn("b-calm"), calm), (BuiltIn("b-sad"), sad)], ids, 1, 10);
+        Assert.Equal("b-calm", built[0].Song.Id);
+        Assert.DoesNotContain(built, b => b.Song.Id == "b-sad"); // sad songs only for sad or nostalgic photos
+        var own = new[] { (OwnMusic.ToSong(Track("own-party")), 0.2f), (OwnMusic.ToSong(Track("own-calm")), 0.95f) };
+        var merged = MoodChooser.Merge(own, built, 3);
+        Assert.Equal("b-calm", merged[0].Id); // the better fit leads, whichever source it comes from
+        Assert.Equal("folder:own-calm", merged[1].Id);
+        Assert.Equal(3, merged.Count);
+    }
 }
