@@ -59,7 +59,7 @@ public sealed partial class MainWindow
                 return;
 
             // The page moves (page turn, flight, trip) are drawn by web pages that sit beside the window while the video is made.
-            var pages = script.Steps.Any(step => ShowRenderer.PageKeys.Contains(step.Transition.Key))
+            var pages = script.Departure is not null || script.Steps.Any(step => ShowRenderer.PageKeys.Contains(step.Transition.Key))
                 ? new PageMoves(DispatcherQueue, Root, script, format, MoveCulture(), (a, b) => ViewModel.TripPathAsync(a.Taken, b.Taken))
                 : null;
             var export = new ShowVideoExport(script, format, withMusic, new PhotoGallery.App.Video.MoveStyle(TableColours, LineColours, MoveCulture(), () => (FaceBackground(), FaceAccent())), pages);

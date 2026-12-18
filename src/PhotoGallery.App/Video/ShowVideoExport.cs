@@ -57,6 +57,8 @@ public sealed class ShowVideoExport
         // Which moves the show used and which of them the video draws as the player does (the others come out as a plain fade).
         var moves = _script.Steps.GroupBy(step => step.Transition.Key).Select(g => (Key: g.Key, Count: g.Count())).ToList();
         App.Trace("save video moves: " + string.Join(", ", moves.Select(m => $"{m.Key} x{m.Count}{(ShowRenderer.IsDrawn(m.Key, _pages is not null) ? "" : " (plain fade)")}")));
+        if (_script.Departure is not null)
+            App.Trace($"save video: flight from home {_script.Departure.Length.TotalSeconds:0.0} s");
         App.Trace($"save video names: {_script.Steps.Count(step => step.Names is not null)} slides with names");
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var encoder = new VideoEncoder(_format, Timeline.Length, renderer.RenderAsync, audio, renderer.SameAsLast);

@@ -72,9 +72,14 @@ public sealed class PageMoves(DispatcherQueue queue, Panel host, ShowScript scri
         return _active is null ? null : await _active.CaptureAsync(t, CanvasDevice.GetSharedDevice());
     }
 
+    /// <summary>The index <see cref="FrameAsync"/> takes for the flight from home that opens a show.</summary>
+    public const int DepartureIndex = -1;
+
     private async Task<AmbientStage?> PrepareAsync(int index)
     {
-        var move = script.Steps[index].Transition;
+        var move = index == DepartureIndex ? script.Departure?.Move : script.Steps[index].Transition;
+        if (move is null)
+            return null;
         var kind = move is TravelTransition ? "travel" : move is TripTransition ? "trip" : "ambient";
         var stage = await StageAsync(kind);
         if (stage is null)
@@ -122,6 +127,21 @@ public sealed class PageMoves(DispatcherQueue queue, Panel host, ShowScript scri
     private async Task<string?> BuildSpecAsync(AmbientStage stage, int index, ISlideTransition move)
     {
         var slides = script.Steps.Select(step => step.Slide).ToList();
+        if (index == DepartureIndex && move is TravelTransition home)
+        {
+            // The flight from home: no photo to leave, the first photo grows out of its pin.
+            var first = await stage.PhotoUrlAsync(slides[0].Path, PhotoSize);
+            if (first is null)
+                return null;
+            return JsonSerializer.Serialize(new
+            {
+                seconds = home.NaturalDuration.TotalSeconds,
+                from = new { lat = home.From.Latitude, lon = home.From.Longitude, name = home.From.Name ?? "" },
+                to = new { lat = home.To.Latitude, lon = home.To.Longitude, name = home.To.Name ?? "" },
+                theme = MainWindow.TravelTheme(),
+                photos = new object?[] { null, new { url = first } },
+            });
+        }
         var from = slides[index - 1];
         var to = slides[index];
         if (move is TravelTransition or TripTransition)

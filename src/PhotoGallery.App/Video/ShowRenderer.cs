@@ -48,7 +48,7 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
     }
 
     private bool IsStill(ShowMoment moment, TimeSpan time) =>
-        moment.TitleT is null && !moment.Step.Slide.IsVideo && (moment.Previous is null || moment.MoveT >= 1) && (timeline.Length - time).TotalSeconds >= 1
+        moment.TitleT is null && moment.Flight is null && !moment.Step.Slide.IsVideo && (moment.Previous is null || moment.MoveT >= 1) && (timeline.Length - time).TotalSeconds >= 1
         && (moment.Step.Names is null || moment.Local.TotalSeconds < moment.Step.Names.RestAt);
 
     private static readonly HashSet<string> Native = ["fade", "cut", "fade-in", "fade-out", "light-table", "washing-line", "face-to-face", "photo-pile"];
@@ -140,6 +140,14 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
             DrawLayer(ds, outgoing, frames.Outgoing);
         if (current is not null)
             DrawLayer(ds, current, frames.Incoming);
+        if (moment.Flight is { } flight && pages is not null && timeline.Script.Departure is not null)
+        {
+            // The flight from home: the globe fades in over the first photo, the plane flies, the photo grows out of its pin
+            // (the page draws all of it, as in the player). If the page can't be had the photo simply stays.
+            using var page = await pages(PageMoves.DepartureIndex, flight.T);
+            if (page is not null)
+                ds.DrawImage(page, new Rect(0, 0, W, H), page.Bounds, (float)Math.Clamp(flight.Fade, 0, 1));
+        }
         if (moment.TitleT is { } titleT && timeline.Script.Title is { } card)
             DrawTitle(ds, card, cover, titleT);
         if (moment.Step.Names is { } names && moment.TitleT is null)
@@ -389,6 +397,14 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
         var radiusB = (float)(move.CutRadiusB(t) * u);
         DrawRing(ds, b0, radiusB, 1, WithAlpha(Color.FromArgb(217, 255, 255, 255), ringB), 2.5f * px);
         DrawRing(ds, b0, radiusB, FaceToFaceTransition.RingBLit(t), WithAlpha(accent, ringB), 4.5f * px);
+        // The names under the rings (the ones the live show gave the move), in the world so the camera carries them.
+        if (timeline.Script.FaceNames)
+        {
+            if (move.NameA is { } nameA && FaceToFaceTransition.NameAAlpha(t) > 0.002)
+                DrawNamePill(ds, nameA, (float)(move.NameAnchor(false).X * u), (float)(move.NameAnchor(false).Y * u), (float)(move.NameFontSize * u), FaceToFaceTransition.NameAAlpha(t));
+            if (move.NameB is { } nameB && FaceToFaceTransition.NameBAlpha(t) > 0.002)
+                DrawNamePill(ds, nameB, (float)(move.NameAnchor(true).X * u), (float)(move.NameAnchor(true).Y * u), (float)(move.NameFontSize * u), FaceToFaceTransition.NameBAlpha(t));
+        }
         // The accent line shoots from the first face to the second, a bright head at its tip.
         var lineAlpha = FaceToFaceTransition.LineAlpha(t);
         var progress = FaceToFaceTransition.LineProgress(t);
@@ -585,6 +601,22 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
             ds.FillRoundedRectangle(left, top, width, height, fontSize * 0.6f, fontSize * 0.6f, WithAlpha(Color.FromArgb(150, 0, 0, 0), state.NameAlpha));
             ds.DrawTextLayout(layout, left + padX, top + padTop, WithAlpha(Color.FromArgb(255, 255, 255, 255), state.NameAlpha));
         }
+    }
+
+    /// <summary>A name on a dark pill, its top edge middle at the anchor (like the names beside faces).</summary>
+    private static void DrawNamePill(CanvasDrawingSession ds, string name, float anchorX, float anchorY, float size, double alpha)
+    {
+        var fontSize = Math.Max(10f, size);
+        using var textFormat = new CanvasTextFormat { FontSize = fontSize, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontFamily = "Segoe UI Variable Text", WordWrapping = CanvasWordWrapping.NoWrap };
+        using var layout = new CanvasTextLayout(ds, name, textFormat, 4000, fontSize * 3);
+        var padX = fontSize * 0.55f;
+        var padTop = fontSize * 0.15f;
+        var padBottom = fontSize * 0.2f;
+        var width = (float)layout.LayoutBounds.Width + 2 * padX;
+        var height = (float)layout.LayoutBounds.Height + padTop + padBottom;
+        var left = anchorX - width / 2;
+        ds.FillRoundedRectangle(left, anchorY, width, height, fontSize * 0.6f, fontSize * 0.6f, WithAlpha(Color.FromArgb(150, 0, 0, 0), alpha));
+        ds.DrawTextLayout(layout, left + padX, anchorY + padTop, WithAlpha(Color.FromArgb(255, 255, 255, 255), alpha));
     }
 
     private const float PrintBorder = 0.055f;

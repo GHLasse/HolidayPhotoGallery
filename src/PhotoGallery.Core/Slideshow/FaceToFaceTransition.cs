@@ -58,6 +58,31 @@ public sealed class FaceToFaceTransition : IStretchableMove
 
     public IReadOnlyList<FacePerson> Others { get; }
 
+    /// <summary>
+    /// The name shown under the first face's ring, or null (the person was named before in this show, or names are off). The
+    /// show fills it in as the move starts (a person is named once per show); the video draws what the live show drew.
+    /// </summary>
+    public string? NameA { get; set; }
+
+    /// <summary>The name shown under the second face's ring, or null.</summary>
+    public string? NameB { get; set; }
+
+    /// <summary>The name's text size in the move's world (screen heights): about 3 % of the screen once the camera has zoomed to the faces.</summary>
+    public double NameFontSize => 0.03 / Math.Clamp(Camera(0.45).Zoom, 0.3, 4);
+
+    /// <summary>Where a name's top edge middle lies in the world: just under the ring of the first / second face.</summary>
+    public (double X, double Y) NameAnchor(bool second)
+    {
+        var p = second ? _g.FaceBPos : _g.FaceAPos;
+        return (p.X, p.Y + _g.Ring + 0.012 / Math.Clamp(Camera(0.45).Zoom, 0.3, 4));
+    }
+
+    /// <summary>How visible the first face's name is: it comes in with the ring and goes with the first photo.</summary>
+    public static double NameAAlpha(double t) => Out(Seg(t, 0.14, 0.26)) * PhotoAAlpha(t);
+
+    /// <summary>How visible the second face's name is: it comes in as its ring lights up and goes as the photo opens.</summary>
+    public static double NameBAlpha(double t) => Out(Seg(t, 0.5, 0.62)) * RingBAlpha(t);
+
     /// <summary>The thin links between nodes (0 = the first face, 1 = the second, 2 and up the others).</summary>
     public IReadOnlyList<(int A, int B)> Links { get; }
 

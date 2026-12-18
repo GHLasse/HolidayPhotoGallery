@@ -537,7 +537,8 @@ window.A = {
     } catch { /* superseded by the next prepare */ }
   },
   reset() { fadeGen++; playing = false; const w = document.getElementById("wrap"); w.getAnimations().forEach(a => a.cancel()); w.style.opacity = 0; },
-  seek(v) { playing = false; render(v); },
+  // o: the page's opacity for this picture (a saved video takes the departure from home at full strength and fades it in itself).
+  seek(v, o) { playing = false; if (o != null) document.getElementById("wrap").style.opacity = o; render(v); },
 };
 
 buildRoute();

@@ -37,6 +37,71 @@ public class ShowScriptTests
         Assert.Equal(15 * Sec, Script(title: true).Length);
     }
 
+    private static ShowScript FlightScript(bool title)
+    {
+        var r = new ShowRecorder();
+        r.Step(S("a"), new FadeInTransition(TimeSpan.FromSeconds(0.4)), 4 * Sec);
+        r.Step(S("b"), new FadeTransition(TimeSpan.FromSeconds(0.8)), 4 * Sec);
+        if (title)
+            r.Title(new TitleCard("Trip", "May 2024", null, null), 5 * Sec);
+        r.Departure(new TravelTransition(new SlidePlace(52.4, 4.9, "Home"), new SlidePlace(-33.9, 151.2, "Sydney")));
+        return r.Finish();
+    }
+
+    [Fact]
+    public void The_flight_from_home_comes_after_the_card_and_before_the_first_slides_time()
+    {
+        var script = FlightScript(title: true);
+        var flight = script.Departure!.Length;
+        Assert.True(flight > TimeSpan.FromSeconds(5));
+        Assert.Equal(5 * Sec + flight + 8 * Sec, script.Length);
+        var t = new ShowTimeline(script);
+        Assert.Equal(script.Length, t.Length);
+        Assert.NotNull(t.At(4 * Sec).TitleT);
+        Assert.Null(t.At(4 * Sec).Flight);
+
+        var fading = t.At(5 * Sec + TimeSpan.FromSeconds(0.35));
+        Assert.Equal(0.5, fading.Flight!.Value.Fade, 6);
+        Assert.Equal(0, fading.Flight!.Value.T, 6);
+        Assert.Equal(0, fading.Index);
+
+        var flying = t.At(5 * Sec + TimeSpan.FromSeconds(0.7) + (flight - TimeSpan.FromSeconds(0.7)) / 2);
+        Assert.Equal(1, flying.Flight!.Value.Fade, 6);
+        Assert.Equal(0.5, flying.Flight!.Value.T, 6);
+        Assert.Equal(0, flying.Index);
+
+        var after = t.At(5 * Sec + flight + 1 * Sec);
+        Assert.Null(after.Flight);
+        Assert.Equal(0, after.Index);
+        Assert.Equal(1, t.At(5 * Sec + flight + 4 * Sec + 1 * Sec).Index); // the first slide's own time starts after the flight
+    }
+
+    [Fact]
+    public void A_show_without_a_flight_has_no_flight_moment()
+    {
+        var t = new ShowTimeline(Script(title: true));
+        Assert.Null(t.At(6 * Sec).Flight);
+        Assert.Equal(TimeSpan.Zero, Script().DepartureLength);
+    }
+
+    [Fact]
+    public void Names_off_also_takes_the_face_to_face_names_away()
+    {
+        Assert.True(FlightScript(false).FaceNames);
+        Assert.False(FlightScript(false).WithoutNames().FaceNames);
+    }
+
+    [Fact]
+    public void The_face_to_face_names_come_in_with_their_rings_and_leave_with_their_photos()
+    {
+        Assert.Equal(0, FaceToFaceTransition.NameAAlpha(0.05), 6);
+        Assert.Equal(1, FaceToFaceTransition.NameAAlpha(0.4), 6);
+        Assert.Equal(0, FaceToFaceTransition.NameAAlpha(0.9), 6);
+        Assert.Equal(0, FaceToFaceTransition.NameBAlpha(0.3), 6);
+        Assert.Equal(1, FaceToFaceTransition.NameBAlpha(0.64), 6);
+        Assert.Equal(0, FaceToFaceTransition.NameBAlpha(0.9), 6);
+    }
+
     [Fact]
     public void The_timeline_finds_the_slide_and_the_move()
     {

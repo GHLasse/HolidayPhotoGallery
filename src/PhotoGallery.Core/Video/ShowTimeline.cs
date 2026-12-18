@@ -9,7 +9,8 @@ namespace PhotoGallery.Core.Video;
 /// <param name="MoveT">How far the move is, 0 to 1; 1 when the slide stands still. Pass it to <see cref="ISlideTransition.At"/>.</param>
 /// <param name="Local">The time since the slide came in.</param>
 /// <param name="TitleT">How far the opening title card is (0 to 1), or null when no card is on show.</param>
-public sealed record ShowMoment(int Index, ShowStep Step, ShowStep? Previous, double MoveT, TimeSpan Local, double? TitleT)
+/// <param name="Flight">While the flight from home runs: how far the globe has faded in over the first photo and how far the flight is (both 0 to 1); else null.</param>
+public sealed record ShowMoment(int Index, ShowStep Step, ShowStep? Previous, double MoveT, TimeSpan Local, double? TitleT, (double Fade, double T)? Flight = null)
 {
     public bool InMove => MoveT < 1 && Previous is not null;
 }
@@ -30,7 +31,7 @@ public sealed class ShowTimeline
             throw new ArgumentException("A show needs at least one slide.", nameof(script));
         _script = script;
         _starts = new TimeSpan[script.Steps.Count];
-        var at = script.TitleLength;
+        var at = script.TitleLength + script.DepartureLength; // the card, then the flight from home, then the first slide's own time
         for (var i = 0; i < _starts.Length; i++)
         {
             _starts[i] = i == 0 ? TimeSpan.Zero : at;
@@ -66,6 +67,9 @@ public sealed class ShowTimeline
         double? titleT = _script.Title is not null && _script.TitleLength > TimeSpan.Zero && time < _script.TitleLength
             ? Math.Clamp(time / _script.TitleLength, 0, 1)
             : null;
-        return new ShowMoment(index, step, previous, moveT, local, titleT);
+        (double Fade, double T)? flight = null;
+        if (_script.Departure is { } departure && time >= _script.TitleLength && time < _script.TitleLength + departure.Length)
+            flight = departure.At(time - _script.TitleLength);
+        return new ShowMoment(index, step, previous, moveT, local, titleT, flight);
     }
 }
