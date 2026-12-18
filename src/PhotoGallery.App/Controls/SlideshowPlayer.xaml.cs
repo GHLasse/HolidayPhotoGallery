@@ -113,6 +113,8 @@ public sealed partial class SlideshowPlayer : UserControl
         }
         if (_recordedCard is { } card)
             recorder.Title(card, script.TitleLength);
+        if (script.Departure is { } flight)
+            recorder.Departure(flight.Move);
         foreach (var song in ShowRecorder.LaySongs(songs, script.Length, music.PlayOnce))
             recorder.Song(song.Song, song.Path, song.Length);
         return recorder.Finish();
@@ -252,6 +254,7 @@ public sealed partial class SlideshowPlayer : UserControl
             return;
         if (_recorder.StepCount > 0)
             _recorder.CloseStep(session.LastStay); // the slide before really stayed this long (the beat decided, not the plan)
+        NameFaceToFace(transition); // before the step is recorded: the video draws the names the move was given
         _recorder.Step(session.Current, transition, session.PhotoTime);
         _stepClock.Restart();
         var version = ++_version;

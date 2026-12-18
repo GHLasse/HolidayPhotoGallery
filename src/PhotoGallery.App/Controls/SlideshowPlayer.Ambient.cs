@@ -298,6 +298,7 @@ public sealed partial class SlideshowPlayer
             }
             await stage.ShowAsync();
             shownOn = true;
+            _recorder.Departure(move); // a saved video shows the whole flight (also when a key cut it short here)
             if (id == _departureId && !skipped)
             {
                 var finished = await stage.GoAsync(TimeSpan.FromSeconds(Departure.Seconds(move) + 3));

@@ -324,7 +324,7 @@ internal sealed class AmbientStage(WebView2 web, string assetFolder = "ambient",
             return null;
         var core = web.CoreWebView2;
         // The page draws the moment; two animation frames later it is on screen and can be taken.
-        var expression = $"A.seek({t.ToString("0.#####", System.Globalization.CultureInfo.InvariantCulture)}); new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))";
+        var expression = $"A.seek({t.ToString("0.#####", System.Globalization.CultureInfo.InvariantCulture)}, 1); new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))";
         await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", JsonSerializer.Serialize(new { expression, awaitPromise = true }));
         using var stream = new InMemoryRandomAccessStream();
         await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream);

@@ -79,6 +79,7 @@ public sealed partial class SlideshowPlayer
         TableBg.Opacity = 0.01;
         var accent = MainWindow.FaceAccent();
         var nodes = BuildFaces(move, pictures, height);
+        var nameViews = BuildFaceNames(move, height);
         FaceWorld.Opacity = 1;
         PlaceFaceWorld(move.Camera(0), width, height);
         await Task.Delay(300);
@@ -163,6 +164,11 @@ public sealed partial class SlideshowPlayer
             }
             foreach (var (line, a, b) in nodes.Links)
                 Start(line, Facade("Opacity", t => 0.55 * FaceToFaceTransition.Gone(t) * Math.Min(Presence(move, a, t), Presence(move, b, t))));
+
+            if (nameViews.A is { } nameA)
+                Start(nameA, Facade("Opacity", FaceToFaceTransition.NameAAlpha));
+            if (nameViews.B is { } nameB)
+                Start(nameB, Facade("Opacity", FaceToFaceTransition.NameBAlpha));
 
             try
             {
@@ -292,6 +298,43 @@ public sealed partial class SlideshowPlayer
             faces.Add((group, i));
         }
         return (faces, links);
+    }
+
+    /// <summary>The names of the two main faces as dark pills under their rings (invisible until the move fades them in), or null where a face gets no name.</summary>
+    private (UIElement? A, UIElement? B) BuildFaceNames(FaceToFaceTransition move, double height)
+    {
+        UIElement? Pill(string? name, bool second)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+                return null;
+            var size = Math.Max(10, move.NameFontSize * height);
+            var text = new TextBlock
+            {
+                Text = name,
+                FontSize = size,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                FontFamily = new FontFamily("Segoe UI Variable Text"),
+                Foreground = new SolidColorBrush(Color.FromArgb(255, 255, 255, 255)),
+                TextWrapping = TextWrapping.NoWrap,
+                IsHitTestVisible = false,
+            };
+            var pill = new Border
+            {
+                Child = text,
+                Background = new SolidColorBrush(Color.FromArgb(150, 0, 0, 0)),
+                CornerRadius = new CornerRadius(size * 0.6),
+                Padding = new Thickness(size * 0.55, size * 0.15, size * 0.55, size * 0.2),
+                Opacity = 0,
+                IsHitTestVisible = false,
+            };
+            pill.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+            var anchor = move.NameAnchor(second);
+            Canvas.SetLeft(pill, anchor.X * height - pill.DesiredSize.Width / 2);
+            Canvas.SetTop(pill, anchor.Y * height);
+            FaceWorld.Children.Add(pill);
+            return pill;
+        }
+        return (Pill(move.NameA, false), Pill(move.NameB, true));
     }
 
     /// <summary>

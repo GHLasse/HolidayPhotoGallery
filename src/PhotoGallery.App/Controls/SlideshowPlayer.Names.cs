@@ -123,6 +123,25 @@ public sealed partial class SlideshowPlayer
         }
     }
 
+    /// <summary>
+    /// A face to face move names its two main people under their rings (counts as their introduction: a person is named once
+    /// per show). Someone named before, or names off, stays unnamed in the move.
+    /// </summary>
+    private void NameFaceToFace(ISlideTransition transition)
+    {
+        if (transition is not FaceToFaceTransition move)
+            return;
+        move.NameA = move.NameB = null;
+        if (!ShowNames)
+            return;
+        var a = move.FaceA.Name;
+        if (!string.IsNullOrWhiteSpace(a) && _namedPeople.Add(a))
+            move.NameA = a;
+        var b = move.FaceB.Name;
+        if (!string.IsNullOrWhiteSpace(b) && _namedPeople.Add(b))
+            move.NameB = b;
+    }
+
     /// <summary>The faces planned to be named on the photo now on show (not those named by now).</summary>
     private List<SlideFace> NamedFacesOf(SlideshowSession session, double screenAspect)
     {

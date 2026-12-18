@@ -37,6 +37,23 @@ public sealed record StepNames(IReadOnlyList<NameLabel> Labels, double RestAt, d
     }
 }
 
+/// <summary>
+/// The flight from home at the start of a trip show: the globe fades in over the first photo for <see cref="PhotoGallery.Core.Slideshow.Departure.FadeInSeconds"/>,
+/// then the plane flies <paramref name="Move"/> and the photo grows out of its pin. <paramref name="Length"/> is both together.
+/// </summary>
+public sealed record ShowDeparture(TravelTransition Move, TimeSpan Length)
+{
+    /// <summary>Where a moment of the flight is: how far the globe has faded in (0 to 1) and how far the flight is (0 to 1, zero while fading in).</summary>
+    public (double Fade, double T) At(TimeSpan since)
+    {
+        var fade = TimeSpan.FromSeconds(PhotoGallery.Core.Slideshow.Departure.FadeInSeconds);
+        if (since < fade)
+            return (Math.Clamp(since / fade, 0, 1), 0);
+        var flight = Length - fade;
+        return (1, flight <= TimeSpan.Zero ? 1 : Math.Clamp((since - fade) / flight, 0, 1));
+    }
+}
+
 /// <summary>A song of a show: it plays from <paramref name="Start"/> (counted from the start of the video) for its whole length.</summary>
 public sealed record ShowSong(Song Song, string Path, TimeSpan Start, TimeSpan Length);
 
@@ -49,10 +66,15 @@ public sealed record ShowSong(Song Song, string Path, TimeSpan Start, TimeSpan L
 /// <param name="Title">The opening title card, or null.</param>
 /// <param name="TitleLength">How long the card holds the first slide (zero without a card).</param>
 /// <param name="Songs">The songs, one after another from the start.</param>
-public sealed record ShowScript(IReadOnlyList<ShowStep> Steps, TitleCard? Title, TimeSpan TitleLength, IReadOnlyList<ShowSong> Songs)
+/// <param name="Departure">The flight from home that opened the show (after the title card, before the first slide's time), or null.</param>
+/// <param name="FaceNames">Whether the face to face moves draw the names the live show gave them (off with the "Show names" box).</param>
+public sealed record ShowScript(IReadOnlyList<ShowStep> Steps, TitleCard? Title, TimeSpan TitleLength, IReadOnlyList<ShowSong> Songs, ShowDeparture? Departure = null, bool FaceNames = true)
 {
-    /// <summary>How long the whole show takes, title card and last slide included.</summary>
-    public TimeSpan Length => TitleLength + Steps.Aggregate(TimeSpan.Zero, (sum, s) => sum + s.Hold);
+    /// <summary>How long the whole show takes, title card, flight from home and last slide included.</summary>
+    public TimeSpan Length => TitleLength + DepartureLength + Steps.Aggregate(TimeSpan.Zero, (sum, s) => sum + s.Hold);
+
+    /// <summary>How long the flight from home takes (zero without one).</summary>
+    public TimeSpan DepartureLength => Departure?.Length ?? TimeSpan.Zero;
 
     public bool HasMusic => Songs.Count > 0;
 
@@ -64,7 +86,7 @@ public sealed record ShowScript(IReadOnlyList<ShowStep> Steps, TitleCard? Title,
     /// </summary>
     public ShowScript NamesForScreen(double screenAspect) => this with { Steps = Steps.Select(s => s.Names is { } n ? s with { Names = n.ForScreen(s.Slide, screenAspect) } : s).ToList() };
 
-    public ShowScript WithoutNames() => this with { Steps = Steps.Select(s => s with { Names = null }).ToList() };
+    public ShowScript WithoutNames() => this with { Steps = Steps.Select(s => s with { Names = null }).ToList(), FaceNames = false };
 }
 
 /// <summary>Writes down a show while the player runs it.</summary>
@@ -74,6 +96,7 @@ public sealed class ShowRecorder
     private readonly List<ShowSong> _songs = [];
     private TitleCard? _title;
     private TimeSpan _titleLength;
+    private ShowDeparture? _departure;
 
     public int StepCount => _steps.Count;
 
@@ -99,6 +122,10 @@ public sealed class ShowRecorder
         if (_steps.Count > 0)
             _steps[^1] = _steps[^1] with { Names = names };
     }
+
+    /// <summary>The show opened with the flight from home (it ran, so the video shows all of it).</summary>
+    public void Departure(TravelTransition move)
+        => _departure = new ShowDeparture(move, TimeSpan.FromSeconds(PhotoGallery.Core.Slideshow.Departure.Seconds(move)));
 
     public void Title(TitleCard card, TimeSpan length)
     {
@@ -131,5 +158,5 @@ public sealed class ShowRecorder
         _songs.Add(new ShowSong(song, path, start, length));
     }
 
-    public ShowScript Finish() => new(_steps.ToList(), _title, _titleLength, _songs.ToList());
+    public ShowScript Finish() => new(_steps.ToList(), _title, _titleLength, _songs.ToList(), _departure);
 }
