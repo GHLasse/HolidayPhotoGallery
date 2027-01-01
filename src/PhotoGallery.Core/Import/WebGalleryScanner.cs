@@ -60,15 +60,31 @@ public static partial class WebGalleryScanner
         public bool IsMain { get; set; }
     }
 
-    public static async Task<WebScanResult> ScanAsync(WebSiteClient client, Uri start, IProgress<WebScanProgress>? progress = null,
-                                                      CancellationToken cancellationToken = default)
+    public static Task<WebScanResult> ScanAsync(WebSiteClient client, Uri start, IProgress<WebScanProgress>? progress = null,
+                                                CancellationToken cancellationToken = default) =>
+        ScanAsync(client, [start], false, progress, cancellationToken);
+
+    /// <summary>
+    /// Reads the addresses of a counter (<see cref="UrlCounter"/>) one after another. Each is a gallery page, a photo
+    /// page or a photo; links from them to further gallery pages are not followed, since the numbers say which to read.
+    /// </summary>
+    public static Task<WebScanResult> ScanNumberedAsync(WebSiteClient client, IReadOnlyList<Uri> pages, IProgress<WebScanProgress>? progress = null,
+                                                        CancellationToken cancellationToken = default) =>
+        ScanAsync(client, pages, true, progress, cancellationToken);
+
+    private static async Task<WebScanResult> ScanAsync(WebSiteClient client, IReadOnlyList<Uri> pages, bool numbered,
+                                                       IProgress<WebScanProgress>? progress, CancellationToken cancellationToken)
     {
+        var start = pages[0];
+        // The numbered pages are all read, whatever the page limit; it counts for the pages they lead to.
+        var pageLimit = client.Options.MaxPages + pages.Count - 1;
         var options = client.Options;
         var found = new Dictionary<Uri, Found>();
         var order = new List<Uri>();
         var replaced = new HashSet<Uri>(); // previews whose large photo was found
         var pagesWith = new Dictionary<Uri, int>(); // on how many pages each image is: logos and buttons are on all
-        var visited = new HashSet<Uri> { start };
+        var visited = new HashSet<Uri>(pages);
+        var listsRead = new HashSet<string>(StringComparer.Ordinal); // numbered pages already seen, by their pictures
         // Photo pages (reached by clicking a preview) first, then further gallery pages.
         var photoPages = new Queue<(Uri Page, int Depth, Uri Preview, HashSet<Uri> ParentImages)>();
         var listPages = new Queue<(Uri Page, int Depth)>();
@@ -153,30 +169,53 @@ public static partial class WebGalleryScanner
             progress?.Report(new WebScanProgress(pagesRead, mostFound));
         }
 
-        // The page the user entered.
-        WebFetchResult first;
+        // The page the user entered; of numbered pages, the first that can be read.
+        WebFetchResult first = null!;
+        WebFetchResult? failure = null;
+        var index = 0;
         try
         {
-            first = await client.GetAsync(start, image: false, cancellationToken).ConfigureAwait(false);
+            for (; index < pages.Count; index++)
+            {
+                first = await client.GetAsync(pages[index], image: numbered && WebPageReader.IsImageFile(pages[index]), cancellationToken).ConfigureAwait(false);
+                if (first.Succeeded && (first.IsHtml || WebSiteClient.ImageExtension(first.Body) is not null))
+                    break;
+                failure ??= first;
+                if (!numbered || first.Failure == WebFetchFailure.Challenge)
+                    break;
+                Count(first);
+                Report();
+            }
         }
         catch (OperationCanceledException)
         {
             return new WebScanResult(start, null, [], 0, 0, 0, 0, false, true);
         }
-        if (first.Succeeded && WebSiteClient.ImageExtension(first.Body) is not null)
+        var firstIsImage = first.Succeeded && WebSiteClient.ImageExtension(first.Body) is not null;
+        if (firstIsImage && !numbered)
             return new WebScanResult(start, null, [new WebPhoto(first.Address, first.Address, start)], 1, 0, 0, 0, false, false);
-        if (!first.Succeeded || !first.IsHtml)
-            return new WebScanResult(start, null, [], 0, 0, 0, 0, false, false, first.Failure == WebFetchFailure.Challenge)
+        if (!firstIsImage && (!first.Succeeded || !first.IsHtml))
+        {
+            var why = first.Failure == WebFetchFailure.Challenge ? first : failure ?? first;
+            return new WebScanResult(start, null, [], 0, 0, 0, 0, false, false, why.Failure == WebFetchFailure.Challenge)
             {
-                StartFailure = first.Failure == WebFetchFailure.None ? WebFetchFailure.Failed : first.Failure,
-                ChallengeAddress = first.Failure == WebFetchFailure.Challenge ? first.Address : null,
+                StartFailure = why.Failure == WebFetchFailure.None ? WebFetchFailure.Failed : why.Failure,
+                ChallengeAddress = why.Failure == WebFetchFailure.Challenge ? why.Address : null,
             };
+        }
 
         void ReadList(WebPage page, int depth)
         {
             pagesRead++;
             title ??= page.Title;
             var images = page.Images.Where(i => !i.IsTiny).ToList();
+            // Past its last page a site often shows that page again (or sends the app back to the first one). Counted
+            // twice, its photos would look like logos, which are on every page.
+            if (numbered && !listsRead.Add(string.Join('\n', images.Select(i => $"{Canon(i.Url)} {i.LinksTo}").Order(StringComparer.Ordinal))))
+            {
+                Report();
+                return;
+            }
             foreach (var url in images.Select(i => Canon(i.Url)).Distinct())
                 pagesWith[url] = pagesWith.GetValueOrDefault(url) + 1;
             var here = images.Select(i => i.Url).ToHashSet();
@@ -192,7 +231,7 @@ public static partial class WebGalleryScanner
                 }
             }
             // Further pages of the gallery: links on the same site, within the folder of the page entered.
-            foreach (var link in page.Links)
+            foreach (var link in numbered ? [] : page.Links)
             {
                 if (!client.IsOnSite(link))
                 {
@@ -205,16 +244,37 @@ public static partial class WebGalleryScanner
             Report();
         }
 
-        ReadList(WebPageReader.Read(first.Text, first.Address), 0);
+        // A photo the address led to straight away; one reached by a counter is counted like a page with one photo.
+        void AddNumberedPhoto(Uri url, Uri asked)
+        {
+            if (numbered)
+                pagesRead++;
+            Add(url, asked, null, null, null, numbered);
+        }
+
+        // A page of the gallery, or a photo, as a numbered address answered it.
+        void ReadNumbered(WebFetchResult result, Uri asked, int depth)
+        {
+            if (WebSiteClient.ImageExtension(result.Body) is not null)
+                AddNumberedPhoto(result.Address, asked);
+            else
+                ReadList(WebPageReader.Read(result.Text, result.Address), depth);
+            Report();
+        }
+
+        ReadNumbered(first, pages[index], 0);
+        foreach (var page in pages.Skip(index + 1))
+            listPages.Enqueue((page, 0));
 
         try
         {
             while (photoPages.Count > 0 || listPages.Count > 0)
             {
-                if (pagesRead >= options.MaxPages || challenged)
+                if (pagesRead >= pageLimit || challenged)
                     break;
                 cancellationToken.ThrowIfCancellationRequested();
-                if (photoPages.TryDequeue(out var photoPage))
+                // The numbered pages come first, so the page limit never cuts the count short.
+                if ((!numbered || listPages.Count == 0) && photoPages.TryDequeue(out var photoPage))
                 {
                     var result = await client.GetAsync(photoPage.Page, image: false, cancellationToken).ConfigureAwait(false);
                     if (result.Succeeded && WebSiteClient.ImageExtension(result.Body) is not null)
@@ -240,11 +300,14 @@ public static partial class WebGalleryScanner
                 }
                 else if (listPages.TryDequeue(out var listPage))
                 {
-                    var result = await client.GetAsync(listPage.Page, image: false, cancellationToken).ConfigureAwait(false);
+                    var result = await client.GetAsync(listPage.Page, image: numbered && WebPageReader.IsImageFile(listPage.Page), cancellationToken).ConfigureAwait(false);
                     if (result.Succeeded && result.IsHtml)
                         ReadList(WebPageReader.Read(result.Text, result.Address), listPage.Depth);
                     else if (result.Succeeded && WebSiteClient.ImageExtension(result.Body) is not null)
-                        Add(result.Address, listPage.Page, null, null, null, false);
+                        {
+                        AddNumberedPhoto(result.Address, listPage.Page);
+                        Report();
+                    }
                     else
                         Count(result);
                 }
@@ -298,7 +361,7 @@ public static partial class WebGalleryScanner
                 item.PhotoPage ??= unread.Page;
         }
 
-        var limitReached = !stopped && !challenged && pagesRead >= options.MaxPages && (photoPages.Count > 0 || listPages.Count > 0);
+        var limitReached = !stopped && !challenged && pagesRead >= pageLimit && (photoPages.Count > 0 || listPages.Count > 0);
         var photos = Choose(found, order, replaced, pagesWith, pagesRead);
         // Never another photo's picture either (a "next" link leads to the next photo's page).
         var siteImages = pagesWith.Where(p => p.Value > 1).Select(p => p.Key)
