@@ -16,9 +16,12 @@ public sealed record SlideCandidate(string Path, bool IsVideo, int Rating = 0, b
 /// <param name="Country">The two-letter ISO code of the country it was taken in, if known (for the show's music).</param>
 /// <param name="Tags">Its tags, auto tags included (for the show's music).</param>
 /// <param name="Aspect">The upright photo's width over height, if known (for the names on faces).</param>
+/// <param name="Story">The number of the story the slide belongs to in the endless show (<see cref="Discover.StoryShow"/>); 0 in every other show. Only a new story gets a special move.</param>
+/// <param name="Opens">For the first slide of a story: the key of the special move that leads into it (<see cref="AmbientOptions"/>).</param>
 /// <param name="Skipped">A few of the photos a sampled show (Discover) left out just before this slide, in order: the washing line move hangs them between the two photos.</param>
 public sealed record Slide(string Path, bool IsVideo, DateTime? Taken = null, SlidePlace? Place = null, IReadOnlyList<Slide>? Skipped = null,
-                         IReadOnlyList<SlideFace>? Faces = null, string? Country = null, IReadOnlyList<string>? Tags = null, double? Aspect = null);
+                         IReadOnlyList<SlideFace>? Faces = null, string? Country = null, IReadOnlyList<string>? Tags = null, double? Aspect = null,
+                         int Story = 0, string? Opens = null);
 
 /// <summary>Where a slide was taken: the GPS position and a short name for it (the city, else the region or country).</summary>
 public sealed record SlidePlace(double Latitude, double Longitude, string? Name = null)

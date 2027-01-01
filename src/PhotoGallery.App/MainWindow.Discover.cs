@@ -89,10 +89,30 @@ public sealed partial class MainWindow
         ResumeDiscoverHero();
     }
 
-    /// <summary>The endless show: every highlight in random order, again and again; date, place and scene trigger nothing.</summary>
-    private void DiscoverEndless_Click(object sender, RoutedEventArgs e) => PlayEndless();
+    /// <summary>The endless show: all highlights again and again, as small stories (a person, a trip, a place) that the special moves lead into.</summary>
+    private async void DiscoverEndless_Click(object sender, RoutedEventArgs e)
+    {
+        DiscoverEndlessButton.IsEnabled = false; // the order takes a moment to plan
+        try
+        {
+            await PlayEndlessAsync();
+        }
+        catch (Exception ex)
+        {
+            App.Trace($"endless slideshow: {ex.Message}");
+            ViewModel.Warn(ex.Message);
+            ResumeDiscoverHero();
+        }
+        finally
+        {
+            DiscoverEndlessButton.IsEnabled = true;
+        }
+    }
 
-    private void PlayEndless()
+    /// <summary>How long the endless show waits for the people graph; after that it goes by who is on a photo together.</summary>
+    private static readonly TimeSpan EndlessGraphWait = TimeSpan.FromSeconds(3);
+
+    private async Task PlayEndlessAsync()
     {
         var set = _discoverSet;
         StopDiscoverHero();
@@ -102,8 +122,28 @@ public sealed partial class MainWindow
             ResumeDiscoverHero();
             return;
         }
-        var slides = ViewModel.SlidesOf(EndlessShow.Order(photos, Random.Shared));
+        var highlights = ViewModel.SlidesOf(photos);
+        var trips = set.Trips.Select(t => t.Photos.Select(p => p.Path).ToList()).ToList();
+        var options = ViewModel.SlideshowMoves;
+        var privateMode = ViewModel.IsPrivateMode;
+        var links = await EndlessLinksAsync(highlights);
+        var slides = await Task.Run(() => StoryShow.Order(highlights, trips, links, options, Random.Shared));
+        if (_workspace != Workspace.Discover || ViewModel.IsPrivateMode != privateMode)
+            return; // another page was opened or the private photos were locked meanwhile
         StartSlideshow(slides, chronological: false, fitToMusic: false); // endless: a fixed time per photo
+    }
+
+    private async Task<PersonLinks> EndlessLinksAsync(IReadOnlyList<Slide> highlights)
+    {
+        try
+        {
+            return new PersonLinks(await ViewModel.PeopleGraphAsync().WaitAsync(EndlessGraphWait));
+        }
+        catch (Exception ex)
+        {
+            App.Trace($"endless slideshow people links: {ex.Message}");
+            return PersonLinks.Of(highlights);
+        }
     }
 
     private static string DiscoverSummaryText(int count, StarLevel level) => level switch
