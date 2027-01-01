@@ -123,7 +123,7 @@ public sealed partial class MainWindow
             return;
         }
         var highlights = ViewModel.SlidesOf(photos);
-        var trips = set.Trips.Select(t => t.Photos.Select(p => p.Path).ToList()).ToList();
+        var trips = set.Trips.Select(t => (t.Name, (IReadOnlyList<string>)t.Photos.Select(p => p.Path).ToList())).ToList();
         var options = ViewModel.SlideshowMoves;
         var privateMode = ViewModel.IsPrivateMode;
         var links = await EndlessLinksAsync(highlights);

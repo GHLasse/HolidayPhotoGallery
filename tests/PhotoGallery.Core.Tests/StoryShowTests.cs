@@ -11,7 +11,7 @@ public class StoryShowTests
     private static readonly string[] Names = ["Anna", "Ben", "Cleo", "Dan"];
 
     /// <summary>A library: at home most of the time, a two-week trip every year, a person on about half of the photos, a few videos.</summary>
-    private static (List<Slide> Slides, List<List<string>> Trips) Library(int count, int seed = 1)
+    private static (List<Slide> Slides, List<(string? Name, IReadOnlyList<string> Paths)> Trips) Library(int count, int seed = 1)
     {
         var random = new Random(seed);
         var slides = new List<Slide>();
@@ -34,9 +34,9 @@ public class StoryShowTests
                     trips[year] = trip = [];
                 trip.Add(path);
             }
-            slides.Add(new Slide(path, random.Next(30) == 0, taken, new SlidePlace(p.Lat, p.Lon, p.City), Faces: faces, Country: p.Country));
+            slides.Add(new Slide(path, random.Next(30) == 0, taken, new SlidePlace(p.Lat, p.Lon, p.City, p.Country), Faces: faces, Country: p.Country));
         }
-        return (slides, trips.Values.ToList());
+        return (slides, trips.Select(t => ((string?)$"Trip {t.Key}", (IReadOnlyList<string>)t.Value)).ToList());
     }
 
     private static List<List<Slide>> Stories(IReadOnlyList<Slide> show) =>
@@ -113,6 +113,23 @@ public class StoryShowTests
         foreach (var key in new[] { AmbientOptions.FaceToFace, AmbientOptions.Travel, AmbientOptions.PhotoPile })
             Assert.True(used.GetValueOrDefault(key) > stories.Count / 10, $"{key}: {used.GetValueOrDefault(key)} of {stories.Count}");
         Assert.True(used.GetValueOrDefault(AmbientOptions.LightTable) < stories.Count / 10);
+    }
+
+    [Fact]
+    public void TheFirstSlideOfAStorySaysWhatItIsAbout()
+    {
+        foreach (var story in Stories(Play(600, 3000)))
+        {
+            Assert.All(story.Skip(1), s => Assert.Null(s.About));
+            var about = story[0].About!;
+            Assert.Equal((story[0].Taken, story[^1].Taken), (about.From, about.To));
+            if (about.Title is { } title && Names.Contains(title))
+                Assert.All(story, s => Assert.Contains(s.Faces!, f => f.Name == title));
+            else if (about.Title is { } trip && trip.StartsWith("Trip "))
+                Assert.Equal(trip, $"Trip {story[^1].Taken!.Value.Year}");
+            else if (about.Title is { } place)
+                Assert.All(story, s => Assert.Contains(s.Country!, place));
+        }
     }
 
     [Theory]

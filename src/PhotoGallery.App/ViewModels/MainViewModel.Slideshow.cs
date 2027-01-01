@@ -26,7 +26,7 @@ public sealed partial class MainViewModel
     /// <summary>Where a photo was taken, for the slideshow's travel move: its position and a short name (city, else region or country).</summary>
     internal static SlidePlace? PlaceOf(IndexedPhoto photo) =>
         photo.Location is { IsValid: true } g
-            ? new SlidePlace(g.Latitude, g.Longitude, photo.Place?.City ?? photo.Place?.State ?? photo.Place?.Country)
+            ? new SlidePlace(g.Latitude, g.Longitude, photo.Place?.City ?? photo.Place?.State ?? photo.Place?.Country, photo.Place?.Country)
             : null;
 
     /// <summary>The named faces of a photo for the face to face move: upright, the people hidden in Discover left out.</summary>
@@ -121,6 +121,8 @@ public sealed partial class MainViewModel
 
     public bool SlideshowNames => _settings.SlideshowNames;
 
+    public bool SlideshowCaptions => _settings.SlideshowCaptions;
+
     /// <summary>The upright photo's width over height, if the index knows its size (for the names on faces).</summary>
     internal static double? AspectOf(IndexedPhoto photo)
     {
@@ -130,17 +132,18 @@ public sealed partial class MainViewModel
         return flipped ? (double)photo.Height.Value / photo.Width.Value : (double)photo.Width.Value / photo.Height.Value;
     }
 
-    public void SaveSlideshow(int seconds, int minRating, bool lightTable, IReadOnlyCollection<string> offMoves, int gap, bool titleCard, bool fadeBetween, bool names = true)
+    public void SaveSlideshow(int seconds, int minRating, bool lightTable, IReadOnlyCollection<string> offMoves, int gap, bool titleCard, bool fadeBetween, bool names = true, bool captions = true)
     {
         var off = AmbientOptions.All.Where(offMoves.Contains).ToList();
         if (seconds == _settings.SlideshowSeconds && minRating == _settings.SlideshowMinRating && lightTable == _settings.SlideshowLightTable &&
-            off.SequenceEqual(_settings.SlideshowOffMoves) && gap == _settings.SlideshowSpecialGap && titleCard == _settings.SlideshowTitleCard && fadeBetween == _settings.SlideshowFadeBetween && names == _settings.SlideshowNames)
+            off.SequenceEqual(_settings.SlideshowOffMoves) && gap == _settings.SlideshowSpecialGap && titleCard == _settings.SlideshowTitleCard && fadeBetween == _settings.SlideshowFadeBetween && names == _settings.SlideshowNames && captions == _settings.SlideshowCaptions)
             return;
         _settings.SlideshowOffMoves = off;
         _settings.SlideshowSpecialGap = gap;
         _settings.SlideshowTitleCard = titleCard;
         _settings.SlideshowFadeBetween = fadeBetween;
         _settings.SlideshowNames = names;
+        _settings.SlideshowCaptions = captions;
         _settings.SlideshowLightTable = lightTable;
         _settings.SlideshowSeconds = seconds;
         _settings.SlideshowMinRating = minRating;

@@ -53,6 +53,7 @@ public sealed class StoryShow
     private readonly Dictionary<string, List<int>> _portraits = new(StringComparer.CurrentCultureIgnoreCase);
     private readonly Dictionary<string, List<string>> _linked = new(StringComparer.CurrentCultureIgnoreCase);
     private readonly string? _homeCountry;
+    private readonly List<string?> _tripNames = [];
     private readonly Subject _moments = new(Kind.Moment, "");
 
     private readonly bool[] _shown;       // in this round
@@ -66,8 +67,8 @@ public sealed class StoryShow
     /// (<see cref="Slide.Story"/>); the first of a story also the move that leads into it (<see cref="Slide.Opens"/>).
     /// </summary>
     /// <param name="slides">The highlights, each once.</param>
-    /// <param name="trips">The paths of each trip's photos.</param>
-    public static IReadOnlyList<Slide> Order(IReadOnlyList<Slide> slides, IEnumerable<IEnumerable<string>> trips, PersonLinks links,
+    /// <param name="trips">Each trip's name and the paths of its photos.</param>
+    public static IReadOnlyList<Slide> Order(IReadOnlyList<Slide> slides, IEnumerable<(string? Name, IReadOnlyList<string> Paths)> trips, PersonLinks links,
                                              AmbientOptions options, Random random, int minSlides = EndlessShow.MinSlides) =>
         slides.Count < MinPhotos
             ? EndlessShow.Order(slides, random, minSlides)
@@ -81,7 +82,7 @@ public sealed class StoryShow
         _ => (4, 5),
     };
 
-    private StoryShow(IReadOnlyList<Slide> slides, IEnumerable<IEnumerable<string>> trips, PersonLinks links, AmbientOptions options, Random random)
+    private StoryShow(IReadOnlyList<Slide> slides, IEnumerable<(string? Name, IReadOnlyList<string> Paths)> trips, PersonLinks links, AmbientOptions options, Random random)
     {
         _slides = slides = slides.OrderBy(s => s.Taken ?? DateTime.MinValue).ThenBy(s => s.Path, StringComparer.OrdinalIgnoreCase).ToList();
         _links = links;
@@ -104,8 +105,9 @@ public sealed class StoryShow
         var number = 0;
         foreach (var trip in trips)
         {
-            foreach (var path in trip)
+            foreach (var path in trip.Paths)
                 tripOf.TryAdd(path, number);
+            _tripNames.Add(trip.Name);
             number++;
         }
 
@@ -166,6 +168,7 @@ public sealed class StoryShow
         while (true)
         {
             current.Subject.LastStory = current.Subject.Kind == Kind.Moment ? current.Subject.LastStory : number;
+            var start = _result.Count;
             foreach (var photo in current.Body)
             {
                 Show(photo, number, opens);
@@ -174,6 +177,7 @@ public sealed class StoryShow
             var (next, end, move) = Next(current, number, _lastMove, before);
             if (end >= 0)
                 Show(end, number, null);
+            _result[start] = _result[start] with { About = About(current.Subject, _result.Skip(start).ToList()) };
             if (_result.Count >= minSlides)
                 return _result;
             before = _lastMove;
@@ -184,6 +188,20 @@ public sealed class StoryShow
     }
 
     private string? _lastMove;
+
+    /// <summary>What a story is about, in words: the person, the trip's name, the place (when all photos are from it), and its first and last day.</summary>
+    private StoryAbout About(Subject subject, IReadOnlyList<Slide> story)
+    {
+        var places = story.Select(s => s.Place).ToList();
+        var city = places.All(p => p?.Name is not null && !AmbientPlanner.CityChanged(places[0]!, p)) ? CaptionPlanner.PlaceText(places[0]) : null;
+        var title = subject.Kind switch
+        {
+            Kind.Person => subject.Name,
+            Kind.Trip => _tripNames[int.Parse(subject.Name)] is { } name && !string.IsNullOrWhiteSpace(name) ? name : city,
+            _ => city ?? (subject.Kind == Kind.Place ? places.Select(p => p?.CountryName).FirstOrDefault(c => !string.IsNullOrWhiteSpace(c)) : null),
+        };
+        return new StoryAbout(title, story[0].Taken, story[^1].Taken);
+    }
 
     private void Show(int photo, int story, string? opens)
     {

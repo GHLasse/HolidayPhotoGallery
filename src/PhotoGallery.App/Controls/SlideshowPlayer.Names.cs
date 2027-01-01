@@ -68,6 +68,18 @@ public sealed partial class SlideshowPlayer
         }
     }
 
+    /// <summary>Waits until the slide is at rest: its move over, loaded, the title card and the flight from home gone. False when another slide came meanwhile.</summary>
+    private async Task<bool> AtRestAsync(int version)
+    {
+        for (var waited = 0; (_finishTransition is not null || _titleLeft > TimeSpan.Zero || _departing || _loading) && waited < 500; waited++)
+        {
+            await Task.Delay(50);
+            if (version != _version || _session is null)
+                return false;
+        }
+        return version == _version && _session is not null;
+    }
+
     /// <summary>
     /// Waits until the photo is at rest (its move over, the title card gone), then draws the names planned for it. Nothing
     /// is drawn when the photo is about to change, when it stayed shorter than names need, or after a step to another photo.
@@ -78,14 +90,8 @@ public sealed partial class SlideshowPlayer
         {
             if (!ShowNames || _session is null || version != _version)
                 return;
-            var waited = 0;
-            while ((_finishTransition is not null || _titleLeft > TimeSpan.Zero || _departing || _loading) && waited < 500)
-            {
-                await Task.Delay(50);
-                waited++;
-                if (version != _version || _session is null)
-                    return;
-            }
+            if (!await AtRestAsync(version))
+                return;
             if (version != _version || _session is not { } session || session.IsFinished || session.Current.IsVideo)
                 return;
             var width = Stage.ActualWidth;

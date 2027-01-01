@@ -110,6 +110,8 @@ public sealed partial class SlideshowPlayer : UserControl
             recorder.Step(step.Slide, step.Transition, step.Hold);
             if (step.Names is { } names)
                 recorder.Names(names);
+            if (step.Caption is { } caption)
+                recorder.Caption(caption);
         }
         if (_recordedCard is { } card)
             recorder.Title(card, script.TitleLength);
@@ -150,6 +152,7 @@ public sealed partial class SlideshowPlayer : UserControl
         _recordedCard = null;
         _ending = false;
         ResetNames();
+        ResetCaptions();
         var titleShown = card is not null && startAt == 0 && !slides[0].IsVideo;
         if (musicSeconds is > 0) // the show ends with the song: the title card's time is part of it
             _session.FitTo(TimeSpan.FromSeconds(Math.Max(musicSeconds.Value - (titleShown ? MusicFit.TitleSeconds : 0) - Departure.Seconds(departure), MusicFit.MinPhoto)));
@@ -228,6 +231,7 @@ public sealed partial class SlideshowPlayer : UserControl
     private async Task ShowCurrentAsync(ISlideTransition transition)
     {
         ClearNames(); // the names of the photo before go with it
+        HideCaption();
         var token = _moveToken;
         var minRest = _moveMinRest;
         _moveToken = 0;
@@ -242,6 +246,7 @@ public sealed partial class SlideshowPlayer : UserControl
             if (token != 0)
                 _session?.MoveSettled(token, transition.Duration, minRest, StartsRunning(transition) ? transition.Duration : TimeSpan.Zero); // loading and flying did not count as the photo's time
         }
+        _ = BeginCaptionAsync(transition, version);
         await BeginNamesAsync(transition, version);
     }
 
@@ -254,6 +259,7 @@ public sealed partial class SlideshowPlayer : UserControl
             return;
         if (_recorder.StepCount > 0)
             _recorder.CloseStep(session.LastStay); // the slide before really stayed this long (the beat decided, not the plan)
+        PlanCaption(session.Current, transition);
         NameFaceToFace(transition); // before the step is recorded: the video draws the names the move was given
         _recorder.Step(session.Current, transition, session.PhotoTime);
         _stepClock.Restart();
@@ -685,6 +691,7 @@ public sealed partial class SlideshowPlayer : UserControl
     {
         WhyPanel.Visibility = Visibility.Collapsed;
         ClearNames();
+        HideCaption();
         _endCardUp = false;
         _endScript = null;
         EndCard.Visibility = Visibility.Collapsed;
