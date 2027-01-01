@@ -40,7 +40,8 @@ public static class MusicChooser
     public const double LongOccasionShare = 0.50;
 
     public static MusicPlan Choose(IReadOnlyList<Slide> slides, IEnumerable<Song> tracks, Func<Song, bool> available,
-                                   string? homeCountry = null, int seed = 0, DateTime? today = null)
+                                   string? homeCountry = null, int seed = 0, DateTime? today = null,
+                                   IReadOnlyList<string>? openers = null)
     {
         var pool = tracks.Where(t => !t.Pending && available(t)).ToList();
         if (slides.Count == 0 || pool.Count == 0)
@@ -52,7 +53,7 @@ public static class MusicChooser
         var occasion = pool.Where(t => t.Role is { } r && MusicRoles.Occasions.Contains(r) && shares[t] >= needed)
                            .OrderByDescending(t => shares[t]).ThenBy(t => pool.IndexOf(t)).ToList();
         if (occasion.Count > 0)
-            return Plan(occasion, pool, MusicReason.Occasion, seed, shares);
+            return Plan(occasion, pool, MusicReason.Occasion, seed, shares, openers);
 
         var country = DominantCountry(slides, homeCountry);
 
@@ -62,8 +63,8 @@ public static class MusicChooser
         if (party.Count > 0)
         {
             var regional = country is null ? [] : party.Where(t => t.Countries.Contains(country, StringComparer.OrdinalIgnoreCase)).ToList();
-            return regional.Count > 0 ? Plan(regional, pool, MusicReason.RegionalParty, seed, shares)
-                                      : Plan(party, pool, MusicReason.Party, seed, shares);
+            return regional.Count > 0 ? Plan(regional, pool, MusicReason.RegionalParty, seed, shares, openers)
+                                      : Plan(party, pool, MusicReason.Party, seed, shares, openers);
         }
 
         // 3. The region.
@@ -72,28 +73,28 @@ public static class MusicChooser
             var region = pool.Where(t => t.Role is null or MusicRoles.City && t.Countries.Contains(country, StringComparer.OrdinalIgnoreCase))
                              .OrderByDescending(t => shares[t]).ThenBy(t => pool.IndexOf(t)).ToList();
             if (region.Count > 0)
-                return Plan(region, pool, MusicReason.Region, seed, shares);
+                return Plan(region, pool, MusicReason.Region, seed, shares, openers);
         }
 
         // 4. Scenery.
         var scenery = pool.Where(t => t.Role is null or MusicRoles.City && shares[t] >= SceneryShare)
                           .OrderByDescending(t => shares[t]).ThenBy(t => pool.IndexOf(t)).ToList();
         if (scenery.Count > 0)
-            return Plan(scenery, pool, MusicReason.Scenery, seed, shares);
+            return Plan(scenery, pool, MusicReason.Scenery, seed, shares, openers);
 
         // 5. Old photos.
         if (IsOld(slides, today ?? DateTime.Today))
         {
             var old = pool.Where(t => t.Role == MusicRoles.OldPhotos).ToList();
             if (old.Count > 0)
-                return Plan(old, pool, MusicReason.OldPhotos, seed, shares);
+                return Plan(old, pool, MusicReason.OldPhotos, seed, shares, openers);
         }
 
         // 6. Anything general.
         var fallback = pool.Where(t => t.Role == MusicRoles.Fallback).ToList();
         if (fallback.Count == 0)
             fallback = pool.Where(t => t.Role is null).ToList();
-        return fallback.Count == 0 ? MusicPlan.None : Plan(fallback, pool, MusicReason.Fallback, seed, shares);
+        return fallback.Count == 0 ? MusicPlan.None : Plan(fallback, pool, MusicReason.Fallback, seed, shares, openers);
     }
 
     /// <summary>A show with one song the user picked: it plays first, the others follow like for an automatic show.</summary>
@@ -156,18 +157,25 @@ public static class MusicChooser
         return years.Count > 0 && today.Year - years[years.Count / 2] >= OldPhotoYears;
     }
 
+    /// <summary>Songs of one kind whose share of the photos is this close to the best one's match about as well.</summary>
+    public const double ShareTolerance = 0.15;
+
     // The chosen group rotated by the seed, then the songs of a general kind to follow (so a long show goes on).
     private static MusicPlan Plan(List<Song> chosen, List<Song> pool, MusicReason reason, int seed,
-                                  Dictionary<Song, double> shares)
+                                  Dictionary<Song, double> shares, IReadOnlyList<string>? openers)
     {
         var top = shares[chosen[0]];
         // Songs about as good as the best rotate; weaker ones keep their place behind them.
-        var equal = chosen.TakeWhile(t => Math.Abs(shares[t] - top) < 1e-9).ToList();
-        var rest = chosen.Skip(equal.Count).ToList();
+        // A region's or scenery's songs (with or without "city") are one kind; other roles only match their own.
+        var kind = Kind(chosen[0]);
+        var equal = chosen.Where(t => Kind(t) == kind && shares[t] >= top - ShareTolerance - 1e-9).ToList();
+        var rest = chosen.Except(equal).ToList();
         var shift = equal.Count > 1 ? Math.Abs(seed) % equal.Count : 0;
-        var ordered = equal.Skip(shift).Concat(equal.Take(shift)).Concat(rest).ToList();
+        var ordered = SongVariety.LeastHeardFirst(equal.Skip(shift).Concat(equal.Take(shift)), openers ?? []).Concat(rest).ToList();
         foreach (var t in pool.Where(t => t.Role == MusicRoles.Fallback && !ordered.Contains(t)))
             ordered.Add(t);
         return new MusicPlan(ordered, reason);
     }
+
+    private static string Kind(Song song) => song.Role is null or MusicRoles.City ? "" : song.Role;
 }

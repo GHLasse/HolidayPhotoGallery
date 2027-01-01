@@ -230,16 +230,27 @@ public sealed partial class MainViewModel
         bool Available(Song t) => MusicSource.PathOf(t) is not null;
         if (SlideshowMusicTrack is { } id && MusicSource.Tracks.FirstOrDefault(t => t.Id == id) is { } picked && Available(picked) && !picked.Pending)
             return MusicChooser.Picked(picked, MusicSource.Tracks, Available);
-        var seed = slides.Count > 0 ? StringComparer.Ordinal.GetHashCode(slides[0].Path) ^ DateTime.Now.DayOfYear : 0;
+        var seed = Random.Shared.Next(); // a new pick among the matching songs for every show
         var mode = (OwnMusicMode)Math.Clamp(_settings.SlideshowOwnMusic, 0, 2);
-        var builtIn = mode == OwnMusicMode.OwnOnly ? MusicPlan.None : MusicChooser.Choose(slides, MusicSource.Tracks, Available, HomeCountry(), seed);
+        var builtIn = mode == OwnMusicMode.OwnOnly ? MusicPlan.None : MusicChooser.Choose(slides, MusicSource.Tracks, Available, HomeCountry(), seed, openers: _openers);
         if (mode == OwnMusicMode.BuiltInOnly || (builtIn.Tracks.Count > 0 && OwnMusic.BuiltInFits(builtIn.Reason)))
             return builtIn;
         var own = OwnSongsPlan(seed, slides, mode == OwnMusicMode.Mixed);
         if (own.Tracks.Count > 0)
             return own;
         // No music folder or no songs found: the built-in songs play, whatever the setting says.
-        return builtIn.Tracks.Count > 0 ? builtIn : MusicChooser.Choose(slides, MusicSource.Tracks, Available, HomeCountry(), seed);
+        return builtIn.Tracks.Count > 0 ? builtIn : MusicChooser.Choose(slides, MusicSource.Tracks, Available, HomeCountry(), seed, openers: _openers);
+    }
+
+    /// <summary>Remembers the song a show begins with, so that the next shows of this session open with other matching ones.</summary>
+    public void RememberOpener(MusicPlan plan)
+    {
+        if (plan.First is not { } song || plan.Reason == MusicReason.Picked)
+            return;
+        _openers.Remove(song.Id);
+        _openers.Add(song.Id);
+        if (song.Source == MusicSources.Folder)
+            _recentSongs.Add(song.Id["folder:".Length..]);
     }
 
     /// <summary>A shuffled plan from the user's own music folders (empty without folders or songs).</summary>
@@ -249,7 +260,7 @@ public sealed partial class MainViewModel
         {
             if (_settings.MusicFolders.Count == 0 || !MusicIndexHasFiles())
                 return MusicPlan.None;
-            return MoodPlan(slides, seed, withBuiltIn) is { Tracks.Count: > 0 } byMood ? byMood : OwnMusic.Plan(MusicIndex.GetUsable(), seed, File.Exists);
+            return MoodPlan(slides, seed, withBuiltIn) is { Tracks.Count: > 0 } byMood ? byMood : OwnMusic.Plan(MusicIndex.GetUsable(), seed, File.Exists, _openers);
         }
         catch (Exception ex)
         {

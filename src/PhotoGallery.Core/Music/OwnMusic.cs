@@ -30,7 +30,7 @@ public static class OwnMusic
     /// A shuffled plan from the usable songs: only files that are there (<paramref name="exists"/>, so an unplugged drive
     /// doesn't stall the show), at most <see cref="Candidates"/>. Empty without songs.
     /// </summary>
-    public static MusicPlan Plan(IReadOnlyList<MusicTrack> usable, int seed, Func<string, bool> exists)
+    public static MusicPlan Plan(IReadOnlyList<MusicTrack> usable, int seed, Func<string, bool> exists, IReadOnlyList<string>? openers = null)
     {
         if (usable.Count == 0)
             return MusicPlan.None;
@@ -49,6 +49,6 @@ public static class OwnMusic
             if (track.Seconds > 1 && exists(track.Path))
                 songs.Add(ToSong(track));
         }
-        return songs.Count == 0 ? MusicPlan.None : new MusicPlan(songs, MusicReason.OwnMusic);
+        return songs.Count == 0 ? MusicPlan.None : new MusicPlan([.. SongVariety.LeastHeardFirst(songs, openers ?? [])], MusicReason.OwnMusic);
     }
 }

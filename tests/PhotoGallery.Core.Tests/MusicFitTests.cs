@@ -23,11 +23,19 @@ public sealed class MusicFitTests
     [Fact]
     public void LastSongIsPickedForTheBestLength()
     {
-        // 60 photos want 210 s: 180 s is not enough, then 200 s overshoots less than 300 s.
-        var plan = Plan(Track("a", 180), Track("b", 300), Track("c", 100), Track("d", 40)); // a is not enough; d ends closest after
+        // 60 photos want 210 s: 180 s is not enough; 300 s would leave a long tail.
+        var plan = Plan(Track("a", 180), Track("b", 300), Track("c", 100), Track("d", 40)); // c is the first that ends the show within a minute of the shortest
         var fit = MusicFit.Fit(Photos(60), plan, false, false);
-        Assert.Equal(["a", "d"], fit.Songs.Select(s => s.Id));
-        Assert.Equal(220, fit.SongSeconds);
+        Assert.Equal(["a", "c"], fit.Songs.Select(s => s.Id));
+        Assert.Equal(280, fit.SongSeconds);
+    }
+
+    [Fact]
+    public void ASongThatCoversTheShowKeepsItsPlaceInTheOrder()
+    {
+        // 60 photos want 210 s: the first song in the order covers that, though a shorter one would too.
+        var fit = MusicFit.Fit(Photos(60), Plan(Track("a", 300), Track("b", 220)), false, false);
+        Assert.Equal(["a"], fit.Songs.Select(s => s.Id));
     }
 
     [Fact]
