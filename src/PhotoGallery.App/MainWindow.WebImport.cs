@@ -62,6 +62,27 @@ public sealed partial class MainWindow
         addressRow.Children.Add(find);
         addressRow.Children.Add(stop);
 
+        // Numbered pages: "{n}" in the address, and the numbers to count through.
+        var counterHint = new TextBlock
+        {
+            Text = Tr("For numbered pages, write {0} where the number goes.", UrlCounter.Placeholder),
+            Foreground = ThemeBrush("TextFillColorSecondaryBrush"), TextWrapping = TextWrapping.Wrap,
+        };
+        var firstNumber = new TextBox { Header = Tr("First number"), Text = "1", Width = 120 };
+        var lastNumber = new TextBox { Header = Tr("Last number"), PlaceholderText = "20", Width = 120 };
+        var withoutNumber = new CheckBox { Content = Tr("Also without a number"), VerticalAlignment = VerticalAlignment.Bottom };
+        ToolTipService.SetToolTip(withoutNumber, Tr("For sites whose first page has no number"));
+        var counterExample = new TextBlock { Foreground = ThemeBrush("TextFillColorSecondaryBrush"), TextWrapping = TextWrapping.Wrap };
+        var counterRow = new StackPanel
+        {
+            Spacing = 8, Visibility = Visibility.Collapsed,
+            Children =
+            {
+                new StackPanel { Orientation = Microsoft.UI.Xaml.Controls.Orientation.Horizontal, Spacing = 12, Children = { firstNumber, lastNumber, withoutNumber } },
+                counterExample,
+            },
+        };
+
         // How fast the app reads the site: slower for sites that start asking whether you're human.
         var pace = new ComboBox
         {
@@ -164,8 +185,20 @@ public sealed partial class MainWindow
             return (chosen, WebPhotoNames.For(chosen, Naming(), numberedName.Text));
         }
 
+        // The numbered addresses, or null when the address has no counter or the numbers don't make sense.
+        IReadOnlyList<Uri>? Numbered() =>
+            UrlCounter.Expand(address.Text, firstNumber.Text, lastNumber.Text, withoutNumber.IsChecked == true);
+
+        bool AddressReady() => UrlCounter.IsIn(address.Text) ? Numbered() is not null : WebAddress.TryParse(address.Text, out _);
+
         void Update()
         {
+            var counting = UrlCounter.IsIn(address.Text);
+            counterRow.Visibility = counting ? Visibility.Visible : Visibility.Collapsed;
+            if (counting)
+                counterExample.Text = Numbered() is { } numbered
+                    ? Tr("Reads {0:N0} addresses, from {1} to {2}", numbered.Count, numbered[0].AbsoluteUri, numbered[^1].AbsoluteUri)
+                    : Tr("Enter a first and a last number, for up to {0:N0} numbers. 001 counts with three digits.", UrlCounter.MaxNumbers);
             var chosen = grid.SelectedItems.Count;
             chosenText.Text = Tr("{0:N0} of {1:N0} chosen", chosen, grid.Items.Count);
             numberedName.Visibility = Naming() == WebPhotoNaming.Numbered ? Visibility.Visible : Visibility.Collapsed;
@@ -174,15 +207,18 @@ public sealed partial class MainWindow
                 ? Tr("The photos go into {0}", Target())
                 : Tr("The photos go into {0}, for example as {1}", Target(),
                      WebSiteClient.FileNameFor(chosenPhotos[0].Url, null, names[0]));
-            find.IsEnabled = allowed.IsChecked == true && WebAddress.TryParse(address.Text, out _) && scanning is null;
+            find.IsEnabled = allowed.IsChecked == true && AddressReady() && scanning is null;
             if (dialog is not null)
                 dialog.IsPrimaryButtonEnabled = chosen > 0 && scanning is null && allowed.IsChecked == true;
         }
 
         async Task ScanAsync()
         {
-            if (!WebAddress.TryParse(address.Text, out var start) || allowed.IsChecked != true)
+            IReadOnlyList<Uri>? pages = UrlCounter.IsIn(address.Text) ? Numbered() : WebAddress.TryParse(address.Text, out var typed) ? [typed] : null;
+            if (pages is null || allowed.IsChecked != true)
                 return;
+            var start = pages[0];
+            var counted = UrlCounter.IsIn(address.Text);
             scanning?.Cancel();
             _previewLoading?.Cancel();
             scanning = new CancellationTokenSource();
@@ -206,7 +242,9 @@ public sealed partial class MainWindow
             {
                 var reported = new Progress<WebScanProgress>(p =>
                     status.Text = Tr("Reading the site… {0:N0} pages read, {1:N0} photos found so far", p.PagesRead, p.PhotosFound));
-                result = await Task.Run(() => WebGalleryScanner.ScanAsync(site, start, reported, cancel));
+                result = await Task.Run(() => counted
+                    ? WebGalleryScanner.ScanNumberedAsync(site, pages, reported, cancel)
+                    : WebGalleryScanner.ScanAsync(site, start, reported, cancel));
             }
             catch (Exception ex)
             {
@@ -379,14 +417,20 @@ public sealed partial class MainWindow
         carryOn.Click += async (_, _) => await CarryOnAsync();
         closeBrowser.Click += (_, _) => browserPanel.Visibility = Visibility.Collapsed;
         address.TextChanged += (_, _) => Update();
-        address.KeyDown += async (_, args) =>
+        firstNumber.TextChanged += (_, _) => Update();
+        lastNumber.TextChanged += (_, _) => Update();
+        withoutNumber.Click += (_, _) => Update();
+        async void FindOnEnter(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs args)
         {
             if (args.Key == VirtualKey.Enter && find.IsEnabled)
             {
                 args.Handled = true;
                 await ScanAsync();
             }
-        };
+        }
+        address.KeyDown += FindOnEnter;
+        firstNumber.KeyDown += FindOnEnter;
+        lastNumber.KeyDown += FindOnEnter;
         allowed.Click += (_, _) => Update();
         find.Click += async (_, _) => await ScanAsync();
         stop.Click += (_, _) => scanning?.Cancel();
@@ -417,7 +461,7 @@ public sealed partial class MainWindow
                 Content = new StackPanel
                 {
                     Spacing = 12,
-                    Children = { notice, allowed, addressRow, pace, progress, status, challengeBar, browserPanel, selectRow, grid, where, readerHost },
+                    Children = { notice, allowed, addressRow, counterHint, counterRow, pace, progress, status, challengeBar, browserPanel, selectRow, grid, where, readerHost },
                 },
             },
             PrimaryButtonText = Tr("Download"),
