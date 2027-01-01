@@ -71,10 +71,11 @@ public sealed partial class MainWindow
             ? MusicFit.Fit(slides, plan, plan.Reason == MusicReason.Picked, wantsCard && !slides[0].IsVideo, Departure.Seconds(departure))
             : null;
         var suggested = plan.First; // the length fit may put another song first
+        var allSongs = plan.Tracks;
         if (fit is { HasMusic: true })
             plan = new MusicPlan(fit.Songs, plan.Reason);
         var music = plan.Tracks.Count > 0
-            ? new SlideshowMusic(plan, ViewModel.MusicSource, ViewModel.SlideshowMusicVolume, s_animations, ViewModel.MusicBeats) { PlayOnce = fit is { HasMusic: true } }
+            ? new SlideshowMusic(plan, ViewModel.MusicSource, ViewModel.SlideshowMusicVolume, s_animations, ViewModel.MusicBeats) { PlayOnce = fit is { HasMusic: true }, All = allSongs }
             : null;
         var card = wantsCard ? TitleCards.Build(slides, titleName, titleCover, plan.Tracks.Count > 0 ? plan.Tracks[0] : null) : null;
         SlideshowLayer.ShowNames = ViewModel.SlideshowNames;

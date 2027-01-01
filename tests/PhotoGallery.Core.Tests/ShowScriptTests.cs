@@ -174,11 +174,21 @@ public class ShowScriptTests
     public void A_show_that_ends_with_its_music_plays_each_song_once_and_never_starts_the_first_again()
     {
         var songs = new[] { Tune("a", 60), Tune("b", 60) };
-        var once = ShowRecorder.LaySongs(songs, TimeSpan.FromSeconds(130), once: true);
+        var once = ShowRecorder.LaySongs(songs, TimeSpan.FromSeconds(124), once: true); // a few seconds may fade out in silence
         Assert.Equal(["a", "b"], once.Select(x => x.Song.Id));
         Assert.Equal(TimeSpan.FromSeconds(60), once[1].Start);
         var looped = ShowRecorder.LaySongs(songs, TimeSpan.FromSeconds(130), once: false);
         Assert.Equal(["a", "b", "a"], looped.Select(x => x.Song.Id));
+    }
+
+    [Fact]
+    public void A_show_that_outlasted_its_songs_gets_more_so_the_video_is_not_silent_at_the_end()
+    {
+        var reserve = new[] { Tune("b", 60) };
+        var songs = ShowRecorder.LaySongs([Tune("a", 148)], TimeSpan.FromSeconds(187), once: true, reserve: reserve);
+        Assert.Equal(["a", "b"], songs.Select(x => x.Song.Id));
+        var alone = ShowRecorder.LaySongs([Tune("a", 148)], TimeSpan.FromSeconds(187), once: true);
+        Assert.True(alone.Sum(s => s.Length.TotalSeconds) >= 187);
     }
 
     [Fact]

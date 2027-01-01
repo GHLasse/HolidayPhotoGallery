@@ -17,7 +17,7 @@ public sealed class SlideshowMusic : IDisposable, IBeatClock
     private const double FadeStep = 0.04; // per 50 ms: about a second from silent to full
     private readonly MediaPlayer _player = new() { AutoPlay = false, IsLoopingEnabled = false };
     private readonly DispatcherQueueTimer _fader;
-    private readonly MusicPlan _plan;
+    private MusicPlan _plan;
     private readonly ISongSource _source;
     private readonly IBeatLookup _beats;
     private readonly double _volume;
@@ -48,12 +48,23 @@ public sealed class SlideshowMusic : IDisposable, IBeatClock
     /// <summary>A song starts playing: the first one, and each one that follows when a song ends.</summary>
     public event Action<Song>? SongStarted;
 
+    /// <summary>Every song that suits the show, of which the plan is the part fitted to its length.</summary>
+    public IReadOnlyList<Song> All { get; init; } = [];
+
+    /// <summary>How many seconds the show still has to run (asked when the last planned song ends).</summary>
+    public Func<double>? StillToShow { get; set; }
+
+    /// <summary>The songs not in the plan, with their files, for a video that runs longer than the plan's songs.</summary>
+    public IReadOnlyList<(Song Song, string Path)> Reserve() => WithFiles(All.Where(s => !_plan.Tracks.Contains(s)));
+
+    private IReadOnlyList<(Song Song, string Path)> WithFiles(IEnumerable<Song> songs)
+        => songs.Select(t => (Song: t, Path: _source.PathOf(t))).Where(x => x.Path is not null).Select(x => (x.Song, x.Path!)).ToList();
+
     /// <summary>The song playing now.</summary>
     public Song? Current => _index >= 0 && _index < _plan.Tracks.Count ? _plan.Tracks[_index] : null;
 
     /// <summary>The songs of the show in playing order with their files, for a video made from the show (songs without a file are left out).</summary>
-    public IReadOnlyList<(Song Song, string Path)> Songs()
-        => _plan.Tracks.Select(t => (Song: t, Path: _source.PathOf(t))).Where(x => x.Path is not null).Select(x => (x.Song, x.Path!)).ToList();
+    public IReadOnlyList<(Song Song, string Path)> Songs() => WithFiles(_plan.Tracks);
 
     /// <summary>The beats of the song playing, when they are known (built-in songs ship with theirs, the user's own are found on this PC).</summary>
     public BeatGrid? Grid
@@ -163,7 +174,12 @@ public sealed class SlideshowMusic : IDisposable, IBeatClock
     private void PlayNext()
     {
         if (PlayOnce && _index >= 0 && _index + 1 >= _plan.Tracks.Count)
-            return;
+        {
+            // The show ran longer than it was fitted for (videos, special moves, skipping back): it does not go on in silence.
+            if (!(StillToShow?.Invoke() > MusicFit.MinTail) || MusicFit.NextSong(_plan.Tracks, All) is not { } next)
+                return;
+            _plan = new MusicPlan([.. _plan.Tracks, next], _plan.Reason);
+        }
         for (var tries = 0; tries < _plan.Tracks.Count; tries++)
         {
             _index = (_index + 1) % _plan.Tracks.Count;

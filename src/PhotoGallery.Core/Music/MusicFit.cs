@@ -33,6 +33,21 @@ public static class MusicFit
     /// <summary>How many songs one show may use at most (a show of many thousand photos still ends somewhere).</summary>
     public const int MaxSongs = 40;
 
+    /// <summary>A show that runs on past its last song by more than this gets another one; less is left to fade out in silence.</summary>
+    public const double MinTail = 5;
+
+    /// <summary>
+    /// The song to follow <paramref name="played"/> when a show fitted to them runs longer than planned (videos, special
+    /// moves, skipping back): one of <paramref name="all"/> not heard yet, else they start over with another than the last.
+    /// </summary>
+    public static Song? NextSong(IReadOnlyList<Song> played, IReadOnlyList<Song> all)
+    {
+        var songs = all.Where(s => s.DurationSec > 1).ToList();
+        return songs.FirstOrDefault(s => !played.Contains(s))
+            ?? songs.FirstOrDefault(s => played.Count == 0 || s != played[^1])
+            ?? songs.FirstOrDefault();
+    }
+
     /// <summary>How long the show takes at the aimed time per photo: the title card, the photos, a guess for each video.</summary>
     public static double TargetSeconds(IReadOnlyList<Slide> slides, bool titleCard, double extraSeconds = 0)
     {

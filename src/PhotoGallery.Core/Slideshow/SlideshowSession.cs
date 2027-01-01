@@ -162,6 +162,20 @@ public sealed class SlideshowSession
         return _dueAt.Value;
     }
 
+    /// <summary>Roughly how long the show still has to run: the slide on show and those to come, videos as guessed.</summary>
+    public double SecondsStillToShow
+    {
+        get
+        {
+            if (IsFinished)
+                return 0;
+            var left = WaitsForVideo ? Math.Max(0, MusicFit.VideoGuess - _shown.TotalSeconds) : RemainingSeconds();
+            for (var i = Index + 1; i < Slides.Count; i++)
+                left += Slides[i].IsVideo ? MusicFit.VideoGuess : PhotoTime.TotalSeconds;
+            return left;
+        }
+    }
+
     /// <summary>How much longer the photo on show will really stay, as far as is known now (the beat it is to change on, else its time).</summary>
     public double RemainingSeconds()
     {

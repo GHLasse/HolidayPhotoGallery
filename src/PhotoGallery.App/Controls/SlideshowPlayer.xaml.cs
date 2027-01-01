@@ -115,7 +115,7 @@ public sealed partial class SlideshowPlayer : UserControl
             recorder.Title(card, script.TitleLength);
         if (script.Departure is { } flight)
             recorder.Departure(flight.Move);
-        foreach (var song in ShowRecorder.LaySongs(songs, script.Length, music.PlayOnce))
+        foreach (var song in ShowRecorder.LaySongs(songs, script.Length, music.PlayOnce, reserve: music.Reserve()))
             recorder.Song(song.Song, song.Path, song.Length);
         return recorder.Finish();
     }
@@ -987,6 +987,8 @@ public sealed partial class SlideshowPlayer : UserControl
     private void StartMusic(SlideshowMusic? music, bool firstIsVideo, bool firstSongOnCard)
     {
         _music = music;
+        if (music is not null)
+            music.StillToShow = () => _session?.SecondsStillToShow ?? 0;
         _firstSongOnCard = firstSongOnCard;
         if (_session is not null)
             _session.Beats = music; // photos change in the song's rhythm when its beats are known
