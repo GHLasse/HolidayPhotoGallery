@@ -2234,6 +2234,13 @@ public sealed partial class MainWindow : Window
             OffContent = Tr("Off"),
             IsOn = ViewModel.SlideshowNames,
         };
+        var slideCaptions = new ToggleSwitch
+        {
+            Header = Tr("Show places and stories"),
+            OnContent = Tr("On"),
+            OffContent = Tr("Off"),
+            IsOn = ViewModel.SlideshowCaptions,
+        };
         var slideLightTable = new ToggleSwitch
         {
             Header = Tr("Special animations"),
@@ -2391,6 +2398,14 @@ public sealed partial class MainWindow : Window
                     Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
                 },
                 fromHomePanel,
+                new TextBlock { Text = Tr("Captions"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], Margin = new Thickness(0, 8, 0, 0) },
+                slideCaptions,
+                new TextBlock
+                {
+                    Text = Tr("The place and month appear at the bottom left when a new place or story starts, unless the animation before it already showed them."),
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
+                },
                 new TextBlock { Text = Tr("People"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], Margin = new Thickness(0, 8, 0, 0) },
                 slideNames,
                 new TextBlock
@@ -2814,7 +2829,7 @@ public sealed partial class MainWindow : Window
             ViewModel.SaveDefaultSort(defaultSort.SelectedIndex);
         ViewModel.SaveAutoAdvance(autoAdvance.IsOn);
         ViewModel.SaveSlideshow(MainViewModel.SlideshowSecondChoices[Math.Max(0, slideSeconds.SelectedIndex)], Math.Max(0, slideRating.SelectedIndex), slideLightTable.IsOn,
-            moveBoxes.Where(m => m.Value.IsChecked != true).Select(m => m.Key).ToList(), Math.Max(0, slideGap.SelectedIndex), titleCardBox.IsChecked == true, slideBetween.SelectedIndex == 1, slideNames.IsOn);
+            moveBoxes.Where(m => m.Value.IsChecked != true).Select(m => m.Key).ToList(), Math.Max(0, slideGap.SelectedIndex), titleCardBox.IsChecked == true, slideBetween.SelectedIndex == 1, slideNames.IsOn, slideCaptions.IsOn);
         ViewModel.SaveSlideshowHome(fromHome.IsOn, typedHome);
         ViewModel.SaveSlideshowMusic(slideMusic.IsOn, (int)musicVolume.Value, musicSong.SelectedIndex > 0 && musicSong.SelectedIndex <= musicSongs.Count ? musicSongs[musicSong.SelectedIndex - 1].Id : null, endWithMusic.IsOn, Math.Max(0, ownMusic.SelectedIndex), whySong.IsOn);
         ViewModel.SaveDiscoverMinRating(Math.Max(0, discoverRating.SelectedIndex));

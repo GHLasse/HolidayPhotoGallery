@@ -108,6 +108,9 @@ public sealed class LibrarySettings
     /// <summary>Slideshows (and videos made from them) draw a ring round a person's face and their name beside it, once per person.</summary>
     public bool SlideshowNames { get; set; } = true;
 
+    /// <summary>Slideshows (and videos made from them) show a caption where a new place or story starts.</summary>
+    public bool SlideshowCaptions { get; set; } = true;
+
     /// <summary>A trip show starts with the globe and a flight from home to the first photo's place (Settings › Slideshow).</summary>
     public bool SlideshowFromHome { get; set; }
 

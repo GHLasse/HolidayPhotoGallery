@@ -8,7 +8,10 @@ namespace PhotoGallery.Core.Video;
 /// <param name="Transition">The move from the slide before (a fade or cut for the first slide).</param>
 /// <param name="Hold">How long the slide stays on show, counted from the start of its move. Never shorter than the move.</param>
 /// <param name="Names">The names shown on the slide's faces while it was played, or null (none). A video draws them with the same functions (<see cref="NameLabelLayout.At"/>).</param>
-public sealed record ShowStep(Slide Slide, ISlideTransition Transition, TimeSpan Hold, StepNames? Names = null);
+public sealed record ShowStep(Slide Slide, ISlideTransition Transition, TimeSpan Hold, StepNames? Names = null, StepCaption? Caption = null);
+
+/// <summary>The caption shown on a step's photo: from <paramref name="RestAt"/> seconds into the step, for a photo that then stays <paramref name="HoldAtRest"/> (<see cref="CaptionTiming"/>).</summary>
+public sealed record StepCaption(StoryCaption Text, double RestAt, double HoldAtRest);
 
 /// <summary>
 /// The rings and names the live show drew on one slide. A frame at <c>t</c> seconds from the slide's start draws
@@ -121,6 +124,13 @@ public sealed class ShowRecorder
     {
         if (_steps.Count > 0)
             _steps[^1] = _steps[^1] with { Names = names };
+    }
+
+    /// <summary>The caption shown on the slide recorded last.</summary>
+    public void Caption(StepCaption caption)
+    {
+        if (_steps.Count > 0)
+            _steps[^1] = _steps[^1] with { Caption = caption };
     }
 
     /// <summary>The show opened with the flight from home (it ran, so the video shows all of it).</summary>

@@ -70,6 +70,12 @@ public sealed class WashingLineTransition : IStretchableMove
     public string LabelOf(DateTime taken, System.Globalization.CultureInfo culture) =>
         ShowTimes ? taken.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture) : taken.ToString("ddd d MMM", culture);
 
+    /// <summary>Whether the prints also carry their place, on a line of its own under the date: only when the move goes to another place.</summary>
+    public bool ShowPlaces => Prints[To].Place is { Name.Length: > 0 } to && Prints[From].Place is { } from && CaptionPlanner.IsNewPlace(from, to);
+
+    /// <summary>The place written under a print, or null.</summary>
+    public string? PlaceOf(int print) => ShowPlaces ? Prints[print].Place?.Name : null;
+
     public int From { get; }
 
     public int To { get; }

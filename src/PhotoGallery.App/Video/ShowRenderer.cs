@@ -41,7 +41,7 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
     public bool SameAsLast(TimeSpan time)
     {
         var moment = timeline.At(time);
-        var same = _lastStill >= 0 && moment.Index == _lastStill && IsStill(moment, time);
+        var same = _lastStill >= 0 && StillKey(moment) == _lastStill && IsStill(moment, time);
         if (same)
             StillFrames++;
         return same;
@@ -49,7 +49,14 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
 
     private bool IsStill(ShowMoment moment, TimeSpan time) =>
         moment.TitleT is null && moment.Flight is null && !moment.Step.Slide.IsVideo && (moment.Previous is null || moment.MoveT >= 1) && (timeline.Length - time).TotalSeconds >= 1
-        && (moment.Step.Names is null || moment.Local.TotalSeconds < moment.Step.Names.RestAt);
+        && (moment.Step.Names is null || moment.Local.TotalSeconds < moment.Step.Names.RestAt)
+        && CaptionPhase(moment) % 2 == 0; // a caption only changes the picture while it fades
+
+    private static int CaptionPhase(ShowMoment moment) =>
+        moment.Step.Caption is { } caption ? CaptionTiming.Phase(moment.Local.TotalSeconds - caption.RestAt, caption.HoldAtRest) : 0;
+
+    /// <summary>The slide and the part of its caption's time: the same for frames that look the same.</summary>
+    private static int StillKey(ShowMoment moment) => moment.Index * 8 + CaptionPhase(moment);
 
     private static readonly HashSet<string> Native = ["fade", "cut", "fade-in", "fade-out", "light-table", "washing-line", "face-to-face", "photo-pile"];
 
@@ -65,7 +72,7 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
     public async Task RenderAsync(int frame, TimeSpan time, CanvasRenderTarget target)
     {
         var moment = timeline.At(time);
-        var still = IsStill(moment, time) ? moment.Index : -1;
+        var still = IsStill(moment, time) ? StillKey(moment) : -1;
         _lastStill = -1;
         if (moment.Previous is not null && moment.Step.Transition is WashingLineTransition lineMove)
             await FitLineAsync(lineMove);
@@ -152,6 +159,8 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
             DrawTitle(ds, card, cover, titleT);
         if (moment.Step.Names is { } names && moment.TitleT is null)
             DrawNames(ds, names, local.TotalSeconds, style?.FaceColours().Accent ?? Color.FromArgb(255, 255, 122, 61));
+        if (moment.Step.Caption is { } caption && moment.TitleT is null)
+            DrawCaption(ds, caption, local.TotalSeconds);
         // The end of the show fades to black, like the player's closing fade.
         var left = (timeline.Length - time).TotalSeconds;
         if (left < 1)
@@ -262,8 +271,9 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
             if (line.Prints[i].Taken is { } taken)
             {
                 using var labelFormat = new CanvasTextFormat { FontSize = (float)(0.07 * u), FontFamily = "Ink Free", HorizontalAlignment = CanvasHorizontalAlignment.Center };
-                ds.DrawText(line.LabelOf(taken, style?.Culture ?? System.Globalization.CultureInfo.CurrentCulture),
-                            new Rect(-half, (print.Height + 0.02) * u, 2 * half, 0.12 * u), light, labelFormat);
+                var label = line.LabelOf(taken, style?.Culture ?? System.Globalization.CultureInfo.CurrentCulture);
+                ds.DrawText(line.PlaceOf(i) is { } place ? label + "\n" + place : label,
+                            new Rect(-half, (print.Height + 0.02) * u, 2 * half, 0.24 * u), light, labelFormat);
             }
         }
         ds.Transform = Matrix3x2.Identity;
@@ -545,6 +555,30 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
             await PrintAsync(pile.Picked, true);
     }
 
+
+    /// <summary>The caption at the bottom left, as the player shows it: the place, person or trip and, smaller, when.</summary>
+    private void DrawCaption(CanvasDrawingSession ds, StepCaption caption, double seconds)
+    {
+        var alpha = CaptionTiming.Alpha(seconds - caption.RestAt, caption.HoldAtRest);
+        if (alpha <= 0.002)
+            return;
+        var px = (float)(Math.Min(W, H) / 1080.0);
+        var room = (float)(W - 2 * 62 * px);
+        using var titleFormat = new CanvasTextFormat { FontSize = 24 * px, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontFamily = "Segoe UI Variable Text", WordWrapping = CanvasWordWrapping.NoWrap, TrimmingGranularity = CanvasTextTrimmingGranularity.Character };
+        using var detailFormat = new CanvasTextFormat { FontSize = 16 * px, FontFamily = "Segoe UI Variable Text", WordWrapping = CanvasWordWrapping.NoWrap, TrimmingGranularity = CanvasTextTrimmingGranularity.Character };
+        using var title = new CanvasTextLayout(ds, caption.Text.Title, titleFormat, Math.Min(800 * px, room), 100 * px);
+        using var detail = new CanvasTextLayout(ds, caption.Text.Detail ?? "", detailFormat, Math.Min(800 * px, room), 100 * px);
+        var titleHeight = (float)title.LayoutBounds.Height;
+        var detailHeight = caption.Text.Detail is null ? 0 : (float)detail.LayoutBounds.Height + px;
+        var width = (float)Math.Max(title.LayoutBounds.Width, caption.Text.Detail is null ? 0 : detail.LayoutBounds.Width) + 28 * px;
+        var height = titleHeight + detailHeight + 18 * px;
+        var left = 48 * px;
+        var top = (float)H - 48 * px - height;
+        ds.FillRoundedRectangle(left, top, width, height, 8 * px, 8 * px, WithAlpha(Color.FromArgb(0x99, 0, 0, 0), alpha));
+        ds.DrawTextLayout(title, left + 14 * px, top + 8 * px, WithAlpha(Color.FromArgb(255, 255, 255, 255), alpha));
+        if (caption.Text.Detail is not null)
+            ds.DrawTextLayout(detail, left + 14 * px, top + 8 * px + titleHeight + px, WithAlpha(Color.FromArgb(0xCC, 255, 255, 255), alpha));
+    }
 
     /// <summary>The names on the faces of a photo: a ring drawn round each face, then its name on a dark pill beside it.</summary>
     private void DrawNames(CanvasDrawingSession ds, StepNames names, double seconds, Color accent)

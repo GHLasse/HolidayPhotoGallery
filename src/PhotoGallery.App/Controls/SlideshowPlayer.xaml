@@ -73,6 +73,15 @@
             </StackPanel>
         </Border>
 
+        <!-- Where a new place or story starts (Settings › Slideshow): the place, person or trip and when, at the bottom left like the song at the bottom right. -->
+        <Border x:Name="CaptionView" Canvas.ZIndex="4" Opacity="0" Visibility="Collapsed" IsHitTestVisible="False" HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                Margin="48,0,48,48" Padding="14,8,14,10" CornerRadius="8" Background="#99000000">
+            <StackPanel Spacing="1">
+                <TextBlock x:Name="CaptionTitle" FontSize="24" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxWidth="800" />
+                <TextBlock x:Name="CaptionDetail" FontSize="16" Foreground="#CCFFFFFF" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxWidth="800" />
+            </StackPanel>
+        </Border>
+
         <!-- "Why this song" (Settings › Slideshow, off by default): a small note at the top left. -->
         <Border x:Name="WhyPanel" Canvas.ZIndex="6" Visibility="Collapsed" IsHitTestVisible="False" HorizontalAlignment="Left" VerticalAlignment="Top"
                 Margin="24" Padding="12,8" CornerRadius="8" Background="#B3000000" MaxWidth="560">
