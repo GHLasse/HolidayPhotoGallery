@@ -67,6 +67,28 @@ public sealed class PersonLinks
         }
     }
 
+    private PersonLinks()
+    {
+    }
+
+    /// <summary>The links that can be told from the slides alone (people on one photo), for when the people graph takes too long.</summary>
+    public static PersonLinks Of(IEnumerable<Slide> slides)
+    {
+        var links = new PersonLinks();
+        foreach (var names in slides.Select(s => (s.Faces ?? []).Select(f => f.Name).Distinct(StringComparer.CurrentCultureIgnoreCase).ToList()))
+        {
+            for (var i = 0; i < names.Count; i++)
+            {
+                for (var j = i + 1; j < names.Count; j++)
+                {
+                    links.Add(names[i], names[j], 1);
+                    links.Add(names[j], names[i], 1);
+                }
+            }
+        }
+        return links;
+    }
+
     private void Add(string a, string b, double strength)
     {
         if (!_ties.TryGetValue(a, out var row))

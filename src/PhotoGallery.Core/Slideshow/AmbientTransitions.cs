@@ -212,6 +212,7 @@ public sealed class AmbientPlanner(LandMask? land = null, Random? random = null,
     /// <summary>
     /// Whether the show runs in time order (an album or folder). A show that is not (Highlights, favourite people, Discover shelves,
     /// the endless show) has no trigger from a new day, place or scene: a suitable special move comes every few photos.
+    /// The endless show plans its own moves (<see cref="Slide.Story"/>).
     /// </summary>
     public bool Chronological { get; set; } = true;
 
@@ -267,6 +268,8 @@ public sealed class AmbientPlanner(LandMask? land = null, Random? random = null,
         if (from.IsVideo || to.IsVideo || !forward)
             return _options.Plain(true);
         around ??= Neighbours.None;
+        if (to.Story > 0)
+            return to.Story == from.Story ? _options.Plain(true) : IntoStory(from, to, around);
         if (!Chronological)
             return ChooseMixed(from, to, around);
         if (_target == 0)
@@ -313,6 +316,20 @@ public sealed class AmbientPlanner(LandMask? land = null, Random? random = null,
             return special;
         }
         return _options.Plain(true);
+    }
+
+    /// <summary>The move the endless show planned into its next story (<see cref="Discover.StoryShow"/>), else the light table. Inside a story photos just follow each other.</summary>
+    private ISlideTransition IntoStory(Slide from, Slide to, Neighbours around)
+    {
+        ISlideTransition? move = !_options.IsOn(to.Opens ?? "") ? null : to.Opens switch
+        {
+            AmbientOptions.Travel when IsFar(from, to) => new TravelTransition(from.Place!, to.Place!),
+            AmbientOptions.Trip when IsShortTrip(from, to) => new TripTransition(from.Place!, to.Place!, TripTransition.VehicleFor(from.Place!, to.Place!, land)),
+            AmbientOptions.FaceToFace => FaceToFace(from, to, around),
+            AmbientOptions.PhotoPile => PhotoPile(from, to, around),
+            _ => null,
+        };
+        return move ?? (_options.IsOn(AmbientOptions.LightTable) ? new LightTableTransition() : _options.Plain(true));
     }
 
     /// <summary>
