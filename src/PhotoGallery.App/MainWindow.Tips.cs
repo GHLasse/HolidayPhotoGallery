@@ -25,7 +25,7 @@ public sealed partial class MainWindow
         else if (workspace == Workspace.People)
             ViewModel.TipOnce("people", Tr("Tip: Library › Find people looks for faces in the photos shown. Click a person to see their photos."));
         else if (workspace == Workspace.Discover)
-            ViewModel.TipOnce("discover", Tr("Tip: Discover shows your photos with {0} stars or more. Click a card to play it as a slideshow.", ViewModel.DiscoverMinRating));
+            ViewModel.TipOnce("discover", Tr("Tip: Discover shows your best photos. Click a card to play it as a slideshow."));
     }
 
     /// <summary>Counts clicks on a command with a key; the third one brings a hint naming the key.</summary>

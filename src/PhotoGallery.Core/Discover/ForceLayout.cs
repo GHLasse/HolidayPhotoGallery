@@ -417,7 +417,7 @@ public sealed class ForceLayout
             X[i] = left - Radius[i] * 0.5;
             Y[i] = y - Radius[i] * 0.5;
             Vx[i] = Vy[i] = 0;
-            y -= Radius[i] * 2 + 10;
+            y -= Radius[i] * 3.2 + 10; // room for the name under the face
         }
     }
 

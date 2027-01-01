@@ -43,6 +43,35 @@ public sealed class HighlightsTests
     }
 
     [Fact]
+    public void AutomaticWidensFromFiveStarsUntilThereAreEnoughPhotos()
+    {
+        static List<IndexedPhoto> Rated(int rating, int count) =>
+            Enumerable.Range(0, count).Select(i => Photo(new DateTime(2024, 1, 1).AddHours(i), rating)).ToList();
+        StarLevel Level(params List<IndexedPhoto>[] sets) => Highlights.LevelFor(sets.SelectMany(x => x), Highlights.Automatic);
+
+        Assert.Equal(new StarLevel(5), Level(Rated(5, 100), Rated(4, 50)));
+        Assert.Equal(new StarLevel(4), Level(Rated(5, 60), Rated(4, 60), Rated(0, 500)));
+        Assert.Equal(new StarLevel(3), Level(Rated(4, 50), Rated(3, 50)));
+        Assert.Equal(new StarLevel(3, true), Level(Rated(5, 1), Rated(0, 120), Rated(1, 200)));
+        Assert.Equal(StarLevel.All, Level(Rated(5, 1), Rated(2, 20)));
+        Assert.Equal(new StarLevel(3), Highlights.LevelFor(Rated(5, 500), 3)); // a fixed minimum stays fixed
+    }
+
+    [Fact]
+    public void AutomaticWidensATripAndAYearThatHaveNoBestPhotos()
+    {
+        var photos = HomeLife();
+        photos.AddRange(Enumerable.Range(0, 120).Select(i => Photo(new DateTime(2024, 12, 20).AddMinutes(i), 5, Hamburg)));
+        photos.AddRange(Enumerable.Range(0, 5).Select(i => Photo(new DateTime(2022, 6, 1).AddDays(i), 0, Lisbon)));
+
+        var set = Highlights.Build(photos, new DateTime(2025, 1, 1), Highlights.Automatic);
+
+        Assert.Equal(new StarLevel(5), set.Level);
+        Assert.Equal(5, Assert.Single(set.Trips).Photos.Count);
+        Assert.Equal(5, set.BestOfYear.Single(y => y.Year == 2022).Photos.Count);
+    }
+
+    [Fact]
     public void HomeIsWhereThePhotosOfMostMonthsAre()
     {
         var photos = HomeLife();
