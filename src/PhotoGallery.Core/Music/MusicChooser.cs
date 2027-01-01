@@ -8,6 +8,10 @@ public enum MusicReason
     Occasion, RegionalParty, Party, Region, Scenery, OldPhotos, Fallback, Picked, OwnMusic,
 }
 
+/// <summary>The facts about a show's photos behind the choice of a song (<see cref="MusicChooser.Facts"/>).</summary>
+public sealed record ChoiceFacts(int Photos, IReadOnlyList<(string Tag, float Share)> TopTags,
+    IReadOnlyList<(string Tag, float Share)> MatchingTags, float MatchingShare, string? MainCountry, string? RegionCountry, int? Year);
+
 /// <summary>The songs for a show in playing order, and why the first one was chosen.</summary>
 public sealed record MusicPlan(IReadOnlyList<Song> Tracks, MusicReason Reason)
 {
@@ -31,6 +35,27 @@ public sealed record MusicPlan(IReadOnlyList<Song> Tracks, MusicReason Reason)
 /// </summary>
 public static class MusicChooser
 {
+    /// <summary>
+    /// What these slides hold that speaks for (or against) a song, for the "why this song" note: the most used tags,
+    /// the tags that match the song's and on how many photos, the country most photos are from and the middle year.
+    /// </summary>
+    public static ChoiceFacts Facts(IReadOnlyList<Slide> slides, Song? song, string? homeCountry)
+    {
+        static string Leaf(string tag) => tag.Split('/', '|')[^1].Trim();
+        List<(string Tag, float Share)> Top(Func<string, bool> wanted) => slides
+            .SelectMany(s => (s.Tags ?? []).Select(Leaf).Where(t => t.Length > 0 && wanted(t)).Distinct(StringComparer.OrdinalIgnoreCase))
+            .GroupBy(t => t, StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
+            .Take(3).Select(g => (g.Key, (float)g.Count() / slides.Count)).ToList();
+        var matching = song is null || song.Tags.Count == 0 ? [] : Top(t => Matches(t, song.Tags));
+        var share = song is null || song.Tags.Count == 0 || slides.Count == 0 ? 0 : (float)Share(slides, song);
+        var country = slides.Where(s => !string.IsNullOrEmpty(s.Country)).GroupBy(s => s.Country!.ToUpperInvariant())
+            .OrderByDescending(g => g.Count()).FirstOrDefault()?.Key;
+        var years = slides.Select(s => s.Taken?.Year).OfType<int>().Order().ToList();
+        return new ChoiceFacts(slides.Count, Top(_ => true), matching, share, country,
+            DominantCountry(slides, homeCountry), years.Count > 0 ? years[years.Count / 2] : null);
+    }
+
     public const double OccasionShare = 0.25, RegionShare = 0.40, SceneryShare = 0.20, OldPhotoYears = 20;
 
     /// <summary>A show spanning more than this many days is a long trip: a few photos of an occasion don't make its character.</summary>

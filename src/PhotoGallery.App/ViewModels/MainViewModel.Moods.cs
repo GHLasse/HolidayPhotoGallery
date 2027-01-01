@@ -126,10 +126,18 @@ public sealed partial class MainViewModel
     /// </summary>
     private MusicPlan MoodPlan(IReadOnlyList<Slide> slides, int seed, bool withBuiltIn)
     {
-        if (!IsClapModelInstalled || slides.Count == 0)
+        if (slides.Count == 0)
             return MusicPlan.None;
+        if (!IsClapModelInstalled)
+        {
+            _whyShuffle = Tr("the mood finder is not installed (Settings › Slideshow)");
+            return MusicPlan.None;
+        }
         if (_moodPromptVectors is null)
         {
+            _whyShuffle = IsTagModelInstalled
+                ? Tr("matching by mood was still getting ready; the next show can use it")
+                : Tr("the automatic tagging model is not installed");
             _ = WarmMoodPromptsAsync();
             return MusicPlan.None;
         }
@@ -141,7 +149,10 @@ public sealed partial class MainViewModel
                 pictures.Add(v);
         var photos = MoodProfile.FromPhotos(pictures, _moodPromptVectors);
         if (photos.Shares.Count == 0)
+        {
+            _whyShuffle = Tr("these photos have not been analysed by automatic tagging yet");
             return MusicPlan.None;
+        }
         var embeddings = MusicIndex.GetMoods();
         var songs = MusicIndex.GetUsable().Where(t => embeddings.ContainsKey(t.Path) && File.Exists(t.Path))
             .Select(t => (t, moods.ProfileOf(embeddings[t.Path])));
@@ -160,17 +171,23 @@ public sealed partial class MainViewModel
         var ownFits = ranked.Select(r => (OwnMusic.ToSong(r.Track), r.Fit)).ToList();
         var best = Math.Max(ownFits.Count > 0 ? ownFits.Max(x => x.Fit) : 0, built.Count > 0 ? built.Max(x => x.Fit) : 0);
         if (best < MoodChooser.GoodFit * 0.5f)
+        {
+            _whyShuffle = ownFits.Count == 0
+                ? Tr("the moods of your songs have not been found yet")
+                : Tr("no song’s mood suits these photos well enough");
             return MusicPlan.None;
+        }
         foreach (var (track, _) in ranked.Take(3))
             _recentSongs.Add(track.Path);
         var merged = MoodChooser.Merge(ownFits, built, OwnMusic.Candidates);
         if (SlideshowWhySong)
         {
             // The same order as Merge: best fit first, own songs ahead of built-in ones among equals.
-            var entries = scored.Select(r => new WhyEntry(OwnMusic.ToSong(r.Track).Title, true, r.Fit, r.Parts, r.Mood))
-                .Concat(built.Select(b => new WhyEntry(b.Song.Title, false, b.Fit, null, moods.ProfileOf(moods.BuiltInSongs[b.Song.Id]))))
+            var entries = scored.Select(r => new WhyEntry(r.Track.Title, true, r.Fit, r.Parts, r.Mood, OwnMusic.ToSong(r.Track).Id))
+                .Concat(built.Select(b => new WhyEntry(b.Song.Title, false, b.Fit, null, moods.ProfileOf(moods.BuiltInSongs[b.Song.Id]), b.Song.Id)))
                 .OrderByDescending(e => e.Fit).ToList();
-            _why = WhyReport.Build(photos, moodIds, entries);
+            _why = entries;
+            _whyPhotos = photos;
         }
         var reason = MusicReason.OwnMusic; // "chosen by mood": built-in and own songs mixed
         return new MusicPlan(merged, reason);
