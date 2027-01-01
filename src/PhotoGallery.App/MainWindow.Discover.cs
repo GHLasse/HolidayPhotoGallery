@@ -61,7 +61,7 @@ public sealed partial class MainWindow
         DiscoverShelves.Children.Clear();
         var min = ViewModel.DiscoverMinRating;
         DiscoverSummary.Text = set.HighlightCount == 0 ? ""
-            : Tr("{0:N0} highlights with {1} stars or more", set.HighlightCount, min);
+            : DiscoverSummaryText(set.HighlightCount, set.Level);
         if (set.HighlightCount == 0)
         {
             DiscoverShelves.Children.Add(EmptyDiscoverCard(min));
@@ -78,7 +78,7 @@ public sealed partial class MainWindow
         else
             DiscoverShelves.Children.Add(ShelfHint(Tr("Your trips"), set.Homes.Count == 0
                 ? Tr("Trips are found from where the photos were taken. Give your photos a place on the map, and your trips show here.")
-                : Tr("No trips with {0} stars or more yet.", min)));
+                : min == Highlights.Automatic ? Tr("No trips yet.") : Tr("No trips with {0} stars or more yet.", min)));
         var people = PeopleShelf(set);
         if (people is not null)
             DiscoverShelves.Children.Add(people);
@@ -89,10 +89,30 @@ public sealed partial class MainWindow
         ResumeDiscoverHero();
     }
 
-    /// <summary>The endless show: every highlight in random order, again and again; date, place and scene trigger nothing.</summary>
-    private void DiscoverEndless_Click(object sender, RoutedEventArgs e) => PlayEndless();
+    /// <summary>The endless show: all highlights again and again, as small stories (a person, a trip, a place) that the special moves lead into.</summary>
+    private async void DiscoverEndless_Click(object sender, RoutedEventArgs e)
+    {
+        DiscoverEndlessButton.IsEnabled = false; // the order takes a moment to plan
+        try
+        {
+            await PlayEndlessAsync();
+        }
+        catch (Exception ex)
+        {
+            App.Trace($"endless slideshow: {ex.Message}");
+            ViewModel.Warn(ex.Message);
+            ResumeDiscoverHero();
+        }
+        finally
+        {
+            DiscoverEndlessButton.IsEnabled = true;
+        }
+    }
 
-    private void PlayEndless()
+    /// <summary>How long the endless show waits for the people graph; after that it goes by who is on a photo together.</summary>
+    private static readonly TimeSpan EndlessGraphWait = TimeSpan.FromSeconds(3);
+
+    private async Task PlayEndlessAsync()
     {
         var set = _discoverSet;
         StopDiscoverHero();
@@ -102,9 +122,37 @@ public sealed partial class MainWindow
             ResumeDiscoverHero();
             return;
         }
-        var slides = ViewModel.SlidesOf(EndlessShow.Order(photos, Random.Shared));
+        var highlights = ViewModel.SlidesOf(photos);
+        var trips = set.Trips.Select(t => t.Photos.Select(p => p.Path).ToList()).ToList();
+        var options = ViewModel.SlideshowMoves;
+        var privateMode = ViewModel.IsPrivateMode;
+        var links = await EndlessLinksAsync(highlights);
+        var slides = await Task.Run(() => StoryShow.Order(highlights, trips, links, options, Random.Shared));
+        if (_workspace != Workspace.Discover || ViewModel.IsPrivateMode != privateMode)
+            return; // another page was opened or the private photos were locked meanwhile
         StartSlideshow(slides, chronological: false, fitToMusic: false); // endless: a fixed time per photo
     }
+
+    private async Task<PersonLinks> EndlessLinksAsync(IReadOnlyList<Slide> highlights)
+    {
+        try
+        {
+            return new PersonLinks(await ViewModel.PeopleGraphAsync().WaitAsync(EndlessGraphWait));
+        }
+        catch (Exception ex)
+        {
+            App.Trace($"endless slideshow people links: {ex.Message}");
+            return PersonLinks.Of(highlights);
+        }
+    }
+
+    private static string DiscoverSummaryText(int count, StarLevel level) => level switch
+    {
+        { Unrated: true, MinRating: <= 1 } => Tr("{0:N0} highlights from all your photos", count),
+        { Unrated: true } => Tr("{0:N0} highlights with {1} stars or more, and unrated ones", count, level.MinRating),
+        { MinRating: 5 } => Tr("{0:N0} highlights with 5 stars", count),
+        _ => Tr("{0:N0} highlights with {1} stars or more", count, level.MinRating),
+    };
 
     private UIElement EmptyDiscoverCard(int min) => new Border
     {
@@ -121,7 +169,9 @@ public sealed partial class MainWindow
                 new TextBlock { Text = Tr("Nothing to discover yet"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] },
                 new TextBlock
                 {
-                    Text = Tr("Rate some photos with {0} stars or more and name some people, and Discover fills itself. The fewest stars a highlight needs is set in Settings › App.", min),
+                    Text = min == Highlights.Automatic
+                        ? Tr("Add photos with a date and name some people, and Discover fills itself.")
+                        : Tr("Rate some photos with {0} stars or more and name some people, and Discover fills itself. The fewest stars a highlight needs is set in Settings › App.", min),
                     TextWrapping = TextWrapping.Wrap,
                     Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
                 },
