@@ -556,4 +556,70 @@ public sealed class WebImportTests
         Assert.Equal(700, large.Width);
         Assert.Single(rendered);
     }
+
+    [Theory]
+    [InlineData("1", "3", false, "p1,p2,p3")]
+    [InlineData("001", "3", false, "p001,p002,p003")]
+    [InlineData("1", "2", true, "p,p1,p2")]
+    [InlineData("9", "10", false, "p9,p10")]
+    public void A_counter_writes_out_the_addresses(string from, string to, bool firstWithout, string expected)
+    {
+        var pages = UrlCounter.Expand("example.com/holiday/p{n}.html", from, to, firstWithout);
+        Assert.Equal(expected.Split(',').Select(n => $"https://example.com/holiday/{n}.html"), pages!.Select(p => p.ToString()));
+    }
+
+    [Theory]
+    [InlineData("https://example.com/p.html", "1", "3")]
+    [InlineData("https://example.com/p{n}.html", "3", "1")]
+    [InlineData("https://example.com/p{n}.html", "", "3")]
+    [InlineData("https://example.com/p{n}.html", "1", "100000")]
+    [InlineData("https://www{n}.example.com/", "1", "3")]
+    public void A_counter_that_makes_no_sense_gives_nothing(string address, string from, string to) =>
+        Assert.Null(UrlCounter.Expand(address, from, to));
+
+    [Fact]
+    public async Task Numbered_pages_are_all_read_past_gaps_and_repeats()
+    {
+        var site = new FakeSite();
+        const string root = "https://example.com/holiday/";
+        string Html(string photo) => $"""<html><body><img src="logo.png"><img src="{photo}.jpg"><a href="more.html">more</a></body></html>""";
+        site.Pages[root + "p2.html"] = Html("b");
+        site.Pages[root + "p3.html"] = Html("c");
+        site.Pages[root + "p5.html"] = Html("e");
+        site.Pages[root + "p6.html"] = Html("e"); // past the end the site repeats its last page
+        site.Pages[root + "p7.html"] = Html("e");
+        using var client = Client(site);
+
+        var result = await WebGalleryScanner.ScanNumberedAsync(client, UrlCounter.Expand(root + "p{n}.html", "1", "7")!);
+
+        Assert.Equal(WebFetchFailure.None, result.StartFailure);
+        Assert.Equal(["b.jpg", "c.jpg", "e.jpg"], result.Photos.Select(p => p.Name));
+        Assert.Equal(2, result.LinksFailed); // p1 and p4
+        Assert.DoesNotContain(root + "more.html", site.Requests);
+    }
+
+    [Fact]
+    public async Task Numbered_photos_are_read_as_they_are()
+    {
+        var site = new FakeSite();
+        byte[] jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0, 0, 0, 0, 0, 0, 0, 0];
+        site.Files["https://example.com/holiday/01.jpg"] = jpeg;
+        site.Files["https://example.com/holiday/02.jpg"] = jpeg;
+        using var client = Client(site);
+
+        var result = await WebGalleryScanner.ScanNumberedAsync(client, UrlCounter.Expand("https://example.com/holiday/{n}.jpg", "01", "02")!);
+
+        Assert.Equal(["01.jpg", "02.jpg"], result.Photos.Select(p => p.Name));
+    }
+
+    [Fact]
+    public async Task Numbered_pages_that_are_all_missing_say_so()
+    {
+        using var client = Client(new FakeSite());
+
+        var result = await WebGalleryScanner.ScanNumberedAsync(client, UrlCounter.Expand("https://example.com/holiday/x{n}.html", "1", "3")!);
+
+        Assert.Equal(WebFetchFailure.Failed, result.StartFailure);
+        Assert.Empty(result.Photos);
+    }
 }
