@@ -49,7 +49,8 @@ public sealed record HighlightSet(
     IReadOnlyList<Destination> Countries,
     IReadOnlyList<Destination> Cities,
     IReadOnlyList<GeoPosition> Homes,
-    int HighlightCount)
+    int HighlightCount,
+                                  StarLevel Level = default)
 {
     public static readonly HighlightSet Empty = new([], [], [], [], [], [], [], [], 0);
 
@@ -79,9 +80,41 @@ public sealed record HighlightSet(
 /// trips and home are found again whenever the page is built, so there is nothing to keep in step.</item>
 /// </list>
 /// </summary>
+/// <summary>Which photos count as highlights by their stars: at least <see cref="MinRating"/>, plus unrated ones if <see cref="Unrated"/>.</summary>
+public readonly record struct StarLevel(int MinRating, bool Unrated = false)
+{
+    /// <summary>The widening steps of automatic mode: 5 stars, then 4 up, 3 up, 3 up with unrated, everything.</summary>
+    public static readonly IReadOnlyList<StarLevel> Steps = [new(5), new(4), new(3), new(3, true), new(1, true)];
+
+    public static StarLevel All => Steps[^1];
+
+    public bool Allows(int rating) => rating >= MinRating || (Unrated && rating <= 0);
+
+    /// <summary>The first step that yields <paramref name="target"/> photos, or everything if none does.</summary>
+    public static StarLevel Reaching(IEnumerable<IndexedPhoto> photos, int target)
+    {
+        var ratings = photos.Select(p => p.Rating).ToList();
+        foreach (var step in Steps)
+        {
+            if (ratings.Count(step.Allows) >= target)
+                return step;
+        }
+        return All;
+    }
+}
+
 public static class Highlights
 {
     public const int DefaultMinRating = 3;
+
+    /// <summary>As a minimum rating: widen from 5 stars until there are enough photos.</summary>
+    public const int Automatic = 0;
+
+    /// <summary>Automatic mode stops widening once Discover has this many photos.</summary>
+    public const int EnoughPhotos = 100;
+
+    /// <summary>In automatic mode a year with fewer highlights than this widens on its own.</summary>
+    public const int EnoughPerYear = 12;
 
     /// <summary>On this day looks this many days either side of today's date in earlier years.</summary>
     public const int OnThisDayWindow = 3;
@@ -107,27 +140,53 @@ public static class Highlights
     {
         stackOf ??= _ => null;
         var hidden = new HashSet<string>((hiddenPeople ?? []).Select(n => n.Trim()), StringComparer.CurrentCultureIgnoreCase);
-        var highlights = BestFirst(photos.Where(p => IsHighlight(p, minRating)));
+        var level = LevelFor(photos, minRating);
+        var highlights = BestFirst(photos.Where(p => IsHighlight(p, level)));
         highlights = OncePerStack(highlights, stackOf);
         var kept = new HashSet<IndexedPhoto>(highlights, ReferenceEqualityComparer.Instance);
         homes ??= FindHomes(photos);
-        var trips = FindTrips(photos, homes, kept, albums ?? []);
+        Func<IReadOnlyList<IndexedPhoto>, int, IReadOnlyList<IndexedPhoto>>? widen = minRating != Automatic ? null : (group, target) =>
+        {
+            var own = StarLevel.Reaching(group, target);
+            return OncePerStack(BestFirst(group.Where(p => IsHighlight(p, own))), stackOf);
+        };
+        var trips = FindTrips(photos, homes, kept, albums ?? [], widen);
         var (countries, cities) = TopDestinations(trips.All, kept);
         return new HighlightSet(
             OnThisDay(highlights, today),
             trips.WithHighlights,
-            BestOfYear(highlights),
+            BestOfYear(widen is null ? highlights : WidenYears(photos, highlights, widen)),
             FavouritePeople(highlights, hidden: hidden),
             FavouritePeople(highlights, since: today.Date.AddYears(-1), hidden: hidden),
             countries,
             cities,
             homes,
-            highlights.Count);
+            highlights.Count,
+            level);
+    }
+
+    /// <summary>The stars a highlight needs: the fixed minimum, or with <see cref="Automatic"/> the first step with enough photos.</summary>
+    public static StarLevel LevelFor(IEnumerable<IndexedPhoto> photos, int minRating) =>
+        minRating != Automatic ? new StarLevel(Math.Clamp(minRating, 1, 5))
+        : StarLevel.Reaching(photos.Where(p => !p.Rejected && p.DateTaken is not null), EnoughPhotos);
+
+    /// <summary>The highlights, with years that have only a few of them at the overall level widened on their own.</summary>
+    private static List<IndexedPhoto> WidenYears(IReadOnlyList<IndexedPhoto> photos, List<IndexedPhoto> highlights,
+                                                 Func<IReadOnlyList<IndexedPhoto>, int, IReadOnlyList<IndexedPhoto>> widen)
+    {
+        var have = highlights.ToLookup(p => p.DateTaken!.Value.Local.Year);
+        return BestFirst(photos.Where(p => !p.Rejected && p.DateTaken is not null)
+                               .GroupBy(p => p.DateTaken!.Value.Local.Year)
+                               .SelectMany(year => have[year.Key].Count() >= EnoughPerYear
+                                                   ? have[year.Key] : widen(year.ToList(), EnoughPerYear)));
     }
 
     /// <summary>Whether a photo may appear in Discover at all.</summary>
     public static bool IsHighlight(IndexedPhoto photo, int minRating) =>
-        !photo.Rejected && photo.Rating >= Math.Clamp(minRating, 1, 5) && photo.DateTaken is not null;
+        IsHighlight(photo, new StarLevel(Math.Clamp(minRating, 1, 5)));
+
+    public static bool IsHighlight(IndexedPhoto photo, StarLevel level) =>
+        !photo.Rejected && level.Allows(photo.Rating) && photo.DateTaken is not null;
 
     /// <summary>Most stars first, then flagged, then the newest; photos before videos among equals.</summary>
     public static List<IndexedPhoto> BestFirst(IEnumerable<IndexedPhoto> photos) =>
@@ -283,7 +342,8 @@ public static class Highlights
         FindTrips(photos, homes, new HashSet<IndexedPhoto>(photos.Where(isHighlight), ReferenceEqualityComparer.Instance), albums ?? []).WithHighlights;
 
     private static FoundTrips FindTrips(IReadOnlyList<IndexedPhoto> photos, IReadOnlyList<GeoPosition> homes,
-                                        HashSet<IndexedPhoto> highlights, IReadOnlyList<AlbumSpan> albums)
+                                        HashSet<IndexedPhoto> highlights, IReadOnlyList<AlbumSpan> albums,
+                                        Func<IReadOnlyList<IndexedPhoto>, int, IReadOnlyList<IndexedPhoto>>? widen = null)
     {
         var all = new List<(Trip, IReadOnlyList<IndexedPhoto>)>();
         if (homes.Count == 0)
@@ -296,7 +356,7 @@ public static class Highlights
         var run = new List<(IndexedPhoto Photo, Where Where)>();
         void Close()
         {
-            if (MakeTrip(run, homes, highlights, albums) is { } trip)
+            if (MakeTrip(run, homes, highlights, albums, widen) is { } trip)
                 all.Add(trip);
             run.Clear();
         }
@@ -318,7 +378,8 @@ public static class Highlights
     }
 
     private static (Trip, IReadOnlyList<IndexedPhoto>)? MakeTrip(List<(IndexedPhoto Photo, Where Where)> run, IReadOnlyList<GeoPosition> homes,
-                                                                 HashSet<IndexedPhoto> highlights, IReadOnlyList<AlbumSpan> albums)
+                                                                 HashSet<IndexedPhoto> highlights, IReadOnlyList<AlbumSpan> albums,
+                                                                 Func<IReadOnlyList<IndexedPhoto>, int, IReadOnlyList<IndexedPhoto>>? widen)
     {
         var first = run.FindIndex(r => r.Where == Where.Away);
         if (first < 0)
@@ -347,6 +408,8 @@ public static class Highlights
                               .OrderByDescending(g => g.Count()).Select(g => g.Key).ToList();
         var album = AlbumFor(from, to, albums);
         var best = BestFirst(photos.Where(highlights.Contains));
+        if (best.Count < MinTripPhotos && widen is not null)
+            best = widen(photos, MinTripPhotos).ToList();
         var shown = best.OrderBy(p => p.DateTaken!.Value.Local).ToList();
         var cover = best.FirstOrDefault(p => !p.IsVideo) ?? best.FirstOrDefault() ?? photos[0];
         var trip = new Trip(album?.Name ?? PlaceNameOf(photos), album?.Folder, from, to, shown, cover, countries);

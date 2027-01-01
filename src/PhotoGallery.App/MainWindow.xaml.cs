@@ -2356,10 +2356,11 @@ public sealed partial class MainWindow : Window
         musicSong.SelectedIndex = Math.Max(0, musicSongs.ToList().FindIndex(t => t.Id == ViewModel.SlideshowMusicTrack) + 1);
         // Discover (DS-1): the fewest stars a highlight needs.
         var discoverRating = new ComboBox { Header = Tr("Highlights need"), MinWidth = 320 };
+        discoverRating.Items.Add(Tr("Automatic (best first, wider when there are few)"));
         discoverRating.Items.Add(Tr("1 star or more"));
         for (var minStars = 2; minStars <= 5; minStars++)
             discoverRating.Items.Add(minStars == 5 ? Tr("5 stars only") : Tr("{0} stars or more", minStars));
-        discoverRating.SelectedIndex = ViewModel.DiscoverMinRating - 1;
+        discoverRating.SelectedIndex = ViewModel.DiscoverMinRating;
         var discoverCount = new ComboBox { Header = Tr("Photos in one play"), MinWidth = 320 };
         foreach (var choice in SlideSampler.CountChoices)
             discoverCount.Items.Add(Tr("{0} photos", choice));
@@ -2816,7 +2817,7 @@ public sealed partial class MainWindow : Window
             moveBoxes.Where(m => m.Value.IsChecked != true).Select(m => m.Key).ToList(), Math.Max(0, slideGap.SelectedIndex), titleCardBox.IsChecked == true, slideBetween.SelectedIndex == 1, slideNames.IsOn);
         ViewModel.SaveSlideshowHome(fromHome.IsOn, typedHome);
         ViewModel.SaveSlideshowMusic(slideMusic.IsOn, (int)musicVolume.Value, musicSong.SelectedIndex > 0 && musicSong.SelectedIndex <= musicSongs.Count ? musicSongs[musicSong.SelectedIndex - 1].Id : null, endWithMusic.IsOn, Math.Max(0, ownMusic.SelectedIndex), whySong.IsOn);
-        ViewModel.SaveDiscoverMinRating(Math.Max(0, discoverRating.SelectedIndex) + 1);
+        ViewModel.SaveDiscoverMinRating(Math.Max(0, discoverRating.SelectedIndex));
         ViewModel.SaveDiscoverPlayCount(SlideSampler.CountChoices[Math.Max(0, discoverCount.SelectedIndex)]);
         if (_workspace == Workspace.Discover)
             _ = ShowDiscoverPageAsync();
