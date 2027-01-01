@@ -11,7 +11,8 @@ public static class GraphStructure
     public const double HubShare = 0.4;
 
     /// <summary>With fewer people than this there is no hub: in a tiny graph everybody is linked to everybody.</summary>
-    public const int HubMinPeople = 6;
+    /// <summary>In networks with fewer linked people nobody is taken out: there is room to draw everyone's links.</summary>
+    public const int HubMinPeople = 30;
 
     /// <summary>The strongest links kept for each person in the default view.</summary>
     public const int BackbonePerPerson = 3;

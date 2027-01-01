@@ -61,7 +61,7 @@ public sealed partial class MainWindow
         DiscoverShelves.Children.Clear();
         var min = ViewModel.DiscoverMinRating;
         DiscoverSummary.Text = set.HighlightCount == 0 ? ""
-            : Tr("{0:N0} highlights with {1} stars or more", set.HighlightCount, min);
+            : DiscoverSummaryText(set.HighlightCount, set.Level);
         if (set.HighlightCount == 0)
         {
             DiscoverShelves.Children.Add(EmptyDiscoverCard(min));
@@ -78,7 +78,7 @@ public sealed partial class MainWindow
         else
             DiscoverShelves.Children.Add(ShelfHint(Tr("Your trips"), set.Homes.Count == 0
                 ? Tr("Trips are found from where the photos were taken. Give your photos a place on the map, and your trips show here.")
-                : Tr("No trips with {0} stars or more yet.", min)));
+                : min == Highlights.Automatic ? Tr("No trips yet.") : Tr("No trips with {0} stars or more yet.", min)));
         var people = PeopleShelf(set);
         if (people is not null)
             DiscoverShelves.Children.Add(people);
@@ -146,6 +146,14 @@ public sealed partial class MainWindow
         }
     }
 
+    private static string DiscoverSummaryText(int count, StarLevel level) => level switch
+    {
+        { Unrated: true, MinRating: <= 1 } => Tr("{0:N0} highlights from all your photos", count),
+        { Unrated: true } => Tr("{0:N0} highlights with {1} stars or more, and unrated ones", count, level.MinRating),
+        { MinRating: 5 } => Tr("{0:N0} highlights with 5 stars", count),
+        _ => Tr("{0:N0} highlights with {1} stars or more", count, level.MinRating),
+    };
+
     private UIElement EmptyDiscoverCard(int min) => new Border
     {
         Padding = new Thickness(24),
@@ -161,7 +169,9 @@ public sealed partial class MainWindow
                 new TextBlock { Text = Tr("Nothing to discover yet"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] },
                 new TextBlock
                 {
-                    Text = Tr("Rate some photos with {0} stars or more and name some people, and Discover fills itself. The fewest stars a highlight needs is set in Settings › App.", min),
+                    Text = min == Highlights.Automatic
+                        ? Tr("Add photos with a date and name some people, and Discover fills itself.")
+                        : Tr("Rate some photos with {0} stars or more and name some people, and Discover fills itself. The fewest stars a highlight needs is set in Settings › App.", min),
                     TextWrapping = TextWrapping.Wrap,
                     Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
                 },
