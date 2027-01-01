@@ -145,15 +145,27 @@ public sealed class ShowRecorder
 
     /// <summary>
     /// The songs of a show laid one after another until they cover <paramref name="length"/>. A show that ends with its music
-    /// (<paramref name="once"/>) plays them once and the music simply ends; otherwise the list starts again when it runs out.
+    /// (<paramref name="once"/>) plays them once. If the show turned out longer than they last (by more than
+    /// <see cref="MusicFit.MinTail"/>), it goes on with the <paramref name="reserve"/> songs rather than fall silent.
+    /// Otherwise the list starts again when it runs out.
     /// </summary>
-    public static IReadOnlyList<ShowSong> LaySongs(IReadOnlyList<(Song Song, string Path)> songs, TimeSpan length, bool once, int maxSongs = 40)
+    public static IReadOnlyList<ShowSong> LaySongs(IReadOnlyList<(Song Song, string Path)> songs, TimeSpan length, bool once, int maxSongs = 40,
+                                                   IReadOnlyList<(Song Song, string Path)>? reserve = null)
     {
         var result = new List<ShowSong>();
         var total = TimeSpan.Zero;
-        for (var i = 0; songs.Count > 0 && total < length && i < maxSongs && (!once || i < songs.Count); i++)
+        var all = songs.Concat(reserve ?? []).ToList();
+        for (var i = 0; songs.Count > 0 && total < length && i < maxSongs; i++)
         {
-            var (song, path) = songs[i % songs.Count];
+            Song song;
+            string path;
+            if (!once || i < songs.Count)
+                (song, path) = songs[i % songs.Count];
+            else if ((length - total).TotalSeconds > MusicFit.MinTail
+                     && MusicFit.NextSong(result.Select(r => r.Song).ToList(), all.Select(a => a.Song).ToList()) is { } next)
+                (song, path) = all.First(a => a.Song == next);
+            else
+                break;
             var songLength = TimeSpan.FromSeconds(song.DurationSec);
             result.Add(new ShowSong(song, path, total, songLength));
             total += songLength;

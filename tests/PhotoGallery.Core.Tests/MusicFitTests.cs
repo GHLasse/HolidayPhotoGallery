@@ -142,4 +142,25 @@ public sealed class MusicFitTests
         session.Next();
         Assert.Equal(40.0 / 9, session.PhotoTime.TotalSeconds, 5);
     }
+
+    [Fact]
+    public void A_show_that_runs_past_its_songs_takes_one_not_heard_yet()
+    {
+        var a = Track("a", 150);
+        var b = Track("b", 160);
+        Assert.Equal(b, MusicFit.NextSong([a], [a, b]));
+        Assert.Equal(a, MusicFit.NextSong([a, b], [a, b]));
+        Assert.Equal(a, MusicFit.NextSong([a], [a]));
+    }
+
+    [Fact]
+    public void The_session_knows_how_long_the_show_still_has_to_run()
+    {
+        var session = new SlideshowSession(Photos(10), TimeSpan.FromSeconds(4));
+        Assert.Equal(40, session.SecondsStillToShow, 3);
+        session.Tick(TimeSpan.FromSeconds(1));
+        Assert.Equal(39, session.SecondsStillToShow, 3);
+        session.End();
+        Assert.Equal(0, session.SecondsStillToShow);
+    }
 }
