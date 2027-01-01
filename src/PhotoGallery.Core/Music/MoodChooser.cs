@@ -71,7 +71,11 @@ public static class MoodChooser
     /// Within each list the order is kept for songs of the same fit.
     /// </summary>
     public static IReadOnlyList<Song> Merge(IReadOnlyList<(Song Song, float Fit)> own, IReadOnlyList<(Song Song, float Fit)> builtIn, int count)
-        => own.Concat(builtIn).OrderByDescending(s => s.Fit).Take(count).Select(s => s.Song).ToList();
+        => MergeRanked(own, builtIn, count).Select(s => s.Song).ToList();
+
+    /// <summary><see cref="Merge"/> with each song's mood fit.</summary>
+    public static IReadOnlyList<(Song Song, float Fit)> MergeRanked(IReadOnlyList<(Song Song, float Fit)> own, IReadOnlyList<(Song Song, float Fit)> builtIn, int count)
+        => own.Concat(builtIn).OrderByDescending(s => s.Fit).Take(count).ToList();
 }
 
 /// <summary>The five parts of an own song's score, each 0 to 1 (weights 55 / 15 / 10 / 10 / 10 %).</summary>

@@ -73,6 +73,7 @@ public sealed partial class MainWindow
         var suggested = plan.First; // the length fit may put another song first
         if (fit is { HasMusic: true })
             plan = new MusicPlan(fit.Songs, plan.Reason);
+        ViewModel.RememberOpener(plan);
         var music = plan.Tracks.Count > 0
             ? new SlideshowMusic(plan, ViewModel.MusicSource, ViewModel.SlideshowMusicVolume, s_animations, ViewModel.MusicBeats) { PlayOnce = fit is { HasMusic: true } }
             : null;

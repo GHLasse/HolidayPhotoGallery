@@ -33,6 +33,9 @@ public static class MusicFit
     /// <summary>How many songs one show may use at most (a show of many thousand photos still ends somewhere).</summary>
     public const int MaxSongs = 40;
 
+    /// <summary>A closing song may be this much longer than the shortest one that would do.</summary>
+    public const double Leeway = 60;
+
     /// <summary>How long the show takes at the aimed time per photo: the title card, the photos, a guess for each video.</summary>
     public static double TargetSeconds(IReadOnlyList<Slide> slides, bool titleCard, double extraSeconds = 0)
     {
@@ -42,8 +45,8 @@ public static class MusicFit
 
     /// <summary>
     /// Takes songs from the plan until they last as long as the show wants: the song the user picked (<paramref name="firstFixed"/>)
-    /// first, then the plan's order. For the last song, the one of the same kind (role) that ends the show closest after the
-    /// aimed time is taken, so there is no long tail. (Songs are added in the plan's order while they are not enough.) When the songs run out the plan starts over rather than leave the show silent.
+    /// first, then the plan's order. For the last song, the first of the same kind (role) that covers the
+    /// aimed time without a long tail is taken. (Songs are added in the plan's order while they are not enough.) When the songs run out the plan starts over rather than leave the show silent.
     /// </summary>
     public static FitPlan Fit(IReadOnlyList<Slide> slides, MusicPlan plan, bool firstFixed, bool titleCard, double extraSeconds = 0)
     {
@@ -64,10 +67,17 @@ public static class MusicFit
             if (remaining.Count == 0)
                 remaining = songs; // all used: start over
             var kind = remaining[0].Role;
-            // The next song in order, unless it is not enough anyway: the closing song is the one that ends the show closest after the aimed time.
-            var pick = total + remaining[0].DurationSec >= target
-                ? remaining.Where(s => s.Role == kind && total + s.DurationSec >= target).MinBy(s => s.DurationSec)!
-                : remaining[0];
+            var pick = remaining[0];
+            if (total + pick.DurationSec >= target)
+            {
+                // The closing song: the first in the plan's order (which is by chance among the matching ones) that leaves
+                // no long tail, so not always the same shortest one.
+                var enough = remaining.Where(s => s.Role == kind && total + s.DurationSec >= target).ToList();
+                var longest = total + enough.Min(s => s.DurationSec) + Leeway;
+                if (chosen.Count == 0) // a single song: the photos can stretch to fill it
+                    longest = Math.Max(longest, target * StretchPhoto / AimPhoto);
+                pick = enough.First(s => total + s.DurationSec <= longest);
+            }
             chosen.Add(pick);
             total += pick.DurationSec;
         }
