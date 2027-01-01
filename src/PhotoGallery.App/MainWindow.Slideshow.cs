@@ -70,6 +70,7 @@ public sealed partial class MainWindow
         var fit = fitToMusic && startAt == 0 && ViewModel.SlideshowEndWithMusic && plan.Tracks.Count > 0
             ? MusicFit.Fit(slides, plan, plan.Reason == MusicReason.Picked, wantsCard && !slides[0].IsVideo, Departure.Seconds(departure))
             : null;
+        var suggested = plan.First; // the length fit may put another song first
         if (fit is { HasMusic: true })
             plan = new MusicPlan(fit.Songs, plan.Reason);
         ViewModel.RememberOpener(plan);
@@ -80,7 +81,7 @@ public sealed partial class MainWindow
         SlideshowLayer.ShowNames = ViewModel.SlideshowNames;
         SlideshowLayer.TripPath = (a, b) => ViewModel.TripPathAsync(a.Taken, b.Taken);
         SlideshowLayer.Play(slides, ViewModel.SlideshowPhotoTime, s_animations, startAt, ViewModel.SlideshowLightTable, music, card, ViewModel.SlideshowMoves, chronological, fit is { HasMusic: true } ? fit.SongSeconds : null, departure);
-        SlideshowLayer.ShowWhy(ViewModel.WhySongText(plan));
+        SlideshowLayer.ShowWhy(ViewModel.WhySongText(plan, slides, suggested, fit?.TargetSeconds));
         if (ViewModel.SlideshowLightTable && s_animations)
         {
             _ = LoadPersonLinksAsync(slides);

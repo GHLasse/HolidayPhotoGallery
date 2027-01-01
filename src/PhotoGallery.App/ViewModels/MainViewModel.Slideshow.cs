@@ -224,7 +224,8 @@ public sealed partial class MainViewModel
     /// <summary>The music for a show of these slides: the song picked in Settings, else chosen from the photos' places and tags.</summary>
     public MusicPlan MusicFor(IReadOnlyList<Slide> slides)
     {
-        _why = null;
+        _why = [];
+        _whyShuffle = null;
         if (!SlideshowMusic)
             return MusicPlan.None;
         bool Available(Song t) => MusicSource.PathOf(t) is not null;

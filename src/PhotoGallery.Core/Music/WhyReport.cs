@@ -1,7 +1,7 @@
 namespace PhotoGallery.Core.Music;
 
 /// <summary>A song as the "why this song" check lists it: own songs carry the parts of their score, built-in songs only the fit.</summary>
-public sealed record WhyEntry(string Title, bool Own, float Fit, ScoreParts? Parts, MoodProfile Mood);
+public sealed record WhyEntry(string Title, bool Own, float Fit, ScoreParts? Parts, MoodProfile Mood, string? Id = null);
 
 /// <summary>A mood with its share (0 to 1) in the photos or in a song.</summary>
 public sealed record MoodShare(string Mood, float Share);
