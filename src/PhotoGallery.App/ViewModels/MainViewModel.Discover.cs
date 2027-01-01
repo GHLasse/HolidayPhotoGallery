@@ -16,7 +16,7 @@ public sealed partial class MainViewModel
     private (long Change, bool Private, int MinRating, DateTime Day) _highlightsKey;
 
     /// <summary>The choices for the fewest stars a highlight needs, as Settings lists them.</summary>
-    public int DiscoverMinRating => Math.Clamp(_settings.DiscoverMinRating, 1, 5);
+    public int DiscoverMinRating => Math.Clamp(_settings.DiscoverStars, Highlights.Automatic, 5);
 
     /// <summary>How many photos one play from Discover shows (a longer list is sampled at random).</summary>
     public int DiscoverPlayCount => SlideSampler.ClampCount(_settings.DiscoverPlayCount);
@@ -32,10 +32,10 @@ public sealed partial class MainViewModel
 
     public void SaveDiscoverMinRating(int stars)
     {
-        stars = Math.Clamp(stars, 1, 5);
-        if (stars == _settings.DiscoverMinRating)
+        stars = Math.Clamp(stars, Highlights.Automatic, 5);
+        if (stars == _settings.DiscoverStars)
             return;
-        _settings.DiscoverMinRating = stars;
+        _settings.DiscoverStars = stars;
         _settings.Save(SettingsPath);
         _highlights = null;
     }
@@ -59,7 +59,9 @@ public sealed partial class MainViewModel
                 .ToList();
             return (all, spans);
         });
-        var stackOf = await HighlightStacksAsync(photos.Where(p => Highlights.IsHighlight(p, minRating)).ToList());
+        var stackOf = await HighlightStacksAsync(photos.Where(p => minRating == Highlights.Automatic
+            ? !p.Rejected && p.DateTaken is not null // trips and years may widen to any of them
+            : Highlights.IsHighlight(p, minRating)).ToList());
         var hidden = HiddenPeople;
         var set = await Task.Run(() => Highlights.Build(photos, today, minRating, p => stackOf.GetValueOrDefault(p.Path), albums,
                                                         hiddenPeople: hidden));
