@@ -332,20 +332,7 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
         var back = FaceToFaceTransition.Background(t);
         if (back > 0.002)
             ds.FillRectangle(0, 0, W, H, WithAlpha(background, back));
-        if (outgoing is not null)
-        {
-            using var cut = CanvasGeometry.CreateCircle(ds, Screen(move.FaceAPosition), (float)(move.CutRadiusA(t) * cam.Zoom * u));
-            using var layer = ds.CreateLayer(1f, cut);
-            DrawLayer(ds, outgoing, frames.Outgoing);
-        }
-        if (incoming is not null)
-        {
-            using var cut = CanvasGeometry.CreateCircle(ds, Screen(move.FaceBPosition), (float)(move.CutRadiusB(t) * cam.Zoom * u));
-            using var layer = ds.CreateLayer(1f, cut);
-            DrawLayer(ds, incoming, frames.Incoming);
-        }
-
-        // Links, then the other faces, then the rings and the line: all in the world, moved by the camera.
+        // The links first, so that both photos, every face and every ring lie on top of them; in the world, moved by the camera.
         var world = Matrix3x2.CreateScale(zoom) * Matrix3x2.CreateTranslation((float)(W / 2 - cam.Zoom * cam.X * u), (float)(H / 2 - cam.Zoom * cam.Y * u));
         ds.Transform = world;
         var places = new List<(double X, double Y)> { move.FaceAPosition, move.FaceBPosition };
@@ -362,6 +349,23 @@ public sealed class ShowRenderer(ShowTimeline timeline, SlideImages images, Vide
             if (alpha > 0.002)
                 ds.DrawLine((float)(places[a].X * u), (float)(places[a].Y * u), (float)(places[b].X * u), (float)(places[b].Y * u), WithAlpha(Color.FromArgb(255, 255, 255, 255), alpha), 2.5f);
         }
+        ds.Transform = Matrix3x2.Identity;
+
+        if (outgoing is not null)
+        {
+            using var cut = CanvasGeometry.CreateCircle(ds, Screen(move.FaceAPosition), (float)(move.CutRadiusA(t) * cam.Zoom * u));
+            using var layer = ds.CreateLayer(1f, cut);
+            DrawLayer(ds, outgoing, frames.Outgoing);
+        }
+        if (incoming is not null)
+        {
+            using var cut = CanvasGeometry.CreateCircle(ds, Screen(move.FaceBPosition), (float)(move.CutRadiusB(t) * cam.Zoom * u));
+            using var layer = ds.CreateLayer(1f, cut);
+            DrawLayer(ds, incoming, frames.Incoming);
+        }
+
+        // Then the other faces, the rings and the line, in the world again.
+        ds.Transform = world;
         for (var i = 0; i < move.Others.Count; i++)
         {
             var appear = FaceToFaceTransition.Appear(i, t);

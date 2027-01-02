@@ -14,6 +14,8 @@
         <Border x:Name="TableBg" Opacity="0" IsHitTestVisible="False" />
         <!-- The photo pile move (DS-2): the prints under the photo layers and their shadow, filled in code for each move, each put in perspective by its matrix. Invisible between moves. -->
         <Canvas x:Name="PileWorld" Opacity="0" IsHitTestVisible="False" Width="1" Height="1" HorizontalAlignment="Left" VerticalAlignment="Top" />
+        <!-- The links of the face to face move: under both photo layers, so that the two photos cut to circles cover them; moved by the same camera as FaceWorld. Invisible between moves. -->
+        <Canvas x:Name="LinkWorld" Opacity="0" IsHitTestVisible="False" Width="1" Height="1" HorizontalAlignment="Left" VerticalAlignment="Top" />
         <Grid x:Name="LayerA" Opacity="0">
             <!-- The white print border of the light table move: as big as the picture, scaled up a little during the move. -->
             <Rectangle x:Name="FrameA" Fill="White" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" />
@@ -31,7 +33,7 @@
         <!-- The washing line move (DS-2): the line, the pegs, the dates and the other prints, filled in code for each move; above both photo layers. Invisible between moves. -->
         <Canvas x:Name="LineWorld" Canvas.ZIndex="3" Opacity="0" IsHitTestVisible="False" Width="1" Height="1" HorizontalAlignment="Left" VerticalAlignment="Top" />
 
-        <!-- The face to face move (DS-2): the other faces and their links, with the rings and the line drawn by the compositor above them; filled in code for each move. -->
+        <!-- The face to face move (DS-2): the other faces, with the rings and the line drawn by the compositor above them; filled in code for each move. -->
         <Canvas x:Name="FaceWorld" Canvas.ZIndex="3" Opacity="0" IsHitTestVisible="False" Width="1" Height="1" HorizontalAlignment="Left" VerticalAlignment="Top" />
 
         <!-- The names on faces: a ring drawn round a face and its name beside it, for a few seconds while a photo rests; filled in code. -->
