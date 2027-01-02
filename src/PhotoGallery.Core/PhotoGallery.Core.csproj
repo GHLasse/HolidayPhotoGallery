@@ -7,6 +7,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Geocoding\countries.json" LogicalName="PhotoGallery.Core.Geocoding.countries.json" />
+    <EmbeddedResource Include="Music\songwords.json" LogicalName="PhotoGallery.Core.Music.songwords.json" />
   </ItemGroup>
 
   <ItemGroup>

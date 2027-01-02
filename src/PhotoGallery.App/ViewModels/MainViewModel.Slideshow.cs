@@ -27,7 +27,8 @@ public sealed partial class MainViewModel
     /// <summary>Where a photo was taken, for the slideshow's travel move: its position and a short name (city, else region or country).</summary>
     internal static SlidePlace? PlaceOf(IndexedPhoto photo) =>
         photo.Location is { IsValid: true } g
-            ? new SlidePlace(g.Latitude, g.Longitude, photo.Place?.City ?? photo.Place?.State ?? photo.Place?.Country, photo.Place?.Country)
+            ? new SlidePlace(g.Latitude, g.Longitude, photo.Place?.City ?? photo.Place?.State ?? photo.Place?.Country, photo.Place?.Country,
+                          photo.Place?.City, photo.Place?.State)
             : null;
 
     /// <summary>The named faces of a photo for the face to face move: upright, the people hidden in Discover left out.</summary>
@@ -234,6 +235,7 @@ public sealed partial class MainViewModel
     {
         _why = [];
         _whyShuffle = null;
+        _nameMatches = new Dictionary<string, NameMatch>();
         if (!SlideshowMusic)
             return MusicPlan.None;
         bool Available(Song t) => MusicSource.PathOf(t) is not null;
@@ -242,9 +244,19 @@ public sealed partial class MainViewModel
         var seed = Random.Shared.Next(); // a new pick among the matching songs for every show
         var mode = (OwnMusicMode)Math.Clamp(_settings.SlideshowOwnMusic, 0, 2);
         var builtIn = mode == OwnMusicMode.OwnOnly ? MusicPlan.None : MusicChooser.Choose(slides, MusicSource.Tracks, Available, HomeCountry(), seed, openers: _openers);
-        if (mode == OwnMusicMode.BuiltInOnly || (builtIn.Tracks.Count > 0 && OwnMusic.BuiltInFits(builtIn.Reason)))
+        if (mode == OwnMusicMode.BuiltInOnly)
             return builtIn;
-        var own = OwnSongsPlan(seed, slides, mode == OwnMusicMode.Mixed);
+        var names = NameMatches(slides);
+        if (builtIn.Tracks.Count > 0 && OwnMusic.BuiltInFits(builtIn.Reason))
+        {
+            // Own songs named after the show's place or theme go ahead of the built-in regional songs; built-in
+            // occasion songs only give way to a song named after the same occasion.
+            var eligible = builtIn.Reason == MusicReason.Occasion
+                ? names.Where(n => n.Value.IsOccasion(builtIn.Tracks[0].Role)).ToDictionary(n => n.Key, n => n.Value, StringComparer.OrdinalIgnoreCase)
+                : names;
+            return NamedFirstPlan(slides, seed, eligible, builtIn);
+        }
+        var own = OwnSongsPlan(seed, slides, mode == OwnMusicMode.Mixed, names);
         if (own.Tracks.Count > 0)
             return own;
         // No music folder or no songs found: the built-in songs play, whatever the setting says.
@@ -263,13 +275,17 @@ public sealed partial class MainViewModel
     }
 
     /// <summary>A shuffled plan from the user's own music folders (empty without folders or songs).</summary>
-    private MusicPlan OwnSongsPlan(int seed, IReadOnlyList<Slide> slides, bool withBuiltIn)
+    private MusicPlan OwnSongsPlan(int seed, IReadOnlyList<Slide> slides, bool withBuiltIn, IReadOnlyDictionary<string, NameMatch> names)
     {
         try
         {
             if (_settings.MusicFolders.Count == 0 || !MusicIndexHasFiles())
                 return MusicPlan.None;
-            return MoodPlan(slides, seed, withBuiltIn) is { Tracks.Count: > 0 } byMood ? byMood : OwnMusic.Plan(MusicIndex.GetUsable(), seed, File.Exists, _openers);
+            if (MoodPlan(slides, seed, withBuiltIn, names) is { Tracks.Count: > 0 } byMood)
+                return byMood;
+            var usable = MusicIndex.GetUsable();
+            // Without moods, songs named after the show go to the front of the shuffle.
+            return SongNames.AtFront(OwnMusic.Plan(usable, seed, File.Exists, _openers), NamedSongs(usable, names), new Random(seed), _openers);
         }
         catch (Exception ex)
         {

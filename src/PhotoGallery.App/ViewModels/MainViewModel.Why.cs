@@ -42,10 +42,12 @@ public sealed partial class MainViewModel
             if (WhyReport.Build(photos, moodIds, ordered) is { } report)
                 lines.AddRange(MoodLines(report));
         }
-        else if (!changed)
+        else if (!changed && !plan.OpensByName)
         {
             lines.Add(HowChosen(plan.Reason, facts));
         }
+        if (_nameMatches.TryGetValue(first.Id, out var match))
+            lines.Add(NameLine(match));
         lines.Add(PhotoFacts(facts));
         if (showSeconds is { } seconds)
             lines.Add(Tr("Show length: about {0}", Clock(seconds)));

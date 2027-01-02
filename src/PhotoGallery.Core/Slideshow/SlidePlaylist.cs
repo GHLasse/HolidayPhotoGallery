@@ -25,7 +25,8 @@ public sealed record Slide(string Path, bool IsVideo, DateTime? Taken = null, Sl
                          int Story = 0, string? Opens = null, StoryAbout? About = null);
 
 /// <summary>Where a slide was taken: the GPS position, a short name for it (the city, else the region or country) and the country's name.</summary>
-public sealed record SlidePlace(double Latitude, double Longitude, string? Name = null, string? CountryName = null)
+public sealed record SlidePlace(double Latitude, double Longitude, string? Name = null, string? CountryName = null,
+                                string? City = null, string? State = null)
 {
     public Metadata.GeoPosition Position => new(Latitude, Longitude);
 }
