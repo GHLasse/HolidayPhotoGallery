@@ -13,7 +13,7 @@ public sealed class ClapFinder : IDisposable
     public static ClapFinder Load(string modelPath, int threads)
     {
         using var options = new SessionOptions();
-        ModelThreads.Apply(options, Math.Max(1, threads));
+        ModelThreads.ApplyForBackground(options, Math.Max(1, threads));
         return new ClapFinder(new InferenceSession(modelPath, options));
     }
 

@@ -64,8 +64,14 @@ public sealed partial class MainViewModel
                 _ = WarmMoodPromptsAsync();
                 if (await Task.Run(() => MusicIndex.GetWithoutMood().Count) == 0)
                     break;
-                using var finder = await Task.Run(() => ClapFinder.Load(ClapModel.ModelPath(ClapModelFolder), ModelThreads.ForBackground));
-                await MoodScanner.ScanAsync(MusicIndex, (samples, token) => finder.Embed(samples, token), new WindowsAudioDecoder(),
+                // Loaded now and then held only for each song, as for the beats.
+                ClapFinder Load() => ClapFinder.Load(ClapModel.ModelPath(ClapModelFolder), ModelThreads.ForBackground);
+                await Task.Run(() => _moodFinder.Use(Load).Dispose());
+                await MoodScanner.ScanAsync(MusicIndex, (samples, token) =>
+                    {
+                        using var finder = _moodFinder.Use(Load);
+                        return finder.Model.Embed(samples, token);
+                    }, new WindowsAudioDecoder(),
                     async () => await BackgroundTurnAsync(),
                     (n, total) =>
                     {

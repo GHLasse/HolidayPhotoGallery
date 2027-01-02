@@ -1650,6 +1650,8 @@ public sealed partial class MainWindow : Window
                 ViewerCanvas.SetPixelSize(pixels.Width, pixels.Height);
                 ViewerCanvas.Source = source;
             }
+            else
+                ImageLoader.Release(source);
         }
         catch (Exception ex)
         {

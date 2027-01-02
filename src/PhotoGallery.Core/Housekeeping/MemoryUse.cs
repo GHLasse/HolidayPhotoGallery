@@ -15,7 +15,8 @@ public readonly record struct MemoryUse(long PrivateBytes, long WorkingSet, long
         return new MemoryUse(process.PrivateMemorySize64, process.WorkingSet64, GC.GetTotalMemory(false));
     }
 
-    private static string Mb(long bytes) => (bytes / (1024.0 * 1024)).ToString("N0", CultureInfo.InvariantCulture);
+    /// <summary>An amount of memory in megabytes, as the log writes it.</summary>
+    public static string Mb(long bytes) => (bytes / (1024.0 * 1024)).ToString("N0", CultureInfo.InvariantCulture);
 
     public override string ToString() =>
         $"{Mb(PrivateBytes)} MB private, {Mb(WorkingSet)} MB in RAM, {Mb(Managed)} MB .NET";

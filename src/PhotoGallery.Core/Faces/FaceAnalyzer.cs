@@ -65,7 +65,7 @@ public sealed class FaceAnalyzer : IDisposable
     {
         using var options = new SessionOptions { GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_BASIC };
         // Mostly runs in the background, so it leaves the window and the other jobs room (ModelThreads).
-        ModelThreads.Apply(options, ModelThreads.ForBackground);
+        ModelThreads.ApplyForBackground(options, ModelThreads.ForBackground);
         options.LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR;
         var detector = new InferenceSession(Path.Combine(folder, FaceModel.DetectorFile), options);
         try

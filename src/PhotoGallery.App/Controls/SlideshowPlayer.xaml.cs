@@ -418,9 +418,39 @@ public sealed partial class SlideshowPlayer : UserControl
                 keep.Add(session.Slides[i].Path);
         }
         foreach (var path in _decoded.Keys.Where(p => !keep.Contains(p)).ToList())
+        {
+            LetGoLater(_decoded[path]);
             _decoded.Remove(path);
+        }
         foreach (var path in keep)
             _ = Decoded(path);
+    }
+
+    /// <summary>
+    /// Lets go of a slide's picture once no layer shows it. Each is up to 45 MB outside .NET, so a long show that left them to
+    /// the garbage collector grew by gigabytes (Lasse 2027-01-02). The wait is longer than any move that may still draw it.
+    /// </summary>
+    private async void LetGoLater(Task<ImageSource> decoding)
+    {
+        try
+        {
+            var picture = await decoding;
+            do
+                await Task.Delay(TimeSpan.FromSeconds(20));
+            while (ReferenceEquals(_a.Image.Source, picture) || ReferenceEquals(_b.Image.Source, picture));
+            ImageLoader.Release(picture);
+        }
+        catch (Exception)
+        {
+            // It was never decoded: nothing to let go of.
+        }
+    }
+
+    private void ClearTitleCover()
+    {
+        var cover = TitleCover.Source;
+        TitleCover.Source = null;
+        ImageLoader.Release(cover);
     }
 
     // ---- Transitions ----
@@ -707,6 +737,7 @@ public sealed partial class SlideshowPlayer : UserControl
         _endMusic = null;
         TitleCardView.Opacity = 0;
         TitleCardView.Visibility = Visibility.Collapsed;
+        ClearTitleCover();
         _music?.Release();
         _music = null;
         MuteButton.Visibility = Visibility.Collapsed;
@@ -717,6 +748,8 @@ public sealed partial class SlideshowPlayer : UserControl
         LayerA.Opacity = 0;
         LayerB.Opacity = 0;
         _front = null;
+        foreach (var decoding in _decoded.Values)
+            LetGoLater(decoding);
         _decoded.Clear();
         _session = null;
         _loading = false;
@@ -864,14 +897,17 @@ public sealed partial class SlideshowPlayer : UserControl
         TitleDates.Visibility = card.Dates is null ? Visibility.Collapsed : Visibility.Visible;
         TitleSong.Text = card.Song ?? "";
         TitleSongRow.Visibility = card.Song is null ? Visibility.Collapsed : Visibility.Visible;
-        TitleCover.Source = null;
+        ClearTitleCover();
         if (card.CoverPath is { } cover)
         {
             try
             {
                 var image = await ImageLoader.DecodeAsync(cover, _maxSize);
                 if (version != _titleVersion)
+                {
+                    ImageLoader.Release(image);
                     return;
+                }
                 TitleCover.Source = image;
             }
             catch (Exception ex)
@@ -928,7 +964,10 @@ public sealed partial class SlideshowPlayer : UserControl
         timer.Tick += (_, _) =>
         {
             if (version == _titleVersion && _titleLeft <= TimeSpan.Zero)
+            {
                 TitleCardView.Visibility = Visibility.Collapsed;
+                ClearTitleCover();
+            }
         };
         timer.Start();
     }

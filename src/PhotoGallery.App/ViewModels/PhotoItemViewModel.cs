@@ -397,6 +397,9 @@ public sealed class PhotoItemViewModel(IndexedPhoto photo) : ObservableObject
             EnsureThumbnail();
     }
 
+    /// <summary>How many thumbnails are kept now, shown or not.</summary>
+    public static int ThumbnailsLoaded => Loaded.Count;
+
     /// <summary>
     /// Memory ran short, or the app has been left alone a while: lets go of every thumbnail no tile shows now (they
     /// load again when scrolled to). Returns how many.

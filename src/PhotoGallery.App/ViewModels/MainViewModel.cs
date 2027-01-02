@@ -58,6 +58,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private ReverseGeocoder? _geocoder;
     private readonly PhotoEditService? _photoEditor;
     private readonly KeptModel<ImageTagger> _tagger = new("tagging");
+    private readonly KeptModel<Core.Music.BeatFinder> _beatFinder = new("beat");
+    private readonly KeptModel<Core.Music.ClapFinder> _moodFinder = new("song mood");
     private float[][]? _labelVectors;
 
     public MainViewModel()
@@ -1867,6 +1869,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _geocoder?.Dispose();
         _elevation?.Dispose();
         _tagger.Dispose();
+        _beatFinder.Dispose();
+        _moodFinder.Dispose();
         _eraser.Dispose();
         _beautyAnalyzer.Dispose();
         _faceAnalyzer.Dispose();

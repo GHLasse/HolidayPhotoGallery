@@ -31,7 +31,11 @@ public sealed partial class SlideshowPlayer
     {
         var key = $"{person.Path}|{person.Box}";
         if (!_faceCrops.TryGetValue(key, out var task))
+        {
+            if (_faceCrops.Count > 24)
+                _faceCrops.Clear(); // an endless show would keep every face it ever met
             _faceCrops[key] = task = CutFaceAsync(person);
+        }
         return task;
     }
 

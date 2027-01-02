@@ -26,7 +26,7 @@ public sealed class BeatFinder : IDisposable
     public static BeatFinder Load(string modelPath, int threads)
     {
         using var options = new SessionOptions();
-        ModelThreads.Apply(options, Math.Max(1, threads));
+        ModelThreads.ApplyForBackground(options, Math.Max(1, threads));
         return new BeatFinder(new InferenceSession(modelPath, options));
     }
 

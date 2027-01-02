@@ -18,6 +18,18 @@ public static class ModelThreads
     /// <summary>For a model that mostly runs in the background (faces, auto-tagging): half the cores, at most 4.</summary>
     public static int ForBackground => Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
 
+    /// <summary>
+    /// For a model that stays loaded between uses: <see cref="Apply"/>, and the working memory of each run is handed
+    /// back when the run ends. ONNX Runtime otherwise keeps the most it ever needed for as long as the model is loaded.
+    /// Measured 2027-01-02 on Linux: the beat finder kept 1.5 GB instead of 0.2 GB, the tagging model's text half 1.7 GB
+    /// instead of 0.6 GB (Lasse saw the app at 4 GB). A run takes up to 15 % longer without it.
+    /// </summary>
+    public static void ApplyForBackground(SessionOptions options, int threads)
+    {
+        Apply(options, threads);
+        options.EnableCpuMemArena = false;
+    }
+
     /// <summary>Sets the thread count and stops the threads spinning while they wait.</summary>
     public static void Apply(SessionOptions options, int threads)
     {

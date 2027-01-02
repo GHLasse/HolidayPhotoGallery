@@ -151,6 +151,12 @@ public sealed partial class CompareView : UserControl
         PaneGrid.Children.Clear();
         PaneGrid.RowDefinitions.Clear();
         PaneGrid.ColumnDefinitions.Clear();
+        foreach (var pane in _panes)
+        {
+            var old = pane.Image.Source;
+            pane.Image.Source = null;
+            ImageLoader.Release(old);
+        }
         _panes.Clear();
 
         var items = photos.Take(MaxPhotos).ToList();
@@ -411,7 +417,13 @@ public sealed partial class CompareView : UserControl
                     ? await ImageLoader.LoadShellThumbnailAsync(pane.Item.Path, Math.Min(maxSize, 1024))
                     : await ImageLoader.DecodeAsync(pane.Item.Path, maxSize);
                 if (_panes.Contains(pane))
+                {
+                    var old = pane.Image.Source;
                     pane.Image.Source = source;
+                    ImageLoader.Release(old);
+                }
+                else
+                    ImageLoader.Release(source); // another photo took the pane's place meanwhile
             }
             catch (Exception ex)
             {

@@ -43,6 +43,8 @@ public sealed partial class MainWindow
             var source = await ImageLoader.ToImageSourceAsync(pixels);
             if (version == _viewerLoadVersion && !IsEditing)
                 ViewerCanvas.Source = source;
+            else
+                ImageLoader.Release(source); // stepped on meanwhile
         }
         catch (Exception)
         {
