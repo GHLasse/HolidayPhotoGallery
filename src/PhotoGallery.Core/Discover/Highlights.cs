@@ -177,7 +177,8 @@ public static class Highlights
             trips.WithHighlights,
             BestOfYear(widen is null ? highlights : WidenYears(photos, highlights, widen)),
             FavouritePeople(highlights, hidden: hidden),
-            FavouritePeople(highlights, since: today.Date.AddYears(-1), hidden: hidden),
+            FavouritePeople(widen is null ? highlights : WidenRecent(photos, highlights, widen, today.Date.AddYears(-1), hidden),
+                            since: today.Date.AddYears(-1), hidden: hidden),
             countries,
             cities,
             homes,
@@ -191,6 +192,20 @@ public static class Highlights
         : StarLevel.Reaching(photos.Where(p => !p.Rejected && p.DateTaken is not null), EnoughPhotos);
 
     /// <summary>The highlights, with years that have only a few of them at the overall level widened on their own.</summary>
+    /// <summary>
+    /// The highlights "Last 12 months" of favourite people is picked from. The star level is chosen over the whole
+    /// library, so many well rated older photos could leave recent, less rated ones out: then those widen on their own.
+    /// </summary>
+    private static IReadOnlyList<IndexedPhoto> WidenRecent(IReadOnlyList<IndexedPhoto> photos, IReadOnlyList<IndexedPhoto> highlights,
+        Func<IReadOnlyList<IndexedPhoto>, int, IReadOnlyList<IndexedPhoto>> widen, DateTime since, HashSet<string> hidden)
+    {
+        bool RecentWithPeople(IndexedPhoto p) =>
+            p.DateTaken is { } taken && taken.Local >= since && p.People.Any(n => !hidden.Contains(n.Name.Trim()));
+        return highlights.Count(RecentWithPeople) >= EnoughPerYear
+            ? highlights
+            : widen(photos.Where(p => !p.Rejected && RecentWithPeople(p)).ToList(), EnoughPerYear);
+    }
+
     private static List<IndexedPhoto> WidenYears(IReadOnlyList<IndexedPhoto> photos, List<IndexedPhoto> highlights,
                                                  Func<IReadOnlyList<IndexedPhoto>, int, IReadOnlyList<IndexedPhoto>> widen)
     {
