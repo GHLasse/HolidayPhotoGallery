@@ -199,6 +199,24 @@ public sealed record ColorPalette(string Key, string Name, Rgb? Color, bool IsBa
                 Rgb.Parse("#8E8E96"), // Nimbus Cloud, deeper
             ],
         }),
+        // "Light and Shadow": Blue Fusion by day and Baltic Sea by night for selection and text, Quiet Violet
+        // for the buttons and Golden Mist warns. It has no red, so errors stay Windows' red.
+        new("light-and-shadow", "Light and Shadow", Rgb.Parse("#4A6276"), Mix: new PaletteMix(
+            LightAccent: Rgb.Parse("#4A6276"), DarkAccent: Rgb.Parse("#7AB6D8"),
+            LightWindow: Rgb.Parse("#F0EEE9"), LightBars: Rgb.Parse("#CFE3F0"), // Cloud Dancer, a pale Baltic Sea
+            DarkWindow: Rgb.Parse("#1B232B"), DarkBars: Rgb.Parse("#2C3B49"),
+            Second: Rgb.Parse("#A893AB"))
+        {
+            Button = Rgb.Parse("#A893AB"), // Quiet Violet
+            Warning = Rgb.Parse("#D6CE93"), // Golden Mist
+            Accents =
+            [
+                Rgb.Parse("#7AB6D8"), // Baltic Sea
+                Rgb.Parse("#7FAF86"), // Veiled Vista, deeper
+                Rgb.Parse("#999391"), // Cloud Cover
+                Rgb.Parse("#746E69"), // Hematite
+            ],
+        }),
     ];
 
     /// <summary>
