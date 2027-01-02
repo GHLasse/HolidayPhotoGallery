@@ -361,7 +361,7 @@ public sealed class PeopleGraphView : Grid
         // A palette with accents colours the groups with them instead, then with lighter or darker shades.
         if (MainWindow.CurrentShades is { Accents.Count: > 0 } shades)
         {
-            Rgb[] accents = [.. shades.Accents, shades.Button, shades.Accent];
+            Rgb[] accents = [.. shades.Accents, shades.Button, shades.Fill];
             for (var i = 0; i < colours.Length; i++)
             {
                 var c = accents[i % accents.Length].Lighten(i < accents.Length ? 0 : dark ? 0.15 : -0.15);

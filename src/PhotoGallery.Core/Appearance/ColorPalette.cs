@@ -180,6 +180,25 @@ public sealed record ColorPalette(string Key, string Name, Rgb? Color, bool IsBa
                 Rgb.Parse("#00799B"), // Polished Turquoise
             ],
         }),
+        // "Powdered Pastel": Ice Melt tints the app (selection and text use a deeper blue of it), Peach Dust is
+        // the button colour and Lemon Icing warns. Buttons and the small accents are deeper shades of the
+        // pastels, which would vanish on the window as they are. It has no red, so errors stay Windows' red.
+        new("powdered-pastel", "Powdered Pastel", Rgb.Parse("#D4E4F1"), Mix: new PaletteMix(
+            LightAccent: Rgb.Parse("#D4E4F1"), DarkAccent: Rgb.Parse("#D4E4F1"),
+            LightWindow: Rgb.Parse("#F0EEE9"), LightBars: Rgb.Parse("#D4E4F1"), // Cloud Dancer, Ice Melt
+            DarkWindow: Rgb.Parse("#1B222A"), DarkBars: Rgb.Parse("#2A3846"),
+            Second: Rgb.Parse("#F1D7CC"))
+        {
+            Button = Rgb.Parse("#E5AF97"), // Peach Dust, deeper
+            Warning = Rgb.Parse("#F5EAC8"), // Lemon Icing
+            Accents =
+            [
+                Rgb.Parse("#C2808F"), // Raindrops on Roses, deeper
+                Rgb.Parse("#7F9E73"), // Almost Aqua, deeper
+                Rgb.Parse("#9B85AC"), // Orchid Tint, deeper
+                Rgb.Parse("#8E8E96"), // Nimbus Cloud, deeper
+            ],
+        }),
     ];
 
     /// <summary>
