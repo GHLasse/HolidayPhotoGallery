@@ -117,6 +117,11 @@ public sealed partial class MainWindow
                 s_paletteBrushes[key] = brush;
         }
         TintAlbumTiles();
+        TintDiscoverFaces();
+        _peopleGraphView?.Recolour();
+        foreach (var section in new[] { QuickFixSection, FineTuneSection, CropSection, LookSection, MoreLooksExpander,
+                                        RetouchSection, ScaleUpSection, OtherAppSection })
+            section.Recolour();
 
         // A palette washes the window with its colour and the title bar and toolbar a little more; the
         // Windows accent colour keeps the Mica background. The photos and the viewer stay on neutral surfaces.

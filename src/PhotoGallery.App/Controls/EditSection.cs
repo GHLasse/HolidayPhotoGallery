@@ -130,6 +130,9 @@ public sealed partial class EditSection : UserControl
         AutomationProperties.SetHelpText(_header, _hasChanges ? state + ", " + Core.Localization.Strings.Tr("has changes") : state);
     }
 
+    /// <summary>Takes the colours again, after the palette changed.</summary>
+    public void Recolour() => Paint();
+
     private void Paint()
     {
         _line.BorderBrush = MainWindow.ThemeBrush("DividerStrokeColorDefaultBrush");

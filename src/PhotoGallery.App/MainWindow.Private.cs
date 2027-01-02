@@ -83,6 +83,22 @@ public sealed partial class MainWindow
         return await dialog.ShowThemedAsync() == ContentDialogResult.Primary;
     }
 
+    // Faces kept by the view may be cut from photos that are hidden now: they go at once, not when the
+    // newer ones have been loaded.
+    private void HideFacesForPrivacy()
+    {
+        _latestFaces.Clear();
+        TopPeople.Children.Clear();
+    }
+
+    // The filter bar's faces and Discover are built in code. (The People page follows the people list itself.)
+    private void ShowPagesAfterPrivacyChange()
+    {
+        _ = ShowTopPeopleAsync();
+        if (_workspace == Workspace.Discover)
+            _ = ShowDiscoverPageAsync();
+    }
+
     private async void PrivateModeOff_Click(object sender, RoutedEventArgs e) => await ViewModel.SetPrivateModeAsync(false);
 
     /// <summary>The switch in Settings › App; it takes effect at once.</summary>

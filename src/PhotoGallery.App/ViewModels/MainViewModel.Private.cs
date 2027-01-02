@@ -18,10 +18,11 @@ public sealed partial class MainViewModel
         if (on == _isPrivateMode)
             return;
         _isPrivateMode = on;
-        OnPropertyChanged(nameof(IsPrivateMode));
         await Task.Run(() => _index.ShowPrivate = on);
         FolderNodeViewModel.ShowPrivate = on;
         _vectors = null; // loaded again with or without the private photos
+        // Only now: whoever listens asks the index, which must already answer for the new mode.
+        OnPropertyChanged(nameof(IsPrivateMode));
         await PrivacyChangedAsync();
         if (on)
             StartBackgroundJobsSoon(); // place names look at the private photos only now
@@ -108,19 +109,28 @@ public sealed partial class MainViewModel
         Warn(Tr("Private photos are hidden in this app only, until you turn private mode on in Settings. They are not encrypted: File Explorer and other apps still show them."));
     }
 
+    /// <summary>Raised when what may be shown changes, before the lists follow: pictures kept by the view go.</summary>
+    public event Action? PrivacyChanging;
+
+    /// <summary>Raised once people and albums follow a privacy change, so pages built from them can be rebuilt.</summary>
+    public event Action? PrivacyChanged;
+
     // Everything that lists photos follows: the folder tree, the grid and its filters, albums, people and the map.
+    // People and albums come first: they are quick, while the search over a big library takes a moment.
     private async Task PrivacyChangedAsync()
     {
         _counts = null;
         _geoPoints = null;
         _qualities = null;
         RebuildFolderTree();
+        PrivacyChanging?.Invoke();
+        await AfterPeopleChangedAsync();
+        await LoadAlbumsAsync();
+        PrivacyChanged?.Invoke();
         if (!_isPrivateMode && SelectedFolder is { } selected && PrivateMarks.IsFolderPrivate(selected.FullPath))
             SelectedFolder = null;
         else
             await SearchAsync();
-        await LoadAlbumsAsync();
-        await AfterPeopleChangedAsync();
         // The duplicates in the Library menu and banner count only the photos that are shown.
         if (_duplicateCount > 0 || _settings.FindDuplicatesAutomatically)
             await CountDuplicatesAsync();

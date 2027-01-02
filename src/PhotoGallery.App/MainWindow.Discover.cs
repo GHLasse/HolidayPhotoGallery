@@ -59,6 +59,7 @@ public sealed partial class MainWindow
         StopDiscoverHero();
         _discoverSet = set;
         DiscoverShelves.Children.Clear();
+        _discoverFaces.Clear();
         var min = ViewModel.DiscoverMinRating;
         DiscoverSummary.Text = set.HighlightCount == 0 ? ""
             : DiscoverSummaryText(set.HighlightCount, set.Level);
@@ -575,11 +576,8 @@ public sealed partial class MainWindow
     private Button FavouritePersonCard(FavouritePerson person)
     {
         var face = new Ellipse { Width = PersonFace, Height = PersonFace, Fill = ThemeBrush("CardBackgroundFillColorSecondaryBrush") };
-        if (CurrentShades?.AccentFor(person.Name) is { } accent)
-        {
-            face.Stroke = new SolidColorBrush(ToColor(accent));
-            face.StrokeThickness = 3;
-        }
+        TintFace(face, person.Name);
+        _discoverFaces.Add((face, person.Name));
         _ = FillFaceAsync(face, person.Name);
         var card = new StackPanel { Spacing = 6, Width = PersonFace + 24, Padding = new Thickness(0, 4, 0, 4) };
         card.Children.Add(face);
@@ -602,6 +600,22 @@ public sealed partial class MainWindow
             Items = { DiscoverMenuItem(Tr("Show all photos with them"), "", () => ShowPersonInLibrary(person.Name)) },
         };
         return CardButton(card, person.Name, () => PlayShelf(person.Photos, title: person.Name), menu);
+    }
+
+    // The rings around the people's faces, kept so a palette change can colour them again where they are.
+    private readonly List<(Ellipse Face, string Name)> _discoverFaces = [];
+
+    private static void TintFace(Ellipse face, string name)
+    {
+        var accent = CurrentShades?.AccentFor(name);
+        face.Stroke = accent is { } colour ? new SolidColorBrush(ToColor(colour)) : null;
+        face.StrokeThickness = accent is null ? 0 : 3;
+    }
+
+    private void TintDiscoverFaces()
+    {
+        foreach (var (face, name) in _discoverFaces)
+            TintFace(face, name);
     }
 
     private async Task FillFaceAsync(Ellipse face, string name)

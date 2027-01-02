@@ -113,14 +113,7 @@ public sealed class PeopleGraphView : Grid
                 Fit(); // stays in step with the window until the person zooms or pans
         };
         Unloaded += (_, _) => StopLoop();
-        ActualThemeChanged += (_, _) =>
-        {
-            if (_layout is null)
-                return;
-            ApplyStyle();
-            UpdatePositions();
-            ApplyLook();
-        };
+        ActualThemeChanged += (_, _) => Recolour();
         PointerPressed += OnPointerPressed;
         PointerMoved += OnPointerMoved;
         PointerReleased += OnPointerReleased;
@@ -242,6 +235,16 @@ public sealed class PeopleGraphView : Grid
         UpdatePositions();
         ApplyLook();
         Fit();
+    }
+
+    /// <summary>Takes the colours again, after the theme or palette changed; the layout stays.</summary>
+    public void Recolour()
+    {
+        if (_layout is null)
+            return;
+        ApplyStyle();
+        UpdatePositions();
+        ApplyLook();
     }
 
     /// <summary>How many links are drawn (a hub's are not).</summary>
