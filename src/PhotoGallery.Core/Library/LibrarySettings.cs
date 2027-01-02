@@ -267,6 +267,9 @@ public sealed class LibrarySettings
     /// <summary>The online services in use (keys of <see cref="Setup.OnlineServices"/>); null until asked (all).</summary>
     public List<string>? Services { get; set; }
 
+    /// <summary>The user agreed to download all models in the background and it has not finished; see <see cref="Setup.ModelDownloadQueue"/>.</summary>
+    public bool ModelDownloadsPending { get; set; }
+
     public static string DefaultDataFolder =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HolidayPhotoGallery");
 
