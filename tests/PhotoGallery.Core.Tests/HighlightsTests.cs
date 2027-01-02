@@ -256,6 +256,22 @@ public sealed class HighlightsTests
     }
 
     [Fact]
+    public void TheLastTwelveMonthsOfFavouritePeopleSurviveManyOlderTopRatedPhotos()
+    {
+        // Early January: nothing this year yet, and last year's photos with people are less rated than old ones.
+        var photos = Enumerable.Range(0, Highlights.EnoughPhotos)
+            .Select(i => Photo(new DateTime(2020, 6, 1).AddDays(i), rating: 5))
+            .Append(Photo(new DateTime(2026, 8, 1), rating: 3, people: ["Mia"]))
+            .Append(Photo(new DateTime(2026, 8, 2), rating: 0, people: ["Tom"]))
+            .ToList();
+
+        var set = Highlights.Build(photos, new DateTime(2027, 1, 2), Highlights.Automatic);
+
+        Assert.Equal(["Tom", "Mia"], set.PeopleLastYear.Select(p => p.Name));
+        Assert.Empty(Highlights.Build(photos, new DateTime(2027, 1, 2), 5).PeopleLastYear);
+    }
+
+    [Fact]
     public void FavouritePeopleAreThoseInMostHighlights()
     {
         var photos = new[]

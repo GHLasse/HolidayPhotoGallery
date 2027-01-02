@@ -165,10 +165,10 @@ public sealed partial class MainWindow
             ShowWorkspace(Workspace.Library);
     }
 
-    /// <summary>Picking a folder, date or place from the People workspace shows its photos.</summary>
+    /// <summary>Picking a folder, date or place from the People or Discover page shows its photos.</summary>
     private void LeavePeopleWorkspace()
     {
-        if (_workspace == Workspace.People)
+        if (_workspace is Workspace.People or Workspace.Discover)
             ShowWorkspace(Workspace.Library);
     }
 
