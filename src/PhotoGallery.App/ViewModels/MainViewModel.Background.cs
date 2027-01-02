@@ -49,6 +49,7 @@ public sealed partial class MainViewModel
         _ = CheckQualityInBackgroundAsync();
         _ = AddPlaceNamesInBackgroundAsync();
         _ = SyncDatesInBackgroundAsync();
+        _ = ResumeModelDownloadsAsync();
         if (_settings.MusicFolders.Count > 0)
             _ = ScanMusicAsync();
     }
