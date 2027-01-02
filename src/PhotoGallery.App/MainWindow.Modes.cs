@@ -92,6 +92,8 @@ public sealed partial class MainWindow
     private async void ShowWorkspace(Workspace workspace, Windows.Foundation.Point? mapWasAtBefore = null,
                                      (Windows.Foundation.Point?, Windows.Foundation.Point?) mapControlsBefore = default)
     {
+        if (workspace == Workspace.People && !ViewModel.AiAllowed)
+            workspace = Workspace.Library;
         App.Trace($"workspace: {workspace}");
         // Whether the map was on screen before, and where: the panes change at once in ApplyChrome below (and only then
         // slide), so the map's place is noted first; ApplyMapLayoutAsync glides it from there. Leaving the viewer for the

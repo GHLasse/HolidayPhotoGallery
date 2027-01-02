@@ -180,7 +180,7 @@ public sealed partial class MainWindow
         var useAi = new CheckBox
         {
             Content = new TextBlock { Text = Tr("Bring back detail with AI when the preview or copy is much smaller than the photo"), TextWrapping = TextWrapping.Wrap },
-            IsChecked = true,
+            IsChecked = ViewModel.AiAllowed,
         };
         var aiQuality = new ComboBox { MinWidth = 260 };
         aiQuality.Items.Add(Tr("Fast"));
@@ -199,7 +199,7 @@ public sealed partial class MainWindow
             var at = picked is null ? -1 : choosePage.Children.IndexOf(picked) + 1;
             if (at > 0 && (picked == fromCopy || picked == replace))
                 choosePage.Children.Insert(at++, copyRow);
-            if (at > 0 && (picked == fromPreview || picked == fromCopy))
+            if (at > 0 && ViewModel.AiAllowed && (picked == fromPreview || picked == fromCopy))
                 choosePage.Children.Insert(at, aiRow);
             aiQuality.IsEnabled = useAi.IsChecked == true;
             var quality = ChosenQuality();

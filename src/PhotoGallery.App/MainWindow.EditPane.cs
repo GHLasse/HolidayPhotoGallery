@@ -277,6 +277,8 @@ public sealed partial class MainWindow
             };
             if (key is not null)
                 button.ContextFlyout = LookMenu(key, Looks.Find(key) is { Beauty: true });
+            if (key is not null && Looks.Find(key) is { Beauty: true })
+                button.Visibility = VisibleIf(ViewModel.AiAllowed);
             _lookButtons.Add((key, button, pinMark, suggestMark));
         }
         ArrangeLookButtons();

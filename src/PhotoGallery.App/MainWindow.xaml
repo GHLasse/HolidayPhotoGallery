@@ -336,11 +336,11 @@
                         </StackPanel>
                         <DropDownButton.Flyout>
                             <MenuFlyout Placement="BottomEdgeAlignedLeft">
-                                <ToggleMenuFlyoutItem Text="{local:Loc Text='In Google Photos'}" IsChecked="{x:Bind ViewModel.OnGoogleOnly, Mode=TwoWay}" />
-                                <ToggleMenuFlyoutItem Text="{local:Loc Text='Not in Google Photos yet'}" IsChecked="{x:Bind ViewModel.NotOnGoogleOnly, Mode=TwoWay}" />
-                                <MenuFlyoutSeparator />
-                                <ToggleMenuFlyoutItem Text="{local:Loc Text='In OneDrive'}" IsChecked="{x:Bind ViewModel.OnOneDriveOnly, Mode=TwoWay}" />
-                                <ToggleMenuFlyoutItem Text="{local:Loc Text='Not in OneDrive yet'}" IsChecked="{x:Bind ViewModel.NotOnOneDriveOnly, Mode=TwoWay}" />
+                                <ToggleMenuFlyoutItem x:Name="OnGoogleItem" Text="{local:Loc Text='In Google Photos'}" IsChecked="{x:Bind ViewModel.OnGoogleOnly, Mode=TwoWay}" />
+                                <ToggleMenuFlyoutItem x:Name="NotOnGoogleItem" Text="{local:Loc Text='Not in Google Photos yet'}" IsChecked="{x:Bind ViewModel.NotOnGoogleOnly, Mode=TwoWay}" />
+                                <MenuFlyoutSeparator x:Name="CloudSeparator" />
+                                <ToggleMenuFlyoutItem x:Name="OnOneDriveItem" Text="{local:Loc Text='In OneDrive'}" IsChecked="{x:Bind ViewModel.OnOneDriveOnly, Mode=TwoWay}" />
+                                <ToggleMenuFlyoutItem x:Name="NotOnOneDriveItem" Text="{local:Loc Text='Not in OneDrive yet'}" IsChecked="{x:Bind ViewModel.NotOnOneDriveOnly, Mode=TwoWay}" />
                             </MenuFlyout>
                         </DropDownButton.Flyout>
                     </DropDownButton>
@@ -550,13 +550,13 @@
                                                         Visibility="{x:Bind IsAlbum, Mode=OneWay}" />
                                         <MenuFlyoutItem Text="{local:Loc Text='Turn back into a folder'}" Tag="{x:Bind}" Click="UnmakeAlbum_Click"
                                                         Visibility="{x:Bind IsAlbum, Mode=OneWay}" />
-                                        <MenuFlyoutItem Text="{local:Loc Text='Upload to Google Photos'}" Tag="{x:Bind}" Click="UploadAlbumToGoogle_Click"
+                                        <MenuFlyoutItem Loaded="GoogleAlbumMenu_Loaded" Text="{local:Loc Text='Upload to Google Photos'}" Tag="{x:Bind}" Click="UploadAlbumToGoogle_Click"
                                                         Visibility="{x:Bind IsAlbum, Mode=OneWay}">
                                             <MenuFlyoutItem.Icon>
                                                 <FontIcon Glyph="&#xE898;" />
                                             </MenuFlyoutItem.Icon>
                                         </MenuFlyoutItem>
-                                        <MenuFlyoutItem Text="{local:Loc Text='Upload to OneDrive'}" Tag="{x:Bind}" Click="UploadAlbumToOneDrive_Click"
+                                        <MenuFlyoutItem Loaded="OneDriveAlbumMenu_Loaded" Text="{local:Loc Text='Upload to OneDrive'}" Tag="{x:Bind}" Click="UploadAlbumToOneDrive_Click"
                                                         Visibility="{x:Bind IsAlbum, Mode=OneWay}">
                                             <MenuFlyoutItem.Icon>
                                                 <FontIcon Glyph="&#xE753;" />
@@ -967,24 +967,24 @@
                                     <MenuFlyoutItem Text="{local:Loc Text='Rename album…'}" Tag="{x:Bind}" Click="RenameAlbumTile_Click" />
                                     <MenuFlyoutItem Text="{local:Loc Text='Turn back into a folder'}" Tag="{x:Bind}" Click="UnmakeAlbumTile_Click" />
                                     <MenuFlyoutSeparator />
-                                    <MenuFlyoutItem Text="{local:Loc Text='Upload to Google Photos'}" Tag="{x:Bind}" Click="UploadAlbumToGoogle_Click">
+                                    <MenuFlyoutItem Loaded="GoogleMenu_Loaded" Text="{local:Loc Text='Upload to Google Photos'}" Tag="{x:Bind}" Click="UploadAlbumToGoogle_Click">
                                         <MenuFlyoutItem.Icon>
                                             <FontIcon Glyph="&#xE898;" />
                                         </MenuFlyoutItem.Icon>
                                     </MenuFlyoutItem>
-                                    <MenuFlyoutItem Text="{local:Loc Text='Open in Google Photos'}" Tag="{x:Bind}" Click="OpenAlbumInGoogle_Click"
+                                    <MenuFlyoutItem Loaded="GoogleAlbumMenu_Loaded" Text="{local:Loc Text='Open in Google Photos'}" Tag="{x:Bind}" Click="OpenAlbumInGoogle_Click"
                                                     Visibility="{x:Bind IsOnGoogle}">
                                         <MenuFlyoutItem.Icon>
                                             <FontIcon Glyph="&#xE8A7;" />
                                         </MenuFlyoutItem.Icon>
                                     </MenuFlyoutItem>
                                     <MenuFlyoutSeparator />
-                                    <MenuFlyoutItem Text="{local:Loc Text='Upload to OneDrive'}" Tag="{x:Bind}" Click="UploadAlbumToOneDrive_Click">
+                                    <MenuFlyoutItem Loaded="OneDriveMenu_Loaded" Text="{local:Loc Text='Upload to OneDrive'}" Tag="{x:Bind}" Click="UploadAlbumToOneDrive_Click">
                                         <MenuFlyoutItem.Icon>
                                             <FontIcon Glyph="&#xE753;" />
                                         </MenuFlyoutItem.Icon>
                                     </MenuFlyoutItem>
-                                    <MenuFlyoutItem Text="{local:Loc Text='Open in OneDrive'}" Tag="{x:Bind}" Click="OpenAlbumInOneDrive_Click"
+                                    <MenuFlyoutItem Loaded="OneDriveAlbumMenu_Loaded" Text="{local:Loc Text='Open in OneDrive'}" Tag="{x:Bind}" Click="OpenAlbumInOneDrive_Click"
                                                     Visibility="{x:Bind IsOnOneDrive}">
                                         <MenuFlyoutItem.Icon>
                                             <FontIcon Glyph="&#xE8A7;" />
@@ -1305,7 +1305,7 @@
                             <AutoSuggestBox x:Name="TagBox" PlaceholderText="{local:Loc Text='Add a tag'}" QueryIcon="Add"
                                             TextChanged="TagBox_TextChanged" SuggestionChosen="TagBox_SuggestionChosen"
                                             QuerySubmitted="TagBox_QuerySubmitted" />
-                            <Button Grid.Column="1" Click="AutoTag_Click" VerticalAlignment="Stretch" local:Busy.Gate="True"
+                            <Button x:Name="AutoTagButton" Grid.Column="1" Click="AutoTag_Click" VerticalAlignment="Stretch" local:Busy.Gate="True"
                                     AutomationProperties.Name="{local:Loc Text='Auto-tag'}"
                                     ToolTipService.ToolTip="{local:Loc Text='Recognise what is in the selected photos on this PC and add tags from your tag list'}">
                                 <Viewbox Width="16" Height="16"><PathIcon x:Name="AutoTagIcon" Width="20" Height="20" /></Viewbox>

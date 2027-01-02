@@ -23,7 +23,7 @@ public sealed partial class MainWindow
     }
 
     /// <summary>A job on the whole library; null stands for a line between groups in the menu.</summary>
-    private sealed record LibraryJob(string Label, string Glyph, Action Run, string? Keys = null, string? Tip = null, bool Enabled = true);
+    private sealed record LibraryJob(string Label, string Glyph, Action Run, string? Keys = null, string? Tip = null, bool Enabled = true, bool Ai = false);
 
     /// <summary>The Library menu's jobs, also offered by the command box (Ctrl+K).</summary>
     private List<LibraryJob?> LibraryJobs()
@@ -32,7 +32,7 @@ public sealed partial class MainWindow
         var rejected = ViewModel.ShownRejectedPhotos.Count;
         var unnamed = ViewModel.UnnamedFaceCount;
         var damaged = ViewModel.DamagedCount;
-        return
+        List<LibraryJob?> jobs =
         [
             new(Tr("Import from a device…"), "\uE8B5", () => Do(Import_Click), "Ctrl+I", Tr("Import photos from a phone, camera or SD card")),
             new(Tr("Import from a website…"), "\uE774", () => _ = WebImportAsync(),
@@ -45,11 +45,11 @@ public sealed partial class MainWindow
             new(Tr("Go through similar shots"), "\uE8A9", () => _ = GoThroughSimilarShotsAsync(),
                 Tip: Tr("Compare each group of similar shots among the photos shown, the sharpest highlighted, to keep the best")),
             new(Tr("Find people in all photos shown"), AppIcons.FindPeople, () => Do(FindPeopleInAll_Click),
-                Tip: Tr("Find the people in your photos on this PC and name them")),
+                Tip: Tr("Find the people in your photos on this PC and name them"), Ai: true),
             new(unnamed > 0 ? Tr("Name the people found… ({0:N0} faces without a name)", unnamed) : Tr("Name the people found…"),
-                "\uE77B", () => Do(NamePeople_Click)),
+                "\uE77B", () => Do(NamePeople_Click), Ai: true),
             new(Tr("Hidden faces…"), "\uED1A", () => _ = ShowHiddenFacesAsync(),
-                Tip: Tr("Look through the faces hidden from naming and bring back any hidden by mistake")),
+                Tip: Tr("Look through the faces hidden from naming and bring back any hidden by mistake"), Ai: true),
             new(damaged > 0 ? Tr("Show damaged files ({0:N0})", damaged) : Tr("Show damaged files"), "\uE90F", ShowDamagedFiles,
                 Tip: Tr("Show only the photos whose file is damaged, to repair them"), Enabled: damaged > 0),
             new(Tr("Manage tags…"), "\uE8EC", () => _ = ShowSettingsAsync(SettingsPage.Tags),
@@ -63,6 +63,8 @@ public sealed partial class MainWindow
                 "\uE74D", () => Do(RecycleRejected_Click), Tip: Tr("The rejected photos shown now go to the Recycle Bin, from where they can be restored"),
                 Enabled: rejected > 0),
         ];
+        jobs.RemoveAll(job => job is { Ai: true } && !ViewModel.AiAllowed);
+        return jobs;
     }
 
     private async Task WritePlaceNamesAsync()

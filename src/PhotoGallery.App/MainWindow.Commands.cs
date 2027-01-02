@@ -54,6 +54,9 @@ public sealed partial class MainWindow
 
         /// <summary>False leaves the command out of the viewer's menu (it has its own button there, or makes no sense).</summary>
         public bool InViewer { get; init; } = true;
+
+        /// <summary>False hides the command everywhere (AI switched off, a service not in use); null means shown.</summary>
+        public Func<bool>? Shown { get; init; }
     }
 
     // The , and . keys have no names in VirtualKey.
@@ -102,7 +105,7 @@ public sealed partial class MainWindow
                     Tip = Tr("Make a 20 second test video (a fade, a light table and the plane flight) to try out saving slideshows as video"), Run = () => SaveTestVideo(true) },
             new() { Label = Tr("Save test video without the globe"), Also = Tr("slideshow video export mp4 encoder"), Glyph = "\uE714", Group = CommandGroup.Look, InViewer = false,
                     Tip = Tr("Make the 20 second test video with a colour fade and a light table only, to find out what stops the plane flight from being saved"), Run = () => SaveTestVideo(false) },
-            new() { Label = Tr("Find similar photos"), Also = Tr("alike look-alikes same"), Glyph = AppIcons.FindSimilar, Group = CommandGroup.Look, Enabled = One, Gated = true,
+            new() { Label = Tr("Find similar photos"), Shown = () => ViewModel.TaggingAllowed, Also = Tr("alike look-alikes same"), Glyph = AppIcons.FindSimilar, Group = CommandGroup.Look, Enabled = One, Gated = true,
                     Tip = Tr("Show the photos that look like this one, most alike first"), Run = () => _ = FindSimilarAsync() },
             new() { Label = Tr("Compare similar shots"), Also = Tr("burst series best sharpest cull"), Glyph = "\uE8A9", Group = CommandGroup.Look, Enabled = One, InViewer = false,
                     Tip = Tr("Compare the shots taken just before and after this one that look alike, the sharpest highlighted"),
@@ -116,13 +119,13 @@ public sealed partial class MainWindow
             new() { Label = Tr("Look up place"), Also = Tr("location address city country"), Glyph = AppIcons.PlaceText, Group = CommandGroup.Describe, Enabled = Any, Gated = true,
                     Tip = Tr("Look up country, region, city and district from the GPS position of the selected photos (OpenStreetMap) and save them in the files"),
                     Run = () => Do(AddPlaceNames_Click) },
-            new() { Label = Tr("Auto-tag"), Also = Tr("keywords AI recognise"), Glyph = AppIcons.TagSparkle, Group = CommandGroup.Describe, Enabled = Any, Gated = true,
+            new() { Label = Tr("Auto-tag"), Shown = () => ViewModel.TaggingAllowed, Also = Tr("keywords AI recognise"), Glyph = AppIcons.TagSparkle, Group = CommandGroup.Describe, Enabled = Any, Gated = true,
                     Tip = Tr("Recognise what is in the selected photos on this PC and add tags from your tag list"), Run = () => Do(AutoTag_Click) },
-            new() { Label = Tr("Auto-tag with other tags…"), Also = Tr("sort group keywords AI recognise own words"), Glyph = AppIcons.TagSparkle, Group = CommandGroup.Describe, Enabled = Any, Gated = true,
+            new() { Label = Tr("Auto-tag with other tags…"), Shown = () => ViewModel.TaggingAllowed, Also = Tr("sort group keywords AI recognise own words"), Glyph = AppIcons.TagSparkle, Group = CommandGroup.Describe, Enabled = Any, Gated = true,
                     Tip = Tr("Type tags just for the selected photos, e.g. indoors and outdoors, and let the app add the ones that fit"), Run = () => Do(OtherAutoTag_Click) },
             new() { Label = Tr("Remove auto tags"), Glyph = AppIcons.RemoveAutoTags, Group = CommandGroup.Describe, Enabled = Any, Gated = true,
                     Tip = Tr("Remove the tags auto-tagging added to the selected photos; your own tags stay"), Run = () => Do(RemoveAutoTags_Click) },
-            new() { Label = Tr("Find people"), Glyph = AppIcons.FindPeople, Group = CommandGroup.Describe, Enabled = p => p.Any(i => !i.IsVideo), Gated = true,
+            new() { Label = Tr("Find people"), Shown = () => ViewModel.AiAllowed, Glyph = AppIcons.FindPeople, Group = CommandGroup.Describe, Enabled = p => p.Any(i => !i.IsVideo), Gated = true,
                     Tip = Tr("Find people in the selected photos"), Run = () => Do(FindPeople_Click) },
             new() { Label = Tr("Add a person…"), Glyph = "\uE8FA", Group = CommandGroup.Describe, Enabled = Any,
                     Tip = Tr("Add a person to the selected photos, without marking a face"), Run = () => Do(AddPerson_Click) },
@@ -136,14 +139,14 @@ public sealed partial class MainWindow
                     Tip = Tr("Paste details onto the selected photos"), Run = () => Do(PasteDetails_Click) },
 
             // Send (the favourite apps are added to this group where it is shown)
-            new() { Label = Tr("Upload to Google Photos"), Glyph = "\uE898", Group = CommandGroup.Send, Enabled = Any,
+            new() { Label = Tr("Upload to Google Photos"), Shown = () => ViewModel.UsesGooglePhotos, Glyph = "\uE898", Group = CommandGroup.Send, Enabled = Any,
                     LabelFor = p => p.Count > 1 ? Tr("Upload {0} photos to Google Photos", p.Count) : Tr("Upload to Google Photos"),
                     Run = () => Do(UploadPhotosToGoogle_Click) },
-            new() { Label = Tr("Remove from Google Photos…"), Also = Tr("delete take out"), Glyph = "\uE738", Group = CommandGroup.Send,
+            new() { Label = Tr("Remove from Google Photos…"), Shown = () => ViewModel.UsesGooglePhotos, Also = Tr("delete take out"), Glyph = "\uE738", Group = CommandGroup.Send,
                     Enabled = p => p.Any(i => i.IsOnGoogle),
                     Tip = Tr("Take the photos out of their Google Photos album and clear the mark (Google doesn’t let apps delete photos)"),
                     Run = () => Do(RemoveFromGoogle_Click) },
-            new() { Label = Tr("Upload to OneDrive"), Glyph = "\uE753", Group = CommandGroup.Send, Enabled = Any,
+            new() { Label = Tr("Upload to OneDrive"), Shown = () => ViewModel.UsesOneDrive, Glyph = "\uE753", Group = CommandGroup.Send, Enabled = Any,
                     LabelFor = p => p.Count > 1 ? Tr("Upload {0} photos to OneDrive", p.Count) : Tr("Upload to OneDrive"),
                     Run = () => Do(UploadPhotosToOneDrive_Click) },
             new() { Label = Tr("Share…"), Also = Tr("send email"), Glyph = "\uE72D", Group = CommandGroup.Send, Enabled = Any,
@@ -248,7 +251,7 @@ public sealed partial class MainWindow
 
     private void AddGroup(IList<MenuFlyoutItemBase> items, CommandGroup group, IReadOnlyList<PhotoItemViewModel> targets, bool viewer)
     {
-        foreach (var command in Commands.Where(c => c.Group == group && (!viewer || c.InViewer)))
+        foreach (var command in Commands.Where(c => c.Group == group && (!viewer || c.InViewer) && (c.Shown?.Invoke() ?? true)))
             items.Add(MenuItem(command, targets));
         if (group == CommandGroup.Send)
             AddFavouriteApps(items, targets, viewer);
@@ -457,7 +460,7 @@ public sealed partial class MainWindow
             (true, false, VirtualKey.I) when !viewer => () => Import_Click(this, new RoutedEventArgs()),
             (true, false, VirtualKey.Number1 or VirtualKey.NumberPad1) when !viewer => () => ShowWorkspace(Workspace.Library),
             (true, false, VirtualKey.Number2 or VirtualKey.NumberPad2) when !viewer => () => ShowWorkspace(Workspace.Map),
-            (true, false, VirtualKey.Number3 or VirtualKey.NumberPad3) when !viewer => () => ShowWorkspace(Workspace.People),
+            (true, false, VirtualKey.Number3 or VirtualKey.NumberPad3) when !viewer && ViewModel.AiAllowed => () => ShowWorkspace(Workspace.People),
             (true, false, VirtualKey.Number4 or VirtualKey.NumberPad4) when !viewer => () => ShowWorkspace(Workspace.Discover),
             // The edit keys open the Edit pane and use the tool there (Lasse, 2026-11-07), also while editing.
             (true, false, VirtualKey.U) when editTools => () =>
