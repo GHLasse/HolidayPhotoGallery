@@ -91,7 +91,23 @@ public sealed record GlobeColours(Rgb Sea, Rgb Land, Rgb Bright);
 /// A palette of several bold colours instead of one: its own window and bar colours for light and dark mode,
 /// and an accent for each. <see cref="Second"/> is the other colour of its swatch.
 /// </summary>
-public sealed record PaletteMix(Rgb LightAccent, Rgb DarkAccent, Rgb LightWindow, Rgb LightBars, Rgb DarkWindow, Rgb DarkBars, Rgb Second);
+public sealed record PaletteMix(Rgb LightAccent, Rgb DarkAccent, Rgb LightWindow, Rgb LightBars, Rgb DarkWindow, Rgb DarkBars, Rgb Second)
+{
+    /// <summary>The colour of the main button and of buttons that stay pressed; the accent when null.</summary>
+    public Rgb? Button { get; init; }
+
+    /// <summary>The colour of warning banners and marks; Windows' own when null.</summary>
+    public Rgb? Warning { get; init; }
+
+    /// <summary>The colour of error banners and marks; Windows' own when null.</summary>
+    public Rgb? Error { get; init; }
+
+    /// <summary>Further colours for small decoration only: tag badges, people rings, album tiles.</summary>
+    public IReadOnlyList<Rgb> Accents { get; init; } = [];
+
+    /// <summary>The travel globe's colours; derived from the accent when null.</summary>
+    public GlobeColours? Globe { get; init; }
+}
 
 /// <summary>
 /// A colour scheme for the app: the Windows accent colour, a palette built from one colour (the Pantone
@@ -122,18 +138,59 @@ public sealed record ColorPalette(string Key, string Name, Rgb? Color, bool IsBa
             LightAccent: Rgb.Parse("#16788F"), DarkAccent: Rgb.Parse("#FF6B6B"),
             LightWindow: Rgb.Parse("#FFF1E4"), LightBars: Rgb.Parse("#FFD9C4"),
             DarkWindow: Rgb.Parse("#14213D"), DarkBars: Rgb.Parse("#0F4A5C"),
-            Second: Rgb.Parse("#FF6B6B"))),
+            Second: Rgb.Parse("#FF6B6B"))
+        {
+            Globe = new(Rgb.Parse("#0E3B33"), Rgb.Parse("#FF7A3D"), Rgb.Parse("#FFF4E6")),
+        }),
+        // Pantone's eight "Pool Party" colours: Aqua Splash tints the app, Vibrant Orange is the button colour,
+        // Summer Sun warns, Racing Red reports errors, and the other four only decorate.
+        new("pool-party", "Pool Party", Rgb.Parse("#86CED1"), Mix: new PaletteMix(
+            LightAccent: Rgb.Parse("#86CED1"), DarkAccent: Rgb.Parse("#86CED1"),
+            LightWindow: Rgb.Parse("#EAF6F6"), LightBars: Rgb.Parse("#C8E9EA"),
+            DarkWindow: Rgb.Parse("#10272A"), DarkBars: Rgb.Parse("#154045"),
+            Second: Rgb.Parse("#FF741F"))
+        {
+            Button = Rgb.Parse("#FF741F"), // Vibrant Orange
+            Warning = Rgb.Parse("#EFE237"), // Summer Sun
+            Error = Rgb.Parse("#BD162C"), // Racing Red
+            Accents =
+            [
+                Rgb.Parse("#763274"), // Sparkling Grape
+                Rgb.Parse("#CE5C77"), // Fruit Dove
+                Rgb.Parse("#7EC844"), // Jasmine Green
+                Rgb.Parse("#5F6EAD"), // Baja Blue
+            ],
+        }),
+        // "Birds of a Feather": the same Aqua Splash, Amphibious for the buttons, Gold Flake warns. It has no red,
+        // so errors stay Windows' red.
+        new("birds-of-a-feather", "Birds of a Feather", Rgb.Parse("#86CED1"), Mix: new PaletteMix(
+            LightAccent: Rgb.Parse("#86CED1"), DarkAccent: Rgb.Parse("#86CED1"),
+            LightWindow: Rgb.Parse("#EAF6F6"), LightBars: Rgb.Parse("#C8E9EA"),
+            DarkWindow: Rgb.Parse("#10272A"), DarkBars: Rgb.Parse("#154045"),
+            Second: Rgb.Parse("#40816D"))
+        {
+            Button = Rgb.Parse("#40816D"), // Amphibious
+            Warning = Rgb.Parse("#BB9311"), // Gold Flake
+            Accents =
+            [
+                Rgb.Parse("#0045B0"), // Diode Blue
+                Rgb.Parse("#9A8B4E"), // Willow
+                Rgb.Parse("#009563"), // Celtic Glow
+                Rgb.Parse("#B8AD9F"), // Feather Gray
+                Rgb.Parse("#00799B"), // Polished Turquoise
+            ],
+        }),
     ];
 
     /// <summary>
     /// The three colours of the slideshow's travel globe: the sea (dark), the land (accent) and the plane, its line
-    /// and the pins (bright). Holiday is dark green, orange and warm off-white; a palette of one colour gets a deep
-    /// shade of it for the sea, the colour itself for the land and a near-white tint for the plane.
+    /// and the pins (bright). A mix may bring its own (Holiday is dark green, orange and warm off-white); otherwise
+    /// the sea is a deep shade of the accent, the land the accent itself and the plane a near-white tint.
     /// </summary>
     public GlobeColours Globe(bool dark)
     {
-        if (Key == "holiday")
-            return new(Rgb.Parse("#0E3B33"), Rgb.Parse("#FF7A3D"), Rgb.Parse("#FFF4E6"));
+        if (Mix?.Globe is { } own)
+            return own;
         var accent = ShadesFor(dark)?.Accent ?? Rgb.Parse("#1F7A72");
         return new(accent.Mix(Rgb.Black, 0.7), accent, accent.Mix(Rgb.White, 0.92));
     }
@@ -163,13 +220,31 @@ public sealed record ColorPalette(string Key, string Name, Rgb? Color, bool IsBa
         // Fills (selection, buttons) need 3:1 against the background, text 4.5:1 (WCAG AA).
         var fill = Readable(dark ? accentBase.Lighten(0.1) : accentBase.Lighten(-0.05), background, 3, dark);
         var text = Readable(fill, background, 4.5, dark);
-        var onFill = Rgb.Contrast(fill, Rgb.Black) >= Rgb.Contrast(fill, Rgb.White) ? Rgb.Black : Rgb.White;
-        return new PaletteShades(
+        var onFill = OnColour(fill);
+        var button = Mix?.Button ?? fill;
+        var shades = new PaletteShades(
             Accent: accentBase,
             Light1: accentBase.Lighten(0.1), Light2: accentBase.Lighten(0.2), Light3: accentBase.Lighten(0.3),
             Dark1: accentBase.Lighten(-0.1), Dark2: accentBase.Lighten(-0.2), Dark3: accentBase.Lighten(-0.3),
             Fill: fill, Text: text, TextOnFill: onFill, WindowBackground: window, BarBackground: chrome);
+        return shades with
+        {
+            Button = button,
+            TextOnButton = OnColour(button),
+            // Text on a tinted pressed button: the palette's accent text, or plain text on a second colour.
+            ToggleText = Mix?.Button is null ? text : dark ? Rgb.White : Rgb.Black,
+            Warning = Mix?.Warning,
+            Error = Mix?.Error,
+            // Icons and marks in those colours need 3:1, so a pale yellow is darkened on a light window.
+            WarningInk = Mix?.Warning is { } warning ? Readable(warning, chrome, 3, dark) : null,
+            ErrorInk = Mix?.Error is { } error ? Readable(error, chrome, 3, dark) : null,
+            Accents = Mix?.Accents ?? [],
+        };
     }
+
+    /// <summary>Black or white, whichever reads better on the colour.</summary>
+    public static Rgb OnColour(Rgb colour) =>
+        Rgb.Contrast(colour, Rgb.Black) >= Rgb.Contrast(colour, Rgb.White) ? Rgb.Black : Rgb.White;
 
     // Windows' secondary text colours, the faintest text the app shows on the window and the bars.
     private static readonly Rgb LightSecondaryText = Rgb.Parse("#5D5D5D");
@@ -199,4 +274,18 @@ public sealed record ColorPalette(string Key, string Name, Rgb? Color, bool IsBa
 /// <summary>One palette's colours for light or dark mode.</summary>
 public sealed record PaletteShades(
     Rgb Accent, Rgb Light1, Rgb Light2, Rgb Light3, Rgb Dark1, Rgb Dark2, Rgb Dark3,
-    Rgb Fill, Rgb Text, Rgb TextOnFill, Rgb WindowBackground, Rgb BarBackground);
+    Rgb Fill, Rgb Text, Rgb TextOnFill, Rgb WindowBackground, Rgb BarBackground)
+{
+    public Rgb Button { get; init; }
+    public Rgb TextOnButton { get; init; }
+    public Rgb ToggleText { get; init; }
+    public Rgb? Warning { get; init; }
+    public Rgb? Error { get; init; }
+    public Rgb? WarningInk { get; init; }
+    public Rgb? ErrorInk { get; init; }
+    public IReadOnlyList<Rgb> Accents { get; init; } = [];
+
+    /// <summary>The same accent for the same name every time; null for a palette without accents.</summary>
+    public Rgb? AccentFor(string name) =>
+        Accents.Count == 0 ? null : Accents[(int)(name.Aggregate(0u, (h, c) => h * 31 + char.ToUpperInvariant(c)) % (uint)Accents.Count)];
+}

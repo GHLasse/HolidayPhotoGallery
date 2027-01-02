@@ -111,6 +111,12 @@ public sealed partial class MainWindow
         ColourCaptionButtons(dark);
         var shades = dark ? s_darkShades : s_lightShades;
         s_paletteBrushes = shades is null ? [] : Brushes(shades);
+        if (shades is not null)
+        {
+            foreach (var (key, brush) in SeverityBrushes(shades))
+                s_paletteBrushes[key] = brush;
+        }
+        TintAlbumTiles();
 
         // A palette washes the window with its colour and the title bar and toolbar a little more; the
         // Windows accent colour keeps the Mica background. The photos and the viewer stay on neutral surfaces.
@@ -185,6 +191,8 @@ public sealed partial class MainWindow
         };
         foreach (var (key, brush) in Brushes(shades))
             resources[key] = brush;
+        foreach (var (key, brush) in SeverityBrushes(shades))
+            resources[key] = brush;
         return resources;
     }
 
@@ -218,12 +226,12 @@ public sealed partial class MainWindow
             ["TreeViewItemSelectionIndicatorForeground"] = Solid(s.Fill),
 
             // WinUI's controls read these, set once from the Windows accent colour, so they are replaced too.
-            ["AccentButtonBackground"] = Solid(s.Fill),
-            ["AccentButtonBackgroundPointerOver"] = Solid(s.Fill, 0.9),
-            ["AccentButtonBackgroundPressed"] = Solid(s.Fill, 0.8),
-            ["AccentButtonForeground"] = Solid(s.TextOnFill),
-            ["AccentButtonForegroundPointerOver"] = Solid(s.TextOnFill),
-            ["AccentButtonForegroundPressed"] = Solid(s.TextOnFill, 0.7),
+            ["AccentButtonBackground"] = Solid(s.Button),
+            ["AccentButtonBackgroundPointerOver"] = Solid(s.Button, 0.9),
+            ["AccentButtonBackgroundPressed"] = Solid(s.Button, 0.8),
+            ["AccentButtonForeground"] = Solid(s.TextOnButton),
+            ["AccentButtonForegroundPointerOver"] = Solid(s.TextOnButton),
+            ["AccentButtonForegroundPressed"] = Solid(s.TextOnButton, 0.8),
             ["SliderThumbBackground"] = Solid(s.Fill),
             ["SliderThumbBackgroundPointerOver"] = Solid(s.Fill, 0.9),
             ["SliderThumbBackgroundPressed"] = Solid(s.Fill, 0.8),
@@ -262,20 +270,58 @@ public sealed partial class MainWindow
             ["CheckBoxCheckGlyphForegroundCheckedPressed"] = Solid(s.TextOnFill),
             // Buttons that stay pressed (Crop, the Edit pane's toggles, the chosen look): a light tint of the palette
             // with its accent text, so they show what is on without outshining Save, the one filled button.
-            ["ToggleButtonBackgroundChecked"] = Solid(s.Fill, 0.3),
-            ["ToggleButtonBackgroundCheckedPointerOver"] = Solid(s.Fill, 0.4),
-            ["ToggleButtonBackgroundCheckedPressed"] = Solid(s.Fill, 0.5),
-            ["ToggleButtonForegroundChecked"] = Solid(s.Text),
-            ["ToggleButtonForegroundCheckedPointerOver"] = Solid(s.Text),
-            ["ToggleButtonForegroundCheckedPressed"] = Solid(s.Text, 0.8),
-            ["ToggleButtonBorderBrushChecked"] = Solid(s.Fill, 0.8),
-            ["ToggleButtonBorderBrushCheckedPointerOver"] = Solid(s.Fill, 0.9),
-            ["ToggleButtonBorderBrushCheckedPressed"] = Solid(s.Fill),
+            ["ToggleButtonBackgroundChecked"] = Solid(s.Button, 0.3),
+            ["ToggleButtonBackgroundCheckedPointerOver"] = Solid(s.Button, 0.4),
+            ["ToggleButtonBackgroundCheckedPressed"] = Solid(s.Button, 0.5),
+            ["ToggleButtonForegroundChecked"] = Solid(s.ToggleText),
+            ["ToggleButtonForegroundCheckedPointerOver"] = Solid(s.ToggleText),
+            ["ToggleButtonForegroundCheckedPressed"] = Solid(s.ToggleText, 0.8),
+            ["ToggleButtonBorderBrushChecked"] = Solid(s.Button, 0.8),
+            ["ToggleButtonBorderBrushCheckedPointerOver"] = Solid(s.Button, 0.9),
+            ["ToggleButtonBorderBrushCheckedPressed"] = Solid(s.Button),
             // The stars of the rating in the details pane and in Compare.
             ["RatingControlSelectedForeground"] = Solid(s.Fill),
             ["RatingControlPointerOverSelectedForeground"] = Solid(s.Fill, 0.9),
             ["RatingControlPointerOverPlaceholderForeground"] = Solid(s.Fill, 0.7),
         };
+    }
+
+    // A palette with its own warning and error colours; the others keep Windows' yellow and red.
+    private static IEnumerable<(string Key, Brush Brush)> SeverityBrushes(PaletteShades s)
+    {
+        SolidColorBrush Solid(Rgb color, double opacity = 1) => new(ToColor(color)) { Opacity = opacity };
+        if (s.Warning is { } warning && s.WarningInk is { } warningInk)
+        {
+            yield return ("SystemFillColorCautionBrush", Solid(warningInk));
+            yield return ("SystemFillColorCautionBackgroundBrush", Solid(warning, 0.3));
+            yield return ("InfoBarWarningSeverityBackgroundBrush", Solid(warning, 0.3));
+        }
+        if (s.Error is { } error && s.ErrorInk is { } errorInk)
+        {
+            yield return ("SystemFillColorCriticalBrush", Solid(errorInk));
+            yield return ("SystemFillColorCriticalBackgroundBrush", Solid(error, 0.2));
+            yield return ("InfoBarErrorSeverityBackgroundBrush", Solid(error, 0.2));
+        }
+    }
+
+    /// <summary>The shades of the palette on screen; null with the Windows accent colour.</summary>
+    internal static PaletteShades? CurrentShades => s_themeKey == "Dark" ? s_darkShades : s_lightShades;
+
+    // The swatch of a many-coloured palette: a diagonal stripe of each of its colours.
+    private static LinearGradientBrush Stripes(PaletteMix mix)
+    {
+        Rgb[] colours = [mix.LightAccent, mix.Second, .. new[] { mix.Warning, mix.Error }.OfType<Rgb>(), .. mix.Accents];
+        var brush = new LinearGradientBrush
+        {
+            StartPoint = new Windows.Foundation.Point(0, 0),
+            EndPoint = new Windows.Foundation.Point(1, 1),
+        };
+        for (var i = 0; i < colours.Length; i++)
+        {
+            brush.GradientStops.Add(new GradientStop { Color = ToColor(colours[i]), Offset = (double)i / colours.Length });
+            brush.GradientStops.Add(new GradientStop { Color = ToColor(colours[i]), Offset = (double)(i + 1) / colours.Length });
+        }
+        return brush;
     }
 
     private static UiColor ToColor(Rgb c) => UiColor.FromArgb(255, c.R, c.G, c.B);
@@ -345,7 +391,8 @@ public sealed partial class MainWindow
                 Height = 18,
                 Stroke = ThemeBrush("ControlStrokeColorDefaultBrush"),
                 StrokeThickness = 1,
-                Fill = p.Mix is { } mix
+                Fill = p.Mix is { Accents.Count: > 0 } many ? Stripes(many)
+                    : p.Mix is { } mix
                     // Half and half, like the installer's sea and sunset.
                     ? new LinearGradientBrush
                     {

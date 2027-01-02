@@ -575,6 +575,11 @@ public sealed partial class MainWindow
     private Button FavouritePersonCard(FavouritePerson person)
     {
         var face = new Ellipse { Width = PersonFace, Height = PersonFace, Fill = ThemeBrush("CardBackgroundFillColorSecondaryBrush") };
+        if (CurrentShades?.AccentFor(person.Name) is { } accent)
+        {
+            face.Stroke = new SolidColorBrush(ToColor(accent));
+            face.StrokeThickness = 3;
+        }
         _ = FillFaceAsync(face, person.Name);
         var card = new StackPanel { Spacing = 6, Width = PersonFace + 24, Padding = new Thickness(0, 4, 0, 4) };
         card.Children.Add(face);

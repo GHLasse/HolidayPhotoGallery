@@ -100,3 +100,50 @@ public class ColorPaletteTests
         Assert.Equal("#FF7A3D", ColorPalette.Find("holiday").Globe(dark).Land.ToString());
     }
 }
+
+public class PoolPartyPaletteTests
+{
+    private static readonly ColorPalette Pool = ColorPalette.Find("pool-party");
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Orange_is_the_button_colour_and_yellow_and_red_report_problems(bool dark)
+    {
+        var shades = Pool.ShadesFor(dark)!;
+        Assert.Equal("#FF741F", shades.Button.ToString());
+        Assert.Equal(Rgb.Black, shades.TextOnButton);
+        Assert.Equal("#EFE237", shades.Warning.ToString());
+        Assert.Equal("#BD162C", shades.Error.ToString());
+        Assert.True(Rgb.Contrast(shades.WarningInk!.Value, shades.BarBackground) >= 3);
+        Assert.True(Rgb.Contrast(shades.ErrorInk!.Value, shades.BarBackground) >= 3);
+        Assert.Equal(4, shades.Accents.Count);
+        Assert.DoesNotContain(shades.Error!.Value, shades.Accents);
+        Assert.Equal(shades.AccentFor("Beach"), shades.AccentFor("beach"));
+    }
+
+    [Fact]
+    public void Other_palettes_keep_their_accent_buttons_and_Windows_severity_colours()
+    {
+        var shades = ColorPalette.Find("holiday").ShadesFor(false)!;
+        Assert.Equal(shades.Fill, shades.Button);
+        Assert.Null(shades.Warning);
+        Assert.Null(shades.AccentFor("Beach"));
+    }
+}
+
+public class BirdsOfAFeatherPaletteTests
+{
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Amphibious_buttons_gold_warnings_and_Windows_red(bool dark)
+    {
+        var shades = ColorPalette.Find("birds-of-a-feather").ShadesFor(dark)!;
+        Assert.Equal("#40816D", shades.Button.ToString());
+        Assert.True(Rgb.Contrast(shades.TextOnButton, shades.Button) >= 4.5);
+        Assert.Equal("#BB9311", shades.Warning.ToString());
+        Assert.Null(shades.Error);
+        Assert.Equal(5, shades.Accents.Count);
+    }
+}
