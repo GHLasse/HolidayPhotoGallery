@@ -12,6 +12,17 @@ public sealed class NameLabelTests
 
     private static Slide Photo(int i, params SlideFace[] faces) => new($"{i}.jpg", false, Faces: faces, Aspect: 1.5);
 
+    [Fact]
+    public void APersonsStoryRingsTheirFaceUnlessItsMoveSaysWho()
+    {
+        var slide = Photo(0, Face("Ben", x: 0.1), Face("Anna", height: 0.6, y: 0.2)) with { Story = 2, About = new StoryAbout("Anna", null, null, Person: true) };
+
+        Assert.Equal("Anna", NameIntros.StoryFace(slide, SlideTransitions.Cut, 1.5)?.Name);
+        Assert.Null(NameIntros.StoryFace(slide with { About = new StoryAbout("Lisbon", null, null) }, SlideTransitions.Cut, 1.5));
+        Assert.Null(NameIntros.StoryFace(slide with { Faces = [Face("Anna", height: 0.02)] }, SlideTransitions.Cut, 1.5));
+        Assert.Null(NameIntros.StoryFace(slide, new FaceToFaceTransition(slide, Face("Anna"), slide, Face("Ben"), [], []), 1.5));
+    }
+
     private static List<Slide> Show(int count, Func<int, SlideFace[]> faces) => Enumerable.Range(0, count).Select(i => Photo(i, faces(i))).ToList();
 
     [Fact]

@@ -4,7 +4,7 @@ namespace PhotoGallery.Core.Slideshow;
 
 /// <summary>What a story of the endless show is about, on its first slide (<see cref="Discover.StoryShow"/>).</summary>
 /// <param name="Title">The person, trip or place; null when only the time holds it together.</param>
-public sealed record StoryAbout(string? Title, DateTime? From, DateTime? To);
+public sealed record StoryAbout(string? Title, DateTime? From, DateTime? To, bool Person = false);
 
 /// <summary>A caption at the bottom left of the photo: where it was taken or what the story is about, and when.</summary>
 public sealed record StoryCaption(string Title, string? Detail);

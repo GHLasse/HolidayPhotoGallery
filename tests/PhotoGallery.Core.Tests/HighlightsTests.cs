@@ -72,6 +72,34 @@ public sealed class HighlightsTests
     }
 
     [Fact]
+    public void WithARatedLibraryUnratedPhotosStayOutOfPartlyRatedTripsAndTheEndlessShow()
+    {
+        var photos = HomeLife();
+        photos.AddRange(Enumerable.Range(0, 120).Select(i => Photo(new DateTime(2024, 12, 20).AddMinutes(i), 5, Hamburg)));
+        // a trip of 2022 with two rated photos among many unrated ones, and one of 2021 nobody rated
+        photos.AddRange(Enumerable.Range(0, 30).Select(i => Photo(new DateTime(2022, 6, 1).AddHours(i), i < 2 ? 4 : 0, Lisbon)));
+        photos.AddRange(Enumerable.Range(0, 5).Select(i => Photo(new DateTime(2021, 6, 1).AddDays(i), 0, Lisbon)));
+
+        var set = Highlights.Build(photos, new DateTime(2025, 1, 1), Highlights.Automatic);
+
+        Assert.Equal(2, set.BestOfYear.Single(y => y.Year == 2022).Photos.Count);
+        Assert.Equal(5, set.BestOfYear.Single(y => y.Year == 2021).Photos.Count);
+        Assert.All(set.EndlessPhotos(), p => Assert.True(p.Rating >= 3));
+        Assert.True(set.EndlessPhotos().Count >= 38);
+    }
+
+    [Fact]
+    public void WithFewRatingsTheEndlessShowTakesUnratedPhotos()
+    {
+        var photos = HomeLife();
+        photos.AddRange(Enumerable.Range(0, 30).Select(i => Photo(new DateTime(2022, 6, 1).AddHours(i), 0, Lisbon)));
+
+        var set = Highlights.Build(photos, new DateTime(2025, 1, 1), Highlights.Automatic);
+
+        Assert.Contains(set.EndlessPhotos(), p => p.Rating == 0);
+    }
+
+    [Fact]
     public void HomeIsWhereThePhotosOfMostMonthsAre()
     {
         var photos = HomeLife();
