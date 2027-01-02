@@ -160,6 +160,10 @@ public sealed partial class MainViewModel
     public ISongSource MusicSource => s_music.Value;
 
     private static readonly Lazy<BeatCatalogue> s_beats = new(() => BeatCatalogue.Load(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "music")));
+    private static readonly Lazy<LoudnessCatalogue> s_loudness = new(() => LoudnessCatalogue.Load(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "music")));
+
+    /// <summary>How loud each song is, so all play at the same loudness (built-in songs and the user's own).</summary>
+    public ILoudnessLookup MusicLoudness => new LoudnessLookups(s_loudness.Value, new FolderLoudness(MusicIndex));
 
     /// <summary>The beats of the songs (built-in ones ship with theirs, the user's own are found on this PC): photos change in their rhythm.</summary>
     public IBeatLookup MusicBeats => new BeatLookups(s_beats.Value, new FolderBeats(MusicIndex));

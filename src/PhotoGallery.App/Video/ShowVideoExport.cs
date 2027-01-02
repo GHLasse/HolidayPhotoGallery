@@ -1,4 +1,5 @@
 using Microsoft.Graphics.Canvas;
+using PhotoGallery.Core.Music;
 using PhotoGallery.Core.Video;
 
 namespace PhotoGallery.App.Video;
@@ -11,9 +12,11 @@ public sealed class ShowVideoExport
     private readonly bool _withMusic;
     private readonly MoveStyle? _style;
     private readonly PageMoves? _pages;
+    private readonly ILoudnessLookup? _loudness;
 
-    public ShowVideoExport(ShowScript script, VideoFormat format, bool withMusic, MoveStyle? style = null, PageMoves? pages = null)
+    public ShowVideoExport(ShowScript script, VideoFormat format, bool withMusic, MoveStyle? style = null, PageMoves? pages = null, ILoudnessLookup? loudness = null)
     {
+        _loudness = loudness;
         _pages = pages;
         _style = style;
         _script = script;
@@ -52,7 +55,7 @@ public sealed class ShowVideoExport
             if (clip is null)
                 SongsMissing++;
             return clip;
-        }, 0.8, hasClips ? path => PcmDecoder.Decode(path) : null) : null;
+        }, 0.8, hasClips ? path => PcmDecoder.Decode(path) : null, _loudness) : null;
         App.Trace($"save video: {_script.Steps.Count} slides, {Timeline.Length.TotalSeconds:0} s, songs {(_withMusic ? _script.Songs.Count : 0)}");
         // Which moves the show used and which of them the video draws as the player does (the others come out as a plain fade).
         var moves = _script.Steps.GroupBy(step => step.Transition.Key).Select(g => (Key: g.Key, Count: g.Count())).ToList();

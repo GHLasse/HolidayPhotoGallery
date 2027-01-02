@@ -62,7 +62,7 @@ public sealed partial class MainWindow
             var pages = script.Departure is not null || script.Steps.Any(step => ShowRenderer.PageKeys.Contains(step.Transition.Key))
                 ? new PageMoves(DispatcherQueue, Root, script, format, MoveCulture(), (a, b) => ViewModel.TripPathAsync(a.Taken, b.Taken))
                 : null;
-            var export = new ShowVideoExport(script, format, withMusic, new PhotoGallery.App.Video.MoveStyle(TableColours, LineColours, MoveCulture(), () => (FaceBackground(), FaceAccent())), pages);
+            var export = new ShowVideoExport(script, format, withMusic, new PhotoGallery.App.Video.MoveStyle(TableColours, LineColours, MoveCulture(), () => (FaceBackground(), FaceAccent())), pages, ViewModel.MusicLoudness);
             var photos = script.Steps.Count;
             var stopwatch = Stopwatch.StartNew();
             var ran = await ViewModel.RunJobAsync(async (report, cancel) =>

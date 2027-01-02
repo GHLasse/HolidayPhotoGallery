@@ -76,7 +76,7 @@ public sealed partial class MainWindow
             plan = new MusicPlan(fit.Songs, plan.Reason);
         ViewModel.RememberOpener(plan);
         var music = plan.Tracks.Count > 0
-            ? new SlideshowMusic(plan, ViewModel.MusicSource, ViewModel.SlideshowMusicVolume, s_animations, ViewModel.MusicBeats) { PlayOnce = fit is { HasMusic: true }, All = allSongs }
+            ? new SlideshowMusic(plan, ViewModel.MusicSource, ViewModel.SlideshowMusicVolume, s_animations, ViewModel.MusicBeats, ViewModel.MusicLoudness) { PlayOnce = fit is { HasMusic: true }, All = allSongs }
             : null;
         var card = wantsCard ? TitleCards.Build(slides, titleName, titleCover, plan.Tracks.Count > 0 ? plan.Tracks[0] : null) : null;
         SlideshowLayer.ShowNames = ViewModel.SlideshowNames;
