@@ -64,7 +64,7 @@ public sealed partial class MainWindow
     /// <summary>Picks a retouch tool from the keyboard (H spots, Shift+H eraser, J red eye), or puts it away when it is already chosen.</summary>
     private void ToggleRetouchTool(RetouchTool tool)
     {
-        if (_viewerPixels is null)
+        if (_viewerPixels is null || (tool == RetouchTool.Erase && !ViewModel.AiAllowed))
             return;
         if (RightSide() != RightPane.Edit)
             _ = SetViewerPaneAsync(SidePane.Edit);
@@ -123,7 +123,8 @@ public sealed partial class MainWindow
         };
         EyeOptions.Visibility = tool is RetouchTool.RedEye or RetouchTool.Eyeshine ? Visibility.Visible : Visibility.Collapsed;
         // Animals' faces aren't found by the face finder, and their iris is rarely under the glow.
-        FindRedEyesButton.Visibility = IrisColourBox.Visibility = tool == RetouchTool.Eyeshine ? Visibility.Collapsed : Visibility.Visible;
+        IrisColourBox.Visibility = tool == RetouchTool.Eyeshine ? Visibility.Collapsed : Visibility.Visible;
+        FindRedEyesButton.Visibility = VisibleIf(tool != RetouchTool.Eyeshine && ViewModel.AiAllowed);
         FindRedEyesText.Text = _findingEyes is null ? Tr("Find red eyes") : Tr("Stop");
         FindRedEyesIcon.Glyph = _findingEyes is null ? "\uE721" : "\uE71A";
         RetouchHint.Text = tool switch

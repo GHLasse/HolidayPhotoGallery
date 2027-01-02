@@ -49,7 +49,7 @@ public sealed partial class MainWindow
             list.Add(new(n == 0 ? Tr("No rating") : Tr("Rate {0} stars", n), "\uE734", Tr("Rating"), () => _ = RateAsync(n),
                 n.ToString(CultureInfo.InvariantCulture), Enabled: targets.Count > 0));
         }
-        foreach (var command in Commands.Where(c => !viewer || c.InViewer))
+        foreach (var command in Commands.Where(c => (!viewer || c.InViewer) && (c.Shown?.Invoke() ?? true)))
         {
             list.Add(new(command.LabelFor?.Invoke(targets) ?? command.Label, command.Glyph, GroupName(command.Group), command.Run,
                 command.Keys, command.Tip, command.Also, command.Enabled?.Invoke(targets) ?? true, command.Mirrored));
@@ -73,7 +73,8 @@ public sealed partial class MainWindow
         // Where to go and what to show.
         list.Add(new(Tr("Go to the Library"), "\uE71D", Tr("Go to"), () => GoTo(Workspace.Library), "Ctrl+1"));
         list.Add(new(Tr("Go to the Map"), "\uE909", Tr("Go to"), () => GoTo(Workspace.Map), "Ctrl+2"));
-        list.Add(new(Tr("Go to People"), "\uE716", Tr("Go to"), () => GoTo(Workspace.People), "Ctrl+3"));
+        if (ViewModel.AiAllowed)
+            list.Add(new(Tr("Go to People"), "\uE716", Tr("Go to"), () => GoTo(Workspace.People), "Ctrl+3"));
         list.Add(new(Tr("Go to Discover"), "\uE734", Tr("Go to"), () => GoTo(Workspace.Discover), "Ctrl+4"));
         list.Add(new(Tr("Go to the Albums"), "\uE8F1", Tr("Go to"), () => { LeaveViewer(); AlbumsNav_Click(this, new RoutedEventArgs()); }));
         if (viewer)
@@ -83,7 +84,8 @@ public sealed partial class MainWindow
             list.Add(new(Tr("Show or hide the map"), "\uE800", Tr("View"), ToggleViewerMap, "M"));
             list.Add(new(Tr("Show or hide the Edit pane"), "\uE70F", Tr("View"), ToggleViewerEdit, "E"));
             list.Add(new(Tr("Remove spots"), "\uE7E6", Tr("Edit"), () => ToggleRetouchTool(PhotoGallery.Core.Editing.RetouchTool.Spot), "H"));
-            list.Add(new(Tr("Magic eraser"), "\uE75C", Tr("Edit"), () => ToggleRetouchTool(PhotoGallery.Core.Editing.RetouchTool.Erase), "Shift+H"));
+            if (ViewModel.AiAllowed)
+                list.Add(new(Tr("Magic eraser"), "\uE75C", Tr("Edit"), () => ToggleRetouchTool(PhotoGallery.Core.Editing.RetouchTool.Erase), "Shift+H"));
             list.Add(new(Tr("Red eye"), "\uE7B3", Tr("Edit"), () => ToggleRetouchTool(PhotoGallery.Core.Editing.RetouchTool.RedEye), "J"));
             list.Add(new(Tr("Dim the room around the photo"), "\uE708", Tr("View"), CycleViewerLights, "L"));
         }

@@ -54,6 +54,8 @@ public sealed partial class MainWindow : Window
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
         SetUpFrame();
         BuildSelectionBar();
+        ViewModel.FeaturesChanged += ApplyFeatures;
+        ApplyFeatures();
 
         SetUpZoom();
         SetUpTimeline();

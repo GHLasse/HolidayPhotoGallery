@@ -67,7 +67,7 @@ public sealed partial class MainWindow
     private async Task OfferFindingFacesAsync()
     {
         var todo = await ViewModel.NotFaceScannedPhotosAsync();
-        if (todo.Count == 0 || !ViewModel.UnnamedFacesOnly)
+        if (todo.Count == 0 || !ViewModel.UnnamedFacesOnly || !ViewModel.AiAllowed)
             return;
         if (ViewModel.FindPeopleAutomatically && MainViewModel.IsFaceModelInstalled)
             ViewModel.Inform(Tr("{0:N0} photo(s) here haven't been looked at for faces yet. They show up here once they have been.", todo.Count));
@@ -234,6 +234,7 @@ public sealed partial class MainWindow
             };
             ToolTipService.SetToolTip(find, looked ? Tr("Look for people in this photo again; hidden faces come back") : Tr("Find people in the selected photos"));
             find.Click += FindPeople_Click;
+            find.Visibility = VisibleIf(ViewModel.AiAllowed);
             PeopleList.Children.Add(find);
         }
         PeopleList.Children.Add(AddPersonBox((PhotoItemViewModel[])[item]));
