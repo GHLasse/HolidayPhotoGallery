@@ -69,7 +69,8 @@ public sealed class PhotoEditService(PhotoMetadataService metadata)
                 var iso = GainMapJpeg.IsoSegment(await File.ReadAllBytesAsync(source, cancellationToken).ConfigureAwait(false));
                 var edited = await Task.Run(() => GainMapJpeg.Edit(gainMap, before.Orientation, geometry!), cancellationToken).ConfigureAwait(false);
                 var photo = await File.ReadAllBytesAsync(temp, cancellationToken).ConfigureAwait(false);
-                await File.WriteAllBytesAsync(temp, GainMapJpeg.Attach(photo, edited, iso), cancellationToken).ConfigureAwait(false);
+                var whole = GainMapJpeg.Attach(photo, edited, iso);
+                await Library.BusyFile.RetryAsync(() => File.WriteAllBytes(temp, whole), cancellationToken).ConfigureAwait(false);
             }
             // A full disk or a failing drive can leave the new file short; then the photo stays as it was.
             if (!Library.FileCheck.PictureIsWhole(Library.FileCheck.Check(temp)))
@@ -78,14 +79,14 @@ public sealed class PhotoEditService(PhotoMetadataService metadata)
             if (asCopy)
             {
                 // A copy of an edit is still the same moment: it gets the photo's creation date (D-4).
-                File.Move(temp, newPath, overwrite: false);
+                await Library.BusyFile.RetryAsync(() => File.Move(temp, newPath, overwrite: false), cancellationToken).ConfigureAwait(false);
                 Library.FileDates.KeepCreated(newPath, path);
                 return newPath;
             }
             EditHistory.BackUp(path);
             // The edited file replaces the photo but is a new file: it keeps the photo's creation date (Windows).
             var created = File.GetCreationTimeUtc(path);
-            File.Move(temp, newPath, overwrite: true);
+            await Library.BusyFile.RetryAsync(() => File.Move(temp, newPath, overwrite: true), cancellationToken).ConfigureAwait(false);
             Library.FileDates.KeepCreated(newPath, created);
             if (newPath != path)
             {
@@ -96,8 +97,7 @@ public sealed class PhotoEditService(PhotoMetadataService metadata)
         }
         finally
         {
-            if (File.Exists(temp))
-                File.Delete(temp);
+            await Library.BusyFile.DeleteTemporaryAsync(temp).ConfigureAwait(false);
         }
     }
 
@@ -155,7 +155,7 @@ public sealed class PhotoEditService(PhotoMetadataService metadata)
         }
         finally
         {
-            File.Delete(file);
+            await Library.BusyFile.DeleteTemporaryAsync(file).ConfigureAwait(false);
         }
     }
 

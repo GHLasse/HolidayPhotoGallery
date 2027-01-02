@@ -9,12 +9,7 @@
 
     <!-- Full screen slideshow (AL-3): two layers take turns, the next slide fading in over the one before. -->
     <Grid x:Name="Stage" Background="Black">
-        <!-- Draws the page turn; 1 pixel big while it loads (a collapsed WebView2 does not load its page), then screen-sized and parked beside the screen (by its margin) except while a move runs: it is not transparent (AmbientStage). -->
-        <WebView2 x:Name="AmbientWeb" Canvas.ZIndex="5" IsHitTestVisible="False" IsTabStop="False" Width="1" Height="1" HorizontalAlignment="Left" VerticalAlignment="Top" />
-        <!-- The plane flight between photos taken far apart (travel move), the same way. -->
-        <WebView2 x:Name="TravelWeb" Canvas.ZIndex="5" IsHitTestVisible="False" IsTabStop="False" Width="1" Height="1" HorizontalAlignment="Left" VerticalAlignment="Top" />
-        <!-- The car or boat trip between photos taken a few kilometres apart (trip move), the same way. -->
-        <WebView2 x:Name="TripWeb" Canvas.ZIndex="5" IsHitTestVisible="False" IsTabStop="False" Width="1" Height="1" HorizontalAlignment="Left" VerticalAlignment="Top" />
+        <!-- The web pages that draw the page turn, the plane flight and the car or boat trip are added here in code when a show needs them (SlideshowPlayer.Ambient, AddWeb). -->
         <!-- The warm table of the light table move (colours set in code from the palette); invisible between moves. -->
         <Border x:Name="TableBg" Opacity="0" IsHitTestVisible="False" />
         <!-- The photo pile move (DS-2): the prints under the photo layers and their shadow, filled in code for each move, each put in perspective by its matrix. Invisible between moves. -->

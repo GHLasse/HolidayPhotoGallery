@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using PhotoGallery.App.ViewModels;
 using PhotoGallery.Core.Music;
@@ -102,6 +103,7 @@ public sealed partial class MainWindow
                     Text = Tr("A photo manager for Windows in the spirit of Windows Live Photo Gallery. Everything you add to a photo is saved in the photo file itself."),
                     TextWrapping = TextWrapping.Wrap,
                 },
+                MemoryLine(secondary),
                 new HyperlinkButton { Content = Tr("Website and source code on GitHub"), NavigateUri = new Uri(RepositoryUrl), Padding = new Thickness(0) },
                 new TextBlock { Text = Tr("Free and open source under the Apache 2.0 licence."), Foreground = secondary, TextWrapping = TextWrapping.Wrap },
 
@@ -169,5 +171,28 @@ public sealed partial class MainWindow
         });
 
         return new ScrollViewer { Content = page, MaxHeight = 480, Padding = new Thickness(0, 0, 12, 0), Visibility = Visibility.Collapsed };
+    }
+
+    /// <summary>How much memory the app uses as Settings opens, and what for (Lasse 2027-01-02: 4 GB, and no way to see why).</summary>
+    private TextBlock MemoryLine(Brush secondary)
+    {
+        var line = new TextBlock { Foreground = secondary, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+        _ = FillAsync();
+        return line;
+
+        async Task FillAsync()
+        {
+            try
+            {
+                var use = await ViewModel.MemoryReportAsync();
+                static long Mb(long bytes) => bytes / (1024 * 1024);
+                line.Text = Tr("Memory in use: {0:N0} MB. The app: {1:N0} MB, of which pictures: {2:N0} MB. Maps, slideshow pages and other helpers: {3:N0} MB. AI models loaded: {4}.",
+                    Mb(use.Total), Mb(use.App.PrivateBytes), Mb(use.PictureBytes), Mb(use.HelperBytes), use.Models.Count);
+            }
+            catch (Exception ex)
+            {
+                App.Trace("memory line: " + ex.Message); // only for information
+            }
+        }
     }
 }

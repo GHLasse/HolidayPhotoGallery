@@ -499,17 +499,8 @@ public sealed partial class EditCanvas : UserControl
         {
             var old = Picture.Source;
             Picture.Source = value;
-            if (old is Microsoft.UI.Xaml.Media.Imaging.SoftwareBitmapSource replaced && !ReferenceEquals(old, value))
-            {
-                try
-                {
-                    replaced.Dispose();
-                }
-                catch (Exception ex) when (ex is ObjectDisposedException or System.Runtime.InteropServices.COMException)
-                {
-                    // Already gone.
-                }
-            }
+            if (!ReferenceEquals(old, value))
+                Imaging.ImageLoader.Release(old);
         }
     }
 
@@ -526,17 +517,8 @@ public sealed partial class EditCanvas : UserControl
         {
             var old = BeforePicture.Source;
             BeforePicture.Source = value;
-            if (old is Microsoft.UI.Xaml.Media.Imaging.SoftwareBitmapSource replaced && !ReferenceEquals(old, value))
-            {
-                try
-                {
-                    replaced.Dispose();
-                }
-                catch (Exception ex) when (ex is ObjectDisposedException or System.Runtime.InteropServices.COMException)
-                {
-                    // Already gone.
-                }
-            }
+            if (!ReferenceEquals(old, value))
+                Imaging.ImageLoader.Release(old);
         }
     }
 

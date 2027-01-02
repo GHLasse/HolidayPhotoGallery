@@ -61,8 +61,15 @@ public sealed partial class MainViewModel
                 _findBeatsAgain = false;
                 if (await Task.Run(() => MusicIndex.GetWithoutBeats().Count) == 0)
                     break;
-                using var finder = await Task.Run(() => BeatFinder.Load(BeatModel.ModelPath(BeatModelFolder), ModelThreads.ForBackground));
-                await BeatScanner.ScanAsync(MusicIndex, (samples, token) => finder.Analyze(samples, token), new WindowsAudioDecoder(),
+                // Loaded now, so a broken model shows before the first song; then held only for each song, so a job waiting
+                // for its turn doesn't keep it in memory (MemoryPolicy).
+                BeatFinder Load() => BeatFinder.Load(BeatModel.ModelPath(BeatModelFolder), ModelThreads.ForBackground);
+                await Task.Run(() => _beatFinder.Use(Load).Dispose());
+                await BeatScanner.ScanAsync(MusicIndex, (samples, token) =>
+                    {
+                        using var finder = _beatFinder.Use(Load);
+                        return finder.Model.Analyze(samples, token);
+                    }, new WindowsAudioDecoder(),
                     async () => await BackgroundTurnAsync(),
                     (n, total) =>
                     {

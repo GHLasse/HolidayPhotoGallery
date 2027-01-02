@@ -267,10 +267,79 @@ public static class ImageLoader
             colours);
     }
 
+    // ---- Letting go of pictures ----
+    // A picture's pixels lie outside .NET (45 MB for one slide on a 4K display), and .NET sees only a tiny object: with
+    // little else going on, no garbage collection came round and the pictures of a whole slideshow or of a long scroll
+    // piled up (Lasse 2027-01-02: 4 GB). So .NET is told how much each one really holds, and the big ones are let go of
+    // by hand the moment nothing shows them (Release).
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ImageSource, HeldPicture> s_held = new();
+    private static long s_heldBytes;
+    private static int s_heldCount;
+
+    /// <summary>The decoded pictures in memory now: how many, and how much they hold.</summary>
+    public static (int Count, long Bytes) HeldPictures => (Volatile.Read(ref s_heldCount), Interlocked.Read(ref s_heldBytes));
+
+    /// <summary>Lets go of a picture at once. Only for one that nothing shows any more, or will show again. UI thread.</summary>
+    public static void Release(ImageSource? picture)
+    {
+        if (picture is not SoftwareBitmapSource source)
+            return;
+        s_held.TryGetValue(source, out var held);
+        s_held.Remove(source);
+        try
+        {
+            source.Dispose();
+        }
+        catch (Exception ex) when (ex is ObjectDisposedException or System.Runtime.InteropServices.COMException)
+        {
+            // Already gone.
+        }
+        held?.Free();
+    }
+
+    private sealed class HeldPicture
+    {
+        private readonly SoftwareBitmap _bitmap;
+        private readonly long _bytes;
+        private int _freed;
+
+        public HeldPicture(SoftwareBitmap bitmap)
+        {
+            _bitmap = bitmap;
+            _bytes = Math.Max(1, 4L * bitmap.PixelWidth * bitmap.PixelHeight);
+            GC.AddMemoryPressure(_bytes);
+            Interlocked.Add(ref s_heldBytes, _bytes);
+            Interlocked.Increment(ref s_heldCount);
+        }
+
+        // The window may still be drawing its last frame with the pixels, so they go a moment later (not much later:
+        // while an edit slider moves, each preview is a new picture).
+        public async void Free()
+        {
+            Forget();
+            GC.SuppressFinalize(this);
+            await Task.Delay(500).ConfigureAwait(false);
+            _bitmap.Dispose();
+        }
+
+        private void Forget()
+        {
+            if (Interlocked.Exchange(ref _freed, 1) != 0)
+                return;
+            GC.RemoveMemoryPressure(_bytes);
+            Interlocked.Add(ref s_heldBytes, -_bytes);
+            Interlocked.Decrement(ref s_heldCount);
+        }
+
+        ~HeldPicture() => Forget(); // the picture itself was collected
+    }
+
     private static async Task<ImageSource> ToImageSourceAsync(SoftwareBitmap bitmap)
     {
         var source = new SoftwareBitmapSource();
         await source.SetBitmapAsync(bitmap);
+        s_held.Add(source, new HeldPicture(bitmap));
         return source;
     }
 }

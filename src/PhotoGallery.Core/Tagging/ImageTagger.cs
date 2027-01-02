@@ -23,7 +23,7 @@ public sealed class ImageTagger : IDisposable
     private const double MinLogit = -10;
 
     private readonly InferenceSession _vision;
-    private readonly InferenceSession _text;
+    private readonly Lazy<InferenceSession> _text;
     private readonly SentencePieceTokenizer _tokenizer;
 
     // Tagging a folder runs this many thousand times, and each photo's working buffers are far too big
@@ -33,7 +33,7 @@ public sealed class ImageTagger : IDisposable
     private readonly DenseTensor<float> _pixelTensor;
     private float[] _rowBuffer = [];
 
-    private ImageTagger(InferenceSession vision, InferenceSession text, SentencePieceTokenizer tokenizer)
+    private ImageTagger(InferenceSession vision, Lazy<InferenceSession> text, SentencePieceTokenizer tokenizer)
     {
         _vision = vision;
         _text = text;
@@ -46,24 +46,22 @@ public sealed class ImageTagger : IDisposable
     {
         // Only the basic optimisations: on Windows the extended ones (layer-norm fusion) break on the
         // half-precision model and ONNX Runtime refuses to load it.
-        using var options = new SessionOptions { GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_BASIC };
-        // Mostly runs in the background, so it leaves the window and the other jobs room (ModelThreads).
-        ModelThreads.Apply(options, ModelThreads.ForBackground);
+        static InferenceSession Open(string file)
+        {
+            using var options = new SessionOptions { GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_BASIC };
+            // Mostly runs in the background, so it leaves the window and the other jobs room (ModelThreads).
+            ModelThreads.ApplyForBackground(options, ModelThreads.ForBackground);
+            return new InferenceSession(file, options);
+        }
 
         SentencePieceTokenizer tokenizer;
         // SigLIP 2 texts end with an end mark and have no start mark.
         using (var stream = File.OpenRead(Path.Combine(folder, TagModel.TokenizerFile)))
             tokenizer = SentencePieceTokenizer.Create(stream, false, true);
-        var vision = new InferenceSession(Path.Combine(folder, TagModel.VisionFile), options);
-        try
-        {
-            return new ImageTagger(vision, new InferenceSession(Path.Combine(folder, TagModel.TextFile), options), tokenizer);
-        }
-        catch
-        {
-            vision.Dispose();
-            throw;
-        }
+        // The text half is the big one (550 MB) and only needed for a tag list or a typed search, not for the many
+        // photos looked at in the background, so it is opened at its first use.
+        return new ImageTagger(Open(Path.Combine(folder, TagModel.VisionFile)),
+                               new Lazy<InferenceSession>(() => Open(Path.Combine(folder, TagModel.TextFile))), tokenizer);
     }
 
     /// <summary>The model's token ids for a text: lower case, ending with the end mark, padded to 64.</summary>
@@ -81,18 +79,22 @@ public sealed class ImageTagger : IDisposable
         return result;
     }
 
+    // A whole tag list in one run took gigabytes of working memory; this many at a time need a fraction of it.
+    private const int TextsAtOnce = 16;
+
     /// <summary>One unit-length vector per text.</summary>
-    public float[][] EmbedTexts(IReadOnlyList<string> texts)
+    public float[][] EmbedTexts(IReadOnlyList<string> texts) =>
+        [.. texts.Chunk(TextsAtOnce).SelectMany(EmbedSomeTexts)];
+
+    private float[][] EmbedSomeTexts(string[] texts)
     {
-        if (texts.Count == 0)
-            return [];
-        var ids = new long[texts.Count * TextLength];
-        for (var i = 0; i < texts.Count; i++)
+        var ids = new long[texts.Length * TextLength];
+        for (var i = 0; i < texts.Length; i++)
             Tokenize(texts[i]).CopyTo(ids, i * TextLength);
 
-        var input = new DenseTensor<long>(ids, [texts.Count, TextLength]);
-        using var results = _text.Run([NamedOnnxValue.CreateFromTensor("input_ids", input)], ["pooler_output"]);
-        return Split(ToFloats(results[0]), texts.Count);
+        var input = new DenseTensor<long>(ids, [texts.Length, TextLength]);
+        using var results = _text.Value.Run([NamedOnnxValue.CreateFromTensor("input_ids", input)], ["pooler_output"]);
+        return Split(ToFloats(results[0]), texts.Length);
     }
 
     /// <summary>
@@ -274,6 +276,7 @@ public sealed class ImageTagger : IDisposable
     public void Dispose()
     {
         _vision.Dispose();
-        _text.Dispose();
+        if (_text.IsValueCreated)
+            _text.Value.Dispose();
     }
 }

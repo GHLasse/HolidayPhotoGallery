@@ -834,6 +834,7 @@
     "matching by mood was still getting ready; the next show can use it": "die Auswahl nach Stimmung wurde noch vorbereitet; die nächste Show kann sie nutzen",
     "Matching words": "Passende Wörter",
     "Matte": "Matt",
+    "Memory in use: {0:N0} MB. The app: {1:N0} MB, of which pictures: {2:N0} MB. Maps, slideshow pages and other helpers: {3:N0} MB. AI models loaded: {4}.": "Belegter Arbeitsspeicher: {0:N0} MB. Die App: {1:N0} MB, davon Bilder: {2:N0} MB. Karten, Diashow-Seiten und andere Hilfsprogramme: {3:N0} MB. Geladene KI-Modelle: {4}.",
     "Mend": "Reparieren",
     "Mend the details stored in the file": "Die in der Datei gespeicherten Angaben reparieren",
     "Mend the file without changing the picture": "Datei reparieren, ohne das Bild zu ändern",

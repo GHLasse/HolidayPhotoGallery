@@ -121,6 +121,20 @@ public sealed class KeptModelTests
     public void TidiesOnlyWhenQuiet(int minutesAway, bool working, bool tidied, bool expected) =>
         Assert.Equal(expected, MemoryPolicy.TimeToTidy(TimeSpan.FromMinutes(minutesAway), working, tidied));
 
+    [Theory]
+    [InlineData(2_000, 6, true)]
+    [InlineData(2_000, 2, false)]  // a moment ago
+    [InlineData(800, 60, false)]   // not much in use
+    public void CollectsWhileInUseOnlyWithALotOfMemory(long megabytes, int minutesSince, bool expected) =>
+        Assert.Equal(expected, MemoryPolicy.TimeToCollect(megabytes * 1024 * 1024, TimeSpan.FromMinutes(minutesSince)));
+
+    [Theory]
+    [InlineData(1_000, 1_100, false)]
+    [InlineData(1_400, 1_100, true)]
+    [InlineData(800, 1_100, true)]
+    public void LogsMemoryOnlyAfterABigChange(long now, long logged, bool expected) =>
+        Assert.Equal(expected, MemoryPolicy.ShouldLog(now * 1024 * 1024, logged * 1024 * 1024));
+
     [Fact]
     public void MemoryLineReadsInMegabytes()
     {

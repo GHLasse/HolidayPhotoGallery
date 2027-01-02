@@ -48,28 +48,73 @@ public sealed partial class SlideshowPlayer
     {
         _options = options;
         _departureId++; // a flight from home of the show before is over
+        _pagesInUse++; // pages still loaded from the show before are used again
         _planner = ambient ? new AmbientPlanner(LoadLand(), options: options) { Chronological = chronological } : null;
         _sceneCheck = null; // the one of the show before may not fit these photos
         _prev = null;
         if (!ambient || !animations)
             return;
-        _stage ??= new AmbientStage(AmbientWeb);
+        _stage ??= new AmbientStage(AddWeb());
         _stage.DeletePhotos(); // leftovers of a show that was cut short
         _ = _stage.StartAsync(); // loaded once, then parked (transparent) over the pictures for the whole show
         // The plane page is only started when the show has a journey in it (two neighbours far apart).
         if (_departure is not null || (options.IsOn(AmbientOptions.Travel) && Enumerable.Range(1, slides.Count - 1).Any(i => AmbientPlanner.IsFar(slides[i - 1], slides[i]))))
         {
-            _travelStage ??= new AmbientStage(TravelWeb, "travel", $"travel.html?mode=slide&lang={Uri.EscapeDataString(Language)}");
+            _travelStage ??= new AmbientStage(AddWeb(), "travel", $"travel.html?mode=slide&lang={Uri.EscapeDataString(Language)}");
             _travelStage.DeletePhotos();
             _ = _travelStage.StartAsync();
         }
         // The map page of the trip move (car or boat) likewise only when the show has a short trip in it.
         if (options.IsOn(AmbientOptions.Trip) && Enumerable.Range(1, slides.Count - 1).Any(i => AmbientPlanner.IsShortTrip(slides[i - 1], slides[i])))
         {
-            _tripStage ??= new AmbientStage(TripWeb, "travel", "trip.html");
+            _tripStage ??= new AmbientStage(AddWeb(), "travel", "trip.html");
             _tripStage.DeletePhotos();
             _ = _tripStage.StartAsync();
         }
+    }
+
+    // ---- The web pages' memory ----
+    // Each page is a browser of its own with a map or globe in it, hundreds of megabytes beside the app's own. They used
+    // to stay for the rest of the session once a show had needed them; now they go some minutes after the last show.
+
+    private int _pagesInUse;
+
+    /// <summary>How many of the slideshow's web pages are loaded.</summary>
+    public int LoadedPages => new[] { _stage, _travelStage, _tripStage }.Count(s => s is not null);
+
+    /// <summary>
+    /// A new view for a page: 1 pixel big while it loads (a collapsed WebView2 does not load its page), then screen-sized and
+    /// parked beside the screen (by its margin) except while a move runs: it is not transparent (AmbientStage).
+    /// </summary>
+    private WebView2 AddWeb()
+    {
+        var web = new WebView2
+        {
+            Width = 1,
+            Height = 1,
+            IsHitTestVisible = false,
+            IsTabStop = false,
+            HorizontalAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Left,
+            VerticalAlignment = Microsoft.UI.Xaml.VerticalAlignment.Top,
+        };
+        Canvas.SetZIndex(web, 5);
+        Stage.Children.Insert(LoadedPages, web); // first, so the title card and the controls stay above it
+        return web;
+    }
+
+    private async void ClosePagesLater()
+    {
+        var use = ++_pagesInUse;
+        if (LoadedPages == 0)
+            return;
+        await Task.Delay(Core.Housekeeping.MemoryPolicy.KeepModelsFor);
+        if (use != _pagesInUse || _session is not null)
+            return; // another show has begun
+        var closed = LoadedPages;
+        foreach (var stage in new[] { _stage, _travelStage, _tripStage })
+            stage?.Close(Stage);
+        _stage = _travelStage = _tripStage = null;
+        App.Trace($"memory: closed {closed} slideshow page(s)");
     }
 
     /// <summary>The people graph has been worked out: from now on a change to a linked person can be a face to face move.</summary>
@@ -93,6 +138,7 @@ public sealed partial class SlideshowPlayer
         }
         _lineThumbs.Clear();
         _faceCrops.Clear();
+        ClosePagesLater();
     }
 
     /// <summary>The move into the slide now current, or the plain dissolve between videos and after a step back.</summary>

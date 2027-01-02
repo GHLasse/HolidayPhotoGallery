@@ -380,6 +380,21 @@ internal sealed class AmbientStage(WebView2 web, string assetFolder = "ambient",
         }
     }
 
+    /// <summary>Closes the page and its browser for good; a later show makes a new one.</summary>
+    public void Close(Panel parent)
+    {
+        try
+        {
+            _move++;
+            parent.Children.Remove(web);
+            web.Close();
+        }
+        catch (Exception ex)
+        {
+            App.Trace("ambient close: " + ex.Message);
+        }
+    }
+
     /// <summary>Deletes the temporary copies of the photos.</summary>
     public void DeletePhotos()
     {

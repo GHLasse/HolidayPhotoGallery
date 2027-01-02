@@ -6,8 +6,9 @@ namespace PhotoGallery.App.ViewModels;
 // The AI models used to stay loaded for the whole session once anything had used them: with tagging and faces
 // loaded, the app sat at 1 GB or more while the user did nothing and only a finished fingerprint job showed (Lasse
 // 2026-12-11). Now each model goes 5 minutes after its last use (Lasse chose 5 minutes: models stay ready through an
-// edit or a search session, and the memory comes back soon after). A background job that is still running keeps its
-// model. After 5 minutes with no key press or click and no work going on, the thumbnails no tile shows go too, and
+// edit or a search session, and the memory comes back soon after). A background job uses its model all the time while it
+// works, but it waits while the user browses or watches a slideshow: then its model goes too, and is loaded again when
+// its turn comes (before 2027-01-02 a waiting job kept its model for hours). After 5 minutes with no key press or click and no work going on, the thumbnails no tile shows go too, and
 // the garbage collector is asked to hand the freed memory back to Windows. Each time, activity.log notes how much
 // memory the app used before and after, so Lasse's logs show where it goes.
 public sealed partial class MainViewModel
@@ -28,6 +29,7 @@ public sealed partial class MainViewModel
             try
             {
                 TidyMemory();
+                await WatchMemoryAsync();
             }
             catch (Exception ex)
             {
@@ -36,16 +38,54 @@ public sealed partial class MainViewModel
         }
     }
 
+    private IKeptModel[] KeptModels => [_tagger, _faceAnalyzer, _beatFinder, _moodFinder, _beautyAnalyzer, _eraser, _denoiser, _deblurrer];
+
+    private long _loggedMemory;
+    private long _collectedAt = Environment.TickCount64;
+
+    /// <summary>What holds memory right now: the app's own, its helper processes (web pages, ExifTool), and what is loaded.</summary>
+    public sealed record MemoryReport(MemoryUse App, int Helpers, long HelperBytes, IReadOnlyList<string> Models, int Thumbnails, int Pictures, long PictureBytes)
+    {
+        public long Total => App.PrivateBytes + HelperBytes;
+
+        public override string ToString() =>
+            $"{App}; {Helpers} helpers {MemoryUse.Mb(HelperBytes)} MB; models: {(Models.Count > 0 ? string.Join(", ", Models) : "none")}; " +
+            $"{Pictures:N0} pictures {MemoryUse.Mb(PictureBytes)} MB ({Thumbnails:N0} thumbnails kept)";
+    }
+
+    public async Task<MemoryReport> MemoryReportAsync()
+    {
+        var models = KeptModels.Where(m => m.IsLoaded).Select(m => m.Name).ToList();
+        var thumbnails = PhotoItemViewModel.ThumbnailsLoaded;
+        return await Task.Run(() =>
+        {
+            var (helpers, helperBytes) = Native.HelperMemory.Now();
+            var (pictures, pictureBytes) = Imaging.ImageLoader.HeldPictures;
+            return new MemoryReport(MemoryUse.Now(), helpers, helperBytes, models, thumbnails, pictures, pictureBytes);
+        });
+    }
+
+    // While the app is in use: a line in activity.log whenever the memory has grown or shrunk a good deal, saying what
+    // holds it, and with a lot in use a garbage collection in the background, which frees the pictures no longer shown.
+    private async Task WatchMemoryAsync()
+    {
+        var report = await MemoryReportAsync();
+        if (MemoryPolicy.ShouldLog(report.Total, _loggedMemory))
+        {
+            _loggedMemory = report.Total;
+            App.Trace($"memory: now {report}");
+        }
+        if (MemoryPolicy.TimeToCollect(report.App.PrivateBytes, TimeSpan.FromMilliseconds(Environment.TickCount64 - _collectedAt)))
+        {
+            _collectedAt = Environment.TickCount64;
+            await Task.Run(() => GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false));
+        }
+    }
+
     private void TidyMemory()
     {
         var released = new List<string>();
-        // The background jobs keep their own model while they run (they let go of it between photos, and may wait
-        // a long time for their turn while the user is busy).
-        if (!_taggingInBackground && _tagger.ReleaseIfUnused(MemoryPolicy.KeepModelsFor))
-            released.Add(_tagger.Name);
-        if (!_findingNewFaces && _faceAnalyzer.ReleaseIfUnused(MemoryPolicy.KeepModelsFor))
-            released.Add(_faceAnalyzer.Name);
-        foreach (var model in new IKeptModel[] { _beautyAnalyzer, _eraser, _denoiser, _deblurrer })
+        foreach (var model in KeptModels)
             if (model.ReleaseIfUnused(MemoryPolicy.KeepModelsFor))
                 released.Add(model.Name);
 

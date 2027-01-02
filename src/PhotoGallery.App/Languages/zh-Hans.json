@@ -834,6 +834,7 @@
     "matching by mood was still getting ready; the next show can use it": "按氛围匹配尚未准备好；下次放映即可使用",
     "Matching words": "文字匹配",
     "Matte": "哑光",
+    "Memory in use: {0:N0} MB. The app: {1:N0} MB, of which pictures: {2:N0} MB. Maps, slideshow pages and other helpers: {3:N0} MB. AI models loaded: {4}.": "内存占用：{0:N0} MB。应用：{1:N0} MB，其中图片：{2:N0} MB。地图、幻灯片页面和其他辅助程序：{3:N0} MB。已加载的 AI 模型：{4}。",
     "Mend": "修复",
     "Mend the details stored in the file": "修复文件中保存的信息",
     "Mend the file without changing the picture": "修复文件，不改变图片",
