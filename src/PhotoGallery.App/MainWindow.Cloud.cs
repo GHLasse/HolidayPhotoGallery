@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using PhotoGallery.Core.Settings;
 using PhotoGallery.App.ViewModels;
 using PhotoGallery.Core;
 using PhotoGallery.Core.Cloud;
@@ -57,7 +58,7 @@ public sealed partial class MainWindow
     {
         if (ViewModel.IsSignedIn(service))
             return true;
-        await ShowSettingsAsync(service);
+        await ShowSettingsAsync(SettingsPage.LinkedApps);
         return ViewModel.IsSignedIn(service);
     }
 }

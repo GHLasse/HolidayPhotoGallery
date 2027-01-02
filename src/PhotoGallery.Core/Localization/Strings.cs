@@ -36,6 +36,12 @@ public static class Strings
     public static bool RightToLeft { get; private set; }
 
     /// <summary>The text in the chosen language.</summary>
+    /// <summary>
+    /// Marks a text for the language files that is translated later, where it is shown: it returns the
+    /// English text unchanged.
+    /// </summary>
+    public static string TrLater(string english) => english;
+
     public static string Tr(string english) =>
         _texts.TryGetValue(english, out var text) && !string.IsNullOrWhiteSpace(text) ? text : english;
 

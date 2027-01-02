@@ -1,3 +1,5 @@
+using PhotoGallery.Core.Music;
+
 namespace PhotoGallery.Core.Video;
 
 /// <summary>Decoded sound: 16-bit stereo samples, interleaved (left, right, left, …) at <see cref="AudioMix.SampleRate"/>.</summary>
@@ -139,7 +141,8 @@ public sealed class AudioMix
     private static short Clip(double value) => (short)Math.Clamp((int)Math.Round(value), short.MinValue, short.MaxValue);
 
     /// <summary>The soundtrack of a show: its songs one after another, the first fading in and the last fading out with the video.</summary>
-    public static AudioMix For(ShowScript script, Func<string, PcmClip?> decode, double volume = 0.8, Func<string, PcmClip?>? decodeVideo = null)
+    public static AudioMix For(ShowScript script, Func<string, PcmClip?> decode, double volume = 0.8, Func<string, PcmClip?>? decodeVideo = null,
+                               ILoudnessLookup? loudness = null)
     {
         var tracks = new List<MixTrack>();
         var quiet = new List<(TimeSpan Start, TimeSpan End)>();
@@ -161,7 +164,8 @@ public sealed class AudioMix
         for (var i = 0; i < script.Songs.Count; i++)
         {
             var song = script.Songs[i];
-            tracks.Add(new MixTrack(() => decode(song.Path), song.Start, song.Length, volume,
+            tracks.Add(new MixTrack(() => decode(song.Path), song.Start, song.Length,
+                                    loudness is null ? volume : volume * Loudness.Gain(loudness.LoudnessOf(song.Song)),
                                     i == 0 ? TimeSpan.FromSeconds(1.5) : TimeSpan.FromSeconds(0.5), TimeSpan.FromSeconds(i == script.Songs.Count - 1 ? 2 : 0.5), Ducked: true));
         }
         return new AudioMix(tracks, script.Length, quiet);

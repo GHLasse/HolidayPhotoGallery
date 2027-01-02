@@ -1,3 +1,4 @@
+using PhotoGallery.Core.Settings;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -51,9 +52,9 @@ public sealed partial class MainWindow
                 Tip: Tr("Look through the faces hidden from naming and bring back any hidden by mistake"), Ai: true),
             new(damaged > 0 ? Tr("Show damaged files ({0:N0})", damaged) : Tr("Show damaged files"), "\uE90F", ShowDamagedFiles,
                 Tip: Tr("Show only the photos whose file is damaged, to repair them"), Enabled: damaged > 0),
-            new(Tr("Manage tags…"), "\uE8EC", () => _ = ShowSettingsAsync(tab: Tr("Tags")),
+            new(Tr("Manage tags…"), "\uE8EC", () => _ = ShowSettingsAsync(SettingsPage.Tags),
                 Tip: Tr("Rename, merge or remove tags in all your photos at once")),
-            new(Tr("GPS tracks…"), "\uE81D", () => _ = ShowSettingsAsync(tab: Tr("GPS tracks")),
+            new(Tr("GPS tracks…"), "\uE81D", () => _ = ShowSettingsAsync(SettingsPage.GpsTracks),
                 Tip: Tr("Add tracks from your phone, watch or GPS logger to place photos without a location")),
             new(Tr("Write all place names in {0}…", ViewModel.PlaceLanguageName), "\uE774", () => _ = WritePlaceNamesAsync(),
                 Tip: Tr("For photos tagged in different languages: write every country, region and city name in one language")),

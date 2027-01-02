@@ -57,6 +57,13 @@ public sealed class MusicIndex : IDisposable
                 file_mtime INTEGER NOT NULL,
                 embedding BLOB NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS music_loudness (
+                path TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                file_size INTEGER NOT NULL,
+                file_mtime INTEGER NOT NULL,
+                lufs REAL NOT NULL,
+                peak REAL NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS music_flags (name TEXT NOT NULL UNIQUE);
             PRAGMA user_version = {SchemaVersion};
             """);
@@ -101,7 +108,7 @@ public sealed class MusicIndex : IDisposable
             {
                 using var command = _connection.CreateCommand();
                 command.Transaction = transaction;
-                command.CommandText = "DELETE FROM music_tracks WHERE path = $path; DELETE FROM music_beats WHERE path = $path;";
+                command.CommandText = "DELETE FROM music_tracks WHERE path = $path; DELETE FROM music_beats WHERE path = $path; DELETE FROM music_loudness WHERE path = $path;";
                 command.Parameters.AddWithValue("$path", path);
                 command.ExecuteNonQuery();
             }
@@ -110,7 +117,7 @@ public sealed class MusicIndex : IDisposable
     }
 
     /// <summary>Forgets everything; the next scan reads every file again.</summary>
-    public void Clear() => Execute("DELETE FROM music_tracks; DELETE FROM music_beats; DELETE FROM music_moods;");
+    public void Clear() => Execute("DELETE FROM music_tracks; DELETE FROM music_beats; DELETE FROM music_moods; DELETE FROM music_loudness;");
 
     /// <summary>
     /// Remembers where a song's beats lie (an empty grid when none were found, so it isn't tried again) and its tempo.
@@ -267,6 +274,44 @@ public sealed class MusicIndex : IDisposable
         }
         return GetUsable().Where(t => !done.Contains(t.Path)).ToList();
     }
+
+    /// <summary>Remembers how loud a song is; it belongs to the file as it is now.</summary>
+    public void SaveLoudness(MusicTrack track, SongLoudness loudness)
+    {
+        lock (_lock)
+        {
+            using var command = _connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO music_loudness (path, file_size, file_mtime, lufs, peak) VALUES ($path, $size, $mtime, $lufs, $peak)
+                ON CONFLICT(path) DO UPDATE SET file_size = $size, file_mtime = $mtime, lufs = $lufs, peak = $peak;
+                """;
+            command.Parameters.AddWithValue("$path", track.Path);
+            command.Parameters.AddWithValue("$size", track.FileSize);
+            command.Parameters.AddWithValue("$mtime", track.FileModifiedTicks);
+            command.Parameters.AddWithValue("$lufs", loudness.Lufs);
+            command.Parameters.AddWithValue("$peak", loudness.PeakDb);
+            command.ExecuteNonQuery();
+        }
+    }
+
+    /// <summary>A song's loudness, or null when it wasn't measured yet (or the file has changed since).</summary>
+    public SongLoudness? GetLoudness(string path)
+    {
+        lock (_lock)
+        {
+            using var command = _connection.CreateCommand();
+            command.CommandText = """
+                SELECT l.lufs, l.peak FROM music_loudness l JOIN music_tracks t ON t.path = l.path
+                WHERE l.path = $path AND l.file_size = t.file_size AND l.file_mtime = t.file_mtime;
+                """;
+            command.Parameters.AddWithValue("$path", path);
+            using var reader = command.ExecuteReader();
+            return reader.Read() ? new SongLoudness(reader.GetDouble(0), reader.GetDouble(1)) : null;
+        }
+    }
+
+    /// <summary>The playable songs whose loudness hasn't been measured (or whose file changed since).</summary>
+    public IReadOnlyList<MusicTrack> GetWithoutLoudness() => GetUsable().Where(t => GetLoudness(t.Path) is null).ToList();
 
     /// <summary>Size, date and folder of every indexed file, to see which ones changed.</summary>
     public Dictionary<string, (long Size, long Ticks, string Root)> GetKnown()

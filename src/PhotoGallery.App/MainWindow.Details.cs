@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
+using PhotoGallery.Core.Settings;
 using PhotoGallery.Core.Metadata;
 using static PhotoGallery.Core.Localization.Strings;
 
@@ -218,8 +219,8 @@ public sealed partial class MainWindow
         if (parts[0].Length > 0)
             MoreDetailsNote.Inlines.Add(new Run { Text = parts[0] });
         var link = new Hyperlink { Foreground = ThemeBrush("AccentTextFillColorPrimaryBrush") };
-        link.Inlines.Add(new Run { Text = Tr("Settings › {0}", Tr("App")) });
-        link.Click += (_, _) => _ = ShowSettingsAsync(tab: Tr("App"), showDetailChoice: true);
+        link.Inlines.Add(new Run { Text = Tr("Settings › {0}", Tr(SettingsCatalog.PageNameOf(SettingId.InfoDetails))) });
+        link.Click += (_, _) => _ = ShowSettingsAsync(setting: SettingId.InfoDetails);
         MoreDetailsNote.Inlines.Add(link);
         if (parts.Length > 1 && parts[1].Length > 0)
             MoreDetailsNote.Inlines.Add(new Run { Text = parts[1] });

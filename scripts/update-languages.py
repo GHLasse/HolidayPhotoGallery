@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Collects every text the app shows (Tr("...") in C#, {local:Loc Text='...'} in XAML) into
+"""Collects every text the app shows (Tr("...") and TrLater("...") in C#, {local:Loc Text='...'} in XAML) into
 src/PhotoGallery.App/Languages/template.json, and brings each language file in that folder up to date:
 new texts are added with an empty translation (shown in English until translated), texts the app no
 longer uses are dropped. Run it after adding or changing texts, then fill in the empty translations."""
@@ -7,7 +7,7 @@ import json, pathlib, re, sys
 
 root = pathlib.Path(__file__).resolve().parent.parent
 languages = root / "src" / "PhotoGallery.App" / "Languages"
-CS = re.compile(r'\bTr\(\s*"((?:[^"\\\n]|\\.)*)"')
+CS = re.compile(r'\bTr(?:Later)?\(\s*"((?:[^"\\\n]|\\.)*)"')
 XAML = re.compile(r"\{local:Loc Text='((?:[^'\\]|\\.)*)'\}")
 
 def unescape_cs(s):
