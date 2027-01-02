@@ -41,6 +41,7 @@
 //   From the app:  window.A.prepare({seconds, vehicle:"car"|"boat", from:{lat,lon,name}, to:{...}, theme, photos:[{url},{url}]}),
 //                  A.go(), A.reset(), A.seek(t) (one moment, 0 to 1, for checking the look)
 import * as maplibregl from "./maplibre-gl.mjs";
+import { pickRivers } from "./rivers.mjs";
 
 const host = window.chrome && window.chrome.webview;
 const send = m => host && host.postMessage(m);
@@ -187,21 +188,23 @@ function buildScene() {
     }
     if (chosen.length >= 3 || gap === .07) { scene.cities = chosen; break; }
   }
-  // Rivers: the longest few named ones in view, heavily simplified.
+  // Rivers: the biggest few named ones in view, their tile pieces stitched into continuous lines.
   const byName = new Map();
   try {
     for (const f of map.querySourceFeatures(placeSource, { sourceLayer: "waterway", filter: ["==", ["get", "class"], "river"] })) {
-      const name = f.properties["name:latin"] || f.properties.name;
+      // One key along the whole river, also where its local name changes at a border (Elbe, Labe).
+      const t = f.properties, name = t["name:en"] || t.name_en || t["name:latin"] || t.name;
       if (!name) continue;
       const lines = f.geometry.type === "LineString" ? [f.geometry.coordinates] : f.geometry.type === "MultiLineString" ? f.geometry.coordinates : [];
-      for (const line of lines) {
-        const pts = line.map(([lon, lat]) => map.project([lon, lat]));
-        let len = 0; for (let i = 1; i < pts.length; i++) len += dist(pts[i - 1], pts[i]);
-        const e = byName.get(name) || { len: 0, lines: [] }; e.len += len; e.lines.push(line); byName.set(name, e);
-      }
+      const pieces = byName.get(name) || [];
+      for (const line of lines) pieces.push(line.map(([lon, lat]) => map.project([lon, lat])));
+      byName.set(name, pieces);
     }
+    scene.rivers = pickRivers(byName, m, { width: W, height: H }).map(r => ({
+      width: r.width,
+      lines: r.lines.map(l => simplify(l, m * .008).map(p => map.unproject([p.x, p.y]))),
+    }));
   } catch (e) { /* no rivers then */ }
-  scene.rivers = [...byName.values()].sort((x, y) => y.len - x.len).slice(0, 3).flatMap(e => e.lines);
 }
 // The way: through 5 evenly spread points of the recorded track (else of the arc), joined by straight lines: a zig-zag.
 function wayPoints() {
@@ -273,14 +276,18 @@ function render(time) {
   const { bright, ocean } = TH, m = Math.min(W, H);
   const show = smooth(0.12, 0.2, time) * (1 - smooth(0.88, 0.94, time));
   ctx.lineCap = "round"; ctx.lineJoin = "round";
-  // A few big rivers for orientation: thin, simple smooth curves in a shade of the palette.
-  ctx.strokeStyle = ocean; ctx.lineWidth = Math.max(1.5, m * .003); ctx.globalAlpha = show * .9;
-  for (const line of scene.rivers) {
-    const pts = simplify(line.map(([lon, lat]) => map.project([lon, lat])), m * .012);
-    if (pts.length < 2) continue;
-    ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y);
-    for (let i = 1; i < pts.length - 1; i++) ctx.quadraticCurveTo(pts[i].x, pts[i].y, (pts[i].x + pts[i + 1].x) / 2, (pts[i].y + pts[i + 1].y) / 2);
-    ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y); ctx.stroke();
+  // A few big rivers for orientation: simple smooth curves in a shade of the palette, the bigger the wider.
+  ctx.strokeStyle = ocean; ctx.globalAlpha = show * .9;
+  for (const river of [...scene.rivers].reverse()) {
+    ctx.lineWidth = river.width; ctx.beginPath();   // one path per river, so that branches do not darken each other
+    for (const line of river.lines) {
+      const pts = line.map(p => map.project(p));
+      if (pts.length < 2) continue;
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length - 1; i++) ctx.quadraticCurveTo(pts[i].x, pts[i].y, (pts[i].x + pts[i + 1].x) / 2, (pts[i].y + pts[i + 1].y) / 2);
+      ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
+    }
+    ctx.stroke();
   }
   // The way: faint where it is still to come, solid where it has been; straight pieces between the 5 points.
   ctx.strokeStyle = bright; ctx.lineWidth = Math.max(2, m * .004);
