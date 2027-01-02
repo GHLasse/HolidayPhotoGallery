@@ -177,7 +177,7 @@ public sealed partial class MainWindow : Window
             }
             else if (e.PropertyName is nameof(MainViewModel.IsBusy) or nameof(MainViewModel.StatusText))
                 ApplyBusyGates();
-            else if (e.PropertyName is nameof(MainViewModel.HasLoaded) or nameof(MainViewModel.IsPrivateMode) && _workspace == Workspace.Discover)
+            else if (e.PropertyName is nameof(MainViewModel.HasLoaded) && _workspace == Workspace.Discover)
                 _ = ShowDiscoverPageAsync();
             else if (e.PropertyName is nameof(MainViewModel.HasLoaded) && _workspace == Workspace.People)
                 _ = ShowPeoplePageAsync();
@@ -204,6 +204,8 @@ public sealed partial class MainWindow : Window
         ViewModel.PhotosRenamed += renamed => _renamedPaths = renamed;
         ViewModel.FacesChanged += () => _ = RefreshPeoplePanelAsync();
         ViewModel.FacesChanged += ForgetLatestFaces;
+        ViewModel.PrivacyChanging += HideFacesForPrivacy;
+        ViewModel.PrivacyChanged += ShowPagesAfterPrivacyChange;
         ViewModel.Notices.CollectionChanged += (_, _) => ShowNotices();
         ViewModel.ReviewDuplicatesRequested += ViewModel_ReviewDuplicatesRequested;
         ViewModel.FlagsChanged += SyncFlagButton;
