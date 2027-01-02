@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Windows.System;
+using PhotoGallery.Core.Settings;
 using static PhotoGallery.Core.Localization.Strings;
 
 namespace PhotoGallery.App;
@@ -100,19 +101,12 @@ public sealed partial class MainWindow
             ? new BoxCommand(Tr("Turn private mode off"), "\uE72E", Tr("View"), () => _ = ViewModel.SetPrivateModeAsync(false), Tip: Tr("Hide the private photos again"))
             : new BoxCommand(Tr("Turn private mode on"), "\uE785", Tr("View"), () => _ = ViewModel.SetPrivateModeAsync(true), Tip: Tr("Show the private photos too")));
 
-        // Settings, tab by tab.
-        foreach (var (tab, glyph) in SettingsTabs)
-            list.Add(new(Tr("Settings › {0}", Tr(tab)), glyph, Tr("Settings"), () => _ = ShowSettingsAsync(tab: Tr(tab))));
+        // Settings, page by page.
+        foreach (var page in SettingsCatalog.Pages)
+            list.Add(new(Tr("Settings › {0}", Tr(page.Name)), page.Glyph, Tr("Settings"), () => _ = ShowSettingsAsync(page.Page)));
         list.Add(new(Tr("Keyboard shortcuts"), "\uE765", Tr("Help"), () => _ = ShowShortcutsAsync(), "?"));
         return list;
     }
-
-    // The Settings tabs by their English names, as the Settings dialog lists them.
-    private static readonly (string Tab, string Glyph)[] SettingsTabs =
-    [
-        ("App", "\uECAA"), ("Slideshow", "\uE714"), ("Appearance", "\uE790"), ("Tags", "\uE8EC"), ("Dates and places", "\uE787"), ("GPS tracks", "\uE81D"),
-        ("Editing", "\uE7A8"), ("Linked apps", "\uE71B"), ("Keyboard", "\uE765"), ("Info", "\uE946"),
-    ];
 
     private void LeaveViewer()
     {

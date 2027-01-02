@@ -1,3 +1,4 @@
+using PhotoGallery.Core.Settings;
 using PhotoGallery.Core.Culling;
 using PhotoGallery.Core.Discover;
 using PhotoGallery.Core.Library;
@@ -324,6 +325,6 @@ public sealed partial class MainViewModel
 
     /// <summary>What to say when a show has nothing to play.</summary>
     public string NoSlidesText => SlideshowMinRating > 0
-        ? Tr("No photos with {0} stars or more to show. The minimum rating is set in Settings › App.", SlideshowMinRating)
+        ? Tr("No photos with {0} stars or more to show. The minimum rating is set in Settings › {1}.", SlideshowMinRating, Tr(SettingsCatalog.PageNameOf(SettingId.PhotosShown)))
         : Tr("No photos to show: rejected photos are left out of slideshows.");
 }
