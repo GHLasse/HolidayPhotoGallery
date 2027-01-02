@@ -26,7 +26,7 @@ public sealed partial class MainWindow
     private int _discoverVersion;
     private DispatcherTimer? _heroTimer;
     private int _discoverYear;
-    private bool _discoverAllTimePeople;
+    private bool? _discoverAllTimePeople; // null until picked
     private bool _discoverCities = true; // top destinations by city, unless the country was chosen
 
     /// <summary>Builds the page from the highlights; quick when nothing changed since the last visit.</summary>
@@ -545,8 +545,10 @@ public sealed partial class MainWindow
     // Favourite people
     private StackPanel? PeopleShelf(HighlightSet set)
     {
-        var recent = set.PeopleLastYear.Count >= 3;
-        var allTime = _discoverAllTimePeople || !recent;
+        // With only one or two people lately the shelf starts on All time, but the last 12 months can still be picked.
+        var recent = set.PeopleLastYear.Count > 0;
+        bool AllTime() => !recent || (_discoverAllTimePeople ?? set.PeopleLastYear.Count < 3);
+        var allTime = AllTime();
         if ((allTime ? set.People : set.PeopleLastYear).Count == 0)
             return null;
         var period = new ComboBox { VerticalAlignment = VerticalAlignment.Center, MinWidth = 150 };
@@ -557,7 +559,7 @@ public sealed partial class MainWindow
         period.IsEnabled = recent;
         var shelf = Shelf(Tr("Favourite people"), [], () => PlayShelf(Shown().SelectMany(p => p.Photos).Distinct(), title: Tr("Favourite people")), period);
         var cards = (Panel)shelf.Children[1];
-        IReadOnlyList<FavouritePerson> Shown() => _discoverAllTimePeople || !recent ? set.People : set.PeopleLastYear;
+        IReadOnlyList<FavouritePerson> Shown() => AllTime() ? set.People : set.PeopleLastYear;
         void Fill()
         {
             cards.Children.Clear();
