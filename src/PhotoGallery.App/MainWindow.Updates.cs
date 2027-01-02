@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using PhotoGallery.Core.Settings;
 using PhotoGallery.App.ViewModels;
 using PhotoGallery.Core.Updates;
 using static PhotoGallery.Core.Localization.Strings;
@@ -217,8 +218,8 @@ public sealed partial class MainWindow
         {
         }
         ViewModel.Fail(reason is not null
-            ? Tr("The update to version {0} didn't install: {1} You can try again in Settings › App.", AppUpdates.Format(version), reason)
-            : Tr("The update to version {0} didn't install (Setup ended with code {1}). You can try again in Settings › App.", AppUpdates.Format(version), code),
+            ? Tr("The update to version {0} didn't install: {1} You can try again in Settings › {2}.", AppUpdates.Format(version), reason, Tr(SettingsCatalog.PageNameOf(SettingId.CheckForUpdates)))
+            : Tr("The update to version {0} didn't install (Setup ended with code {1}). You can try again in Settings › {2}.", AppUpdates.Format(version), code, Tr(SettingsCatalog.PageNameOf(SettingId.CheckForUpdates))),
             File.Exists(log)
                 ? (NoticeAction[])[new NoticeAction(Tr("Show Setup's log"), () =>
                     {

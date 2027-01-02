@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Reflection;
+using PhotoGallery.Core.Settings;
 using PhotoGallery.App.Native;
 using PhotoGallery.Core;
 using PhotoGallery.Core.Albums;
@@ -224,7 +225,7 @@ public sealed partial class MainViewModel
         }
         if (CreateCloud(service) is not { } cloud)
         {
-            Warn(Tr("Connect to {0} first: Settings › Linked apps.", name));
+            Warn(Tr("Connect to {0} first: Settings › {1}.", name, Tr(SettingsCatalog.PageNameOf(SettingId.GooglePhotos))));
             return;
         }
 

@@ -1,3 +1,4 @@
+using PhotoGallery.Core.Settings;
 using PhotoGallery.Core;
 using PhotoGallery.Core.Library;
 using PhotoGallery.Core.Music;
@@ -137,7 +138,7 @@ public sealed partial class MainViewModel
             return MusicPlan.None;
         if (!IsClapModelInstalled)
         {
-            _whyShuffle = Tr("the mood finder is not installed (Settings › Slideshow)");
+            _whyShuffle = Tr("the mood finder is not installed (Settings › {0})", Tr(SettingsCatalog.PageNameOf(SettingId.BeatAndMoodModels)));
             return MusicPlan.None;
         }
         if (_moodPromptVectors is null)

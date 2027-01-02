@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using PhotoGallery.Core.Settings;
 using PhotoGallery.Core.Albums;
 using PhotoGallery.Core.Cloud;
 using PhotoGallery.Core.Library;
@@ -292,7 +293,7 @@ public sealed partial class MainViewModel
         var name = AlbumName(folder);
         var renamed = false;
         if (link.Title != name && !IsSignedIn(service) && tell)
-            Warn(Tr("The album is renamed here. Sign in to {0} in Settings › Linked apps, and it is renamed there too.", DisplayName(service)));
+            Warn(Tr("The album is renamed here. Sign in to {0} in Settings › {1}, and it is renamed there too.", DisplayName(service), Tr(SettingsCatalog.PageNameOf(SettingId.GooglePhotos))));
         if (link.Title != name && IsSignedIn(service) && CreateCloud(service) is { } cloud)
         {
             try

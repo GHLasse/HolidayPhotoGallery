@@ -1,3 +1,4 @@
+using PhotoGallery.Core.Settings;
 using PhotoGallery.Core.Cloud;
 using static PhotoGallery.Core.Localization.Strings;
 
@@ -12,7 +13,7 @@ public sealed class GoogleAuth(GoogleClient client, string? refreshToken, HttpMe
 {
     protected override string ServiceName => "Google";
 
-    protected override string SettingsPlace => Tr("Settings › Linked apps");
+    protected override string SettingsPlace => Tr("Settings › {0}", Tr(SettingsCatalog.PageNameOf(SettingId.GooglePhotos)));
 
     protected override string AuthEndpoint => "https://accounts.google.com/o/oauth2/v2/auth";
 

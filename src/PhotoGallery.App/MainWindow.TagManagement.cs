@@ -246,8 +246,11 @@ public sealed partial class MainWindow
         return page;
     }
 
-    /// <summary>Settings › Dates and places. Returns the page, and reads back what was chosen when Save is clicked.</summary>
-    private FrameworkElement DatesAndPlacesPage(out Func<(bool KeepDatesInSync, bool SyncDatesInBackground, string PlaceLanguage, bool AddPlaceNames)> chosen)
+    /// <summary>
+    /// The date and place settings, in parts (the background jobs are shown on another page), and what was chosen,
+    /// read back when Save is clicked.
+    /// </summary>
+    private (UIElement[] Dates, UIElement[] Places, UIElement[] SyncAll, UIElement[] AddPlaces) DatesAndPlacesParts(out Func<(bool KeepDatesInSync, bool SyncDatesInBackground, string PlaceLanguage, bool AddPlaceNames)> chosen)
     {
         var sync = new ToggleSwitch
         {
@@ -277,30 +280,33 @@ public sealed partial class MainWindow
         };
         chosen = () => (sync.IsOn, syncAll.IsOn, ViewModels.MainViewModel.PlaceLanguages[Math.Max(0, language.SelectedIndex)].Key, addPlaces.IsOn);
 
-        TextBlock Note(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = ThemeBrush("TextFillColorSecondaryBrush") };
-        return new StackPanel
-        {
-            Spacing = 12,
-            Visibility = Visibility.Collapsed,
-            Children =
-            {
-                sync,
-                Note(Tr("A photo holds several dates: when it was taken, when it was digitized, when it was last changed, and the file's own dates that Explorer shows. ") +
-                     Tr("When this is on, changing or shifting the date taken sets the digitized date and the file's created date to it. The modified dates only change when the pixels do. When it is off, only the date taken changes.")),
-                Note(Tr("It also brings them in line before photos are shared or uploaded, so Google Photos, Apple Photos, OneDrive and Explorer sort them by the date taken, whichever date they look at.")),
-                syncAll,
-                ProgressText(() => ViewModel.DateSyncProgressText()),
-                Note(Tr("Goes through the whole library quietly and sets the digitized and created dates of every photo to its date taken. The dates it replaces are kept in the photo, so none is lost. ") +
-                     Tr("Photos and videos also get the same dates. Left as they are: photos without a date taken, read-only files and videos whose details are kept in a separate file (AVI, MTS). Many files change at once, so cloud folders such as OneDrive upload them again.")),
-                language,
-                Note(Tr("For “Add place names”: the country, region, city and district are written in this language. ") +
-                     Tr("Local uses the names as people there write them. Photos that already have place names keep them until you add them again.")),
-                addPlaces,
-                ProgressText(() => ViewModel.PlaceNameProgressText()),
-                Note(Tr("Photos with a GPS position and no place names get them quietly in the background, newest first, about one photo a second. ") +
-                     Tr("Their positions are sent to OpenStreetMap to look the places up.")),
-            },
-        };
+        return (
+        [
+            sync,
+            MoreAbout(
+                Tr("A photo holds several dates: when it was taken, when it was digitized, when it was last changed, and the file's own dates that Explorer shows. ") +
+                Tr("When this is on, changing or shifting the date taken sets the digitized date and the file's created date to it. The modified dates only change when the pixels do. When it is off, only the date taken changes."),
+                Tr("It also brings them in line before photos are shared or uploaded, so Google Photos, Apple Photos, OneDrive and Explorer sort them by the date taken, whichever date they look at.")),
+        ],
+        [
+            language,
+            MoreAbout(
+                Tr("For “Add place names”: the country, region, city and district are written in this language. ") +
+                Tr("Local uses the names as people there write them. Photos that already have place names keep them until you add them again.")),
+        ],
+        [
+            syncAll,
+            ProgressText(() => ViewModel.DateSyncProgressText()),
+            MoreAbout(
+                Tr("Goes through the whole library quietly and sets the digitized and created dates of every photo to its date taken. The dates it replaces are kept in the photo, so none is lost. ") +
+                Tr("Photos and videos also get the same dates. Left as they are: photos without a date taken, read-only files and videos whose details are kept in a separate file (AVI, MTS). Many files change at once, so cloud folders such as OneDrive upload them again.")),
+        ],
+        [
+            addPlaces,
+            ProgressText(() => ViewModel.PlaceNameProgressText()),
+            SettingsNote(Tr("Their positions are sent to OpenStreetMap to look the places up.")),
+            MoreAbout(Tr("Photos with a GPS position and no place names get them quietly in the background, newest first, about one photo a second. ")),
+        ]);
     }
 
     private static ScrollViewer? ScrollerOf(DependencyObject element)

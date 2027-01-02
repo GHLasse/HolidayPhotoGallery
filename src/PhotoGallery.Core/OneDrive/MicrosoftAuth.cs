@@ -1,3 +1,4 @@
+using PhotoGallery.Core.Settings;
 using PhotoGallery.Core.Cloud;
 using static PhotoGallery.Core.Localization.Strings;
 
@@ -15,7 +16,7 @@ public sealed class MicrosoftAuth(string clientId, string? refreshToken, HttpMes
 
     protected override string ServiceName => "Microsoft";
 
-    protected override string SettingsPlace => Tr("Settings › Linked apps");
+    protected override string SettingsPlace => Tr("Settings › {0}", Tr(SettingsCatalog.PageNameOf(SettingId.GooglePhotos)));
 
     protected override string AuthEndpoint => Authority + "authorize";
 

@@ -1,3 +1,4 @@
+using PhotoGallery.Core.Settings;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -279,7 +280,7 @@ public sealed class GooglePhotosClient : ICloudPhotos, IDisposable
         }
         return status switch
         {
-            401 => Tr("Google didn't accept the sign-in. Sign in again in Settings › Linked apps."),
+            401 => Tr("Google didn't accept the sign-in. Sign in again in Settings › {0}.", Tr(SettingsCatalog.PageNameOf(SettingId.GooglePhotos))),
             403 when google?.Contains("not been used", StringComparison.OrdinalIgnoreCase) == true || google?.Contains("disabled", StringComparison.OrdinalIgnoreCase) == true =>
                 Tr("The Photos Library API is not turned on in your Google Cloud project. Turn it on (step 2 of Connect to Google Photos) and try again."),
             429 => Tr("Google Photos says the daily limit is reached. Try again tomorrow."),

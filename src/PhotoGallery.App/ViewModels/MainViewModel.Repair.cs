@@ -1,3 +1,4 @@
+using PhotoGallery.Core.Settings;
 using PhotoGallery.App.Imaging;
 using PhotoGallery.Core.Editing;
 using PhotoGallery.Core.ExifTool;
@@ -234,7 +235,7 @@ public sealed partial class MainViewModel
         }
         catch (Microsoft.ML.OnnxRuntime.OnnxRuntimeException ex)
         {
-            ErrorMessage = Tr("AI upscaling failed: {0}. Try it without AI, or turn on “Use only the processor” in Settings › Editing.", ex.Message);
+            ErrorMessage = Tr("AI upscaling failed: {0}. Try it without AI, or turn on “Use only the processor” in Settings › {1}.", ex.Message, Tr(SettingsCatalog.PageNameOf(SettingId.ProcessorOnly)));
             return null;
         }
         catch (OperationCanceledException)

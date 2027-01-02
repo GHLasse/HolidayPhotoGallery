@@ -58,7 +58,7 @@ public sealed partial class MainWindow
     {
         if (ViewModel.IsSignedIn(service))
             return true;
-        await ShowSettingsAsync(SettingsPage.LinkedApps);
+        await ShowSettingsAsync(setting: service == CloudService.GooglePhotos ? SettingId.GooglePhotos : SettingId.OneDrive);
         return ViewModel.IsSignedIn(service);
     }
 }
