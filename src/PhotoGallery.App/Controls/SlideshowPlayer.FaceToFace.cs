@@ -15,8 +15,8 @@ namespace PhotoGallery.App.Controls;
 // The face to face move (DS-2) drawn natively, like the light table and the washing line: the two photo layers are the
 // photos themselves, each cut to a circle by a composition clip (the first shrinks to the ring around its face, the
 // second grows from a face into the whole photo), the dark window colour is the table layer's background, and the
-// other faces, their links, the rings and the accent line are drawn above in FaceWorld, which the camera moves as a
-// whole. Core's FaceToFaceTransition says where everything is at every moment.
+// other faces, the rings and the accent line are drawn above in FaceWorld, their links below the two photos in LinkWorld,
+// both moved by the camera as a whole. Core's FaceToFaceTransition says where everything is at every moment.
 public sealed partial class SlideshowPlayer
 {
     private const int FaceSamples = 61;
@@ -85,6 +85,7 @@ public sealed partial class SlideshowPlayer
         var nodes = BuildFaces(move, pictures, height);
         var nameViews = BuildFaceNames(move, height);
         FaceWorld.Opacity = 1;
+        LinkWorld.Opacity = 1;
         PlaceFaceWorld(move.Camera(0), width, height);
         await Task.Delay(300);
         if (version != _version)
@@ -151,7 +152,17 @@ public sealed partial class SlideshowPlayer
                 var z = (float)move.Camera(t).Zoom;
                 return new Vector3(z, z, 1);
             }));
+            Start(LinkWorld, Vector3s("Scale", t =>
+            {
+                var z = (float)move.Camera(t).Zoom;
+                return new Vector3(z, z, 1);
+            }));
             Start(FaceWorld, Vector3s("Translation", t =>
+            {
+                var c = move.Camera(t);
+                return new Vector3((float)(width / 2 - c.Zoom * c.X * height), (float)(height / 2 - c.Zoom * c.Y * height), 0);
+            }));
+            Start(LinkWorld, Vector3s("Translation", t =>
             {
                 var c = move.Camera(t);
                 return new Vector3((float)(width / 2 - c.Zoom * c.X * height), (float)(height / 2 - c.Zoom * c.Y * height), 0);
@@ -243,9 +254,12 @@ public sealed partial class SlideshowPlayer
 
     private void PlaceFaceWorld((double Zoom, double X, double Y) camera, double width, double height)
     {
-        FaceWorld.CenterPoint = Vector3.Zero;
-        FaceWorld.Scale = new Vector3((float)camera.Zoom, (float)camera.Zoom, 1);
-        FaceWorld.Translation = new Vector3((float)(width / 2 - camera.Zoom * camera.X * height), (float)(height / 2 - camera.Zoom * camera.Y * height), 0);
+        foreach (var world in new[] { FaceWorld, LinkWorld })
+        {
+            world.CenterPoint = Vector3.Zero;
+            world.Scale = new Vector3((float)camera.Zoom, (float)camera.Zoom, 1);
+            world.Translation = new Vector3((float)(width / 2 - camera.Zoom * camera.X * height), (float)(height / 2 - camera.Zoom * camera.Y * height), 0);
+        }
     }
 
     private (List<(UIElement Group, int Other)> Faces, List<(UIElement Line, int A, int B)> Links) BuildFaces(
@@ -275,7 +289,7 @@ public sealed partial class SlideshowPlayer
                 Opacity = 0,
                 IsHitTestVisible = false,
             };
-            FaceWorld.Children.Add(line);
+            LinkWorld.Children.Add(line);
             links.Add((line, a, b));
         }
         var faces = new List<(UIElement, int)>();
@@ -460,8 +474,9 @@ public sealed partial class SlideshowPlayer
 
     private void EndFaces(Layer outgoing, Layer incoming)
     {
-        var elements = new List<UIElement> { TableBg, FaceWorld, outgoing.Root, incoming.Root };
+        var elements = new List<UIElement> { TableBg, FaceWorld, LinkWorld, outgoing.Root, incoming.Root };
         elements.AddRange(FaceWorld.Children);
+        elements.AddRange(LinkWorld.Children);
         foreach (var element in elements)
         {
             foreach (var running in _running.Where(r => ReferenceEquals(r.Element, element)).ToList())
@@ -480,6 +495,8 @@ public sealed partial class SlideshowPlayer
         TableBg.Opacity = 0;
         FaceWorld.Opacity = 0;
         FaceWorld.Children.Clear();
+        LinkWorld.Opacity = 0;
+        LinkWorld.Children.Clear();
         try
         {
             ElementCompositionPreview.SetElementChildVisual(FaceWorld, null);
