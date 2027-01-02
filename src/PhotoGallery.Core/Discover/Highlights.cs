@@ -67,11 +67,16 @@ public sealed record HighlightSet(
             .ToList();
 
     /// <summary>
-    /// What the endless show plays. Where the library has enough rated photos, no unrated ones (a year or trip nobody
-    /// rated is still on its shelf) and nothing below three stars or the fewest stars asked for.
+    /// What the endless show plays. Where the library has enough rated photos, nothing below three stars or the fewest
+    /// stars asked for, except unrated photos from folders nobody has rated yet.
     /// </summary>
     public IReadOnlyList<IndexedPhoto> EndlessPhotos() =>
-        Level.Unrated ? AllPhotos() : AllPhotos().Where(p => p.Rating >= Math.Min(Level.MinRating, Highlights.DefaultMinRating)).ToList();
+        Level.Unrated ? AllPhotos()
+        : AllPhotos().Where(p => p.Rating <= 0 ? !RatedFolders.Contains(p.Folder)
+                                               : p.Rating >= Math.Min(Level.MinRating, Highlights.DefaultMinRating)).ToList();
+
+    /// <summary>The folders with at least one rated photo.</summary>
+    public IReadOnlySet<string> RatedFolders { get; init; } = new HashSet<string>();
 }
 
 /// <summary>
@@ -107,18 +112,6 @@ public readonly record struct StarLevel(int MinRating, bool Unrated = false)
                 return step;
         }
         return All;
-    }
-
-    /// <summary>Like <see cref="Reaching"/>, but never taking unrated photos: down to one star if need be.</summary>
-    public static StarLevel ReachingRated(IEnumerable<IndexedPhoto> photos, int target)
-    {
-        var ratings = photos.Select(p => p.Rating).ToList();
-        foreach (var step in Steps.Where(s => !s.Unrated))
-        {
-            if (ratings.Count(step.Allows) >= target)
-                return step;
-        }
-        return new StarLevel(1);
     }
 }
 
@@ -164,10 +157,17 @@ public static class Highlights
         highlights = OncePerStack(highlights, stackOf);
         var kept = new HashSet<IndexedPhoto>(highlights, ReferenceEqualityComparer.Instance);
         homes ??= FindHomes(photos);
+        var ratedFolders = photos.Where(p => p.Rating > 0).Select(p => p.Folder).ToHashSet(StringComparer.OrdinalIgnoreCase);
         Func<IReadOnlyList<IndexedPhoto>, int, IReadOnlyList<IndexedPhoto>>? widen = minRating != Automatic ? null : (group, target) =>
         {
-            // Where the library has enough rated photos, unrated ones only stand in for a year or trip nobody rated.
-            var own = !level.Unrated && group.Any(p => p.Rating > 0) ? StarLevel.ReachingRated(group, target) : StarLevel.Reaching(group, target);
+            // Where the library has enough rated photos, only folders nobody has rated yet may add unrated ones.
+            if (!level.Unrated)
+            {
+                var allowed = group.Where(p => p.Rating > 0 || !ratedFolders.Contains(p.Folder)).ToList();
+                if (allowed.Any(p => !p.Rejected))
+                    group = allowed; // else nothing else to show on the shelf: the endless show still leaves them out
+            }
+            var own = StarLevel.Reaching(group, target);
             return OncePerStack(BestFirst(group.Where(p => IsHighlight(p, own))), stackOf);
         };
         var trips = FindTrips(photos, homes, kept, albums ?? [], widen);
@@ -183,7 +183,7 @@ public static class Highlights
             cities,
             homes,
             highlights.Count,
-            level);
+            level) { RatedFolders = ratedFolders };
     }
 
     /// <summary>The stars a highlight needs: the fixed minimum, or with <see cref="Automatic"/> the first step with enough photos.</summary>
