@@ -107,7 +107,6 @@ public sealed partial class MainWindow
                 threshold,
                 standardThreshold,
             },
-            },
         };
 
         // Gallery tab
