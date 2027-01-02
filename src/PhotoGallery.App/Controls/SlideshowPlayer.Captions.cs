@@ -39,6 +39,10 @@ public sealed partial class SlideshowPlayer
             var hold = session.Current.IsVideo ? CaptionTiming.MaxShown + 1 : session.RemainingSeconds();
             if (hold < CaptionTiming.MinShown)
                 return;
+            // a person's story with time to read a name is introduced by the ring on their face instead
+            if (hold >= NameIntros.MinReadSeconds && Stage.ActualHeight >= 64 && !session.Current.IsVideo &&
+                StoryFaceOf(session, transition, Stage.ActualWidth / Stage.ActualHeight) is not null)
+                return;
             var restAt = _recorder.StepCount > 0 ? Math.Max(transition.Duration.TotalSeconds, _stepClock.Elapsed.TotalSeconds) : 0;
             _recorder.Caption(new StepCaption(caption, restAt, hold));
             CaptionTitle.Text = caption.Title;

@@ -159,7 +159,7 @@ public sealed partial class SlideshowPlayer
         if (IsAmbientMove(transition))
         {
             _moveToken = session.BeginMove();
-            _moveMinRest = NamesPlannedFor(session) ? TimeSpan.FromSeconds(NameIntros.MinReadSeconds + 0.5) : AmbientPlanner.MinRest;
+            _moveMinRest = NamesPlannedFor(session, transition) ? TimeSpan.FromSeconds(NameIntros.MinReadSeconds + 0.5) : AmbientPlanner.MinRest;
         }
         return transition;
     }

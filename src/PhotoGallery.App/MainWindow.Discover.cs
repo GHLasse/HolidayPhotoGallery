@@ -117,7 +117,7 @@ public sealed partial class MainWindow
     {
         var set = _discoverSet;
         StopDiscoverHero();
-        var photos = set.AllPhotos();
+        var photos = set.EndlessPhotos();
         if (photos.Count == 0)
         {
             ResumeDiscoverHero();

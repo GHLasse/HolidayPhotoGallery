@@ -21,7 +21,8 @@ public sealed record StepCaption(StoryCaption Text, double RestAt, double HoldAt
 /// <param name="RestAt">Seconds from the start of the slide's move until the photo is at rest.</param>
 /// <param name="HoldAtRest">How long the photo stays once it is at rest.</param>
 /// <param name="PhotoAspect">The photo's width over height (the labels' positions are laid out for it and the screen at the time).</param>
-public sealed record StepNames(IReadOnlyList<NameLabel> Labels, double RestAt, double HoldAtRest, double PhotoAspect)
+/// <param name="Instead">The caption these names replaced, for a video saved without names.</param>
+public sealed record StepNames(IReadOnlyList<NameLabel> Labels, double RestAt, double HoldAtRest, double PhotoAspect, StepCaption? Instead = null)
 {
     /// <summary>The same names laid out for a screen of <paramref name="screenAspect"/> (null when none fits there).</summary>
     public StepNames? ForScreen(Slide slide, double screenAspect)
@@ -87,9 +88,10 @@ public sealed record ShowScript(IReadOnlyList<ShowStep> Steps, TitleCard? Title,
     /// at the same times, but placed for <paramref name="screenAspect"/> (width over height); upright, names go above and below the face.
     /// A person who finds no free place on the new screen is left out.
     /// </summary>
-    public ShowScript NamesForScreen(double screenAspect) => this with { Steps = Steps.Select(s => s.Names is { } n ? s with { Names = n.ForScreen(s.Slide, screenAspect) } : s).ToList() };
+    public ShowScript NamesForScreen(double screenAspect) => this with { Steps = Steps.Select(s => s.Names is not { } n ? s
+        : n.ForScreen(s.Slide, screenAspect) is { } names ? s with { Names = names } : s with { Names = null, Caption = n.Instead ?? s.Caption }).ToList() };
 
-    public ShowScript WithoutNames() => this with { Steps = Steps.Select(s => s with { Names = null }).ToList(), FaceNames = false };
+    public ShowScript WithoutNames() => this with { Steps = Steps.Select(s => s with { Names = null, Caption = s.Names?.Instead ?? s.Caption }).ToList(), FaceNames = false };
 }
 
 /// <summary>Writes down a show while the player runs it.</summary>

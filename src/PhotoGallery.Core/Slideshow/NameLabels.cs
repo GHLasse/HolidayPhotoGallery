@@ -71,6 +71,26 @@ public static class NameIntros
     }
 
     /// <summary>
+    /// The face to ring on the first photo of a person's story, in place of the caption at the bottom left; null when the
+    /// slide doesn't open one, its move already says who it is, or the face can't be ringed (then the caption stays).
+    /// </summary>
+    public static SlideFace? StoryFace(Slide slide, ISlideTransition move, double screenAspect)
+    {
+        if (slide.IsVideo || slide.Story <= 0 || screenAspect <= 0 || slide.About is not { Person: true, Title: { } name } ||
+            move is FaceToFaceTransition or TravelTransition or TripTransition)
+            return null;
+        var face = slide.Faces?.Where(f => string.Equals(f.Name, name, StringComparison.CurrentCultureIgnoreCase) && SlideFaces.IsUsableBox(f.Box))
+                               .MaxBy(f => f.Box.Area);
+        if (face is null)
+            return null;
+        var aspect = slide.Aspect is > 0 ? slide.Aspect.Value : DefaultAspect;
+        var photo = PhotoRect(aspect, screenAspect);
+        var (x, y, r) = RingOf(face, aspect, screenAspect);
+        // A close-up may be larger than a planned name's face, as long as its ring stays on the screen.
+        return face.Box.Height * photo.Height >= MinFaceHeight && x - r >= 0 && x + r <= screenAspect && y - r >= 0 && y + r <= 1 ? face : null;
+    }
+
+    /// <summary>
     /// The names to show, by the slide's index: the faces to name on each slide. Slides before <paramref name="firstIndex"/>
     /// (a show started in the middle) get none; <paramref name="named"/> are people who already had their turn.
     /// </summary>
