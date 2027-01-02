@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Windows.System;
+using PhotoGallery.Core.Settings;
 using static PhotoGallery.Core.Localization.Strings;
 
 namespace PhotoGallery.App;
