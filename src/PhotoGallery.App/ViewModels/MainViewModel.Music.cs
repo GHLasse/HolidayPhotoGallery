@@ -15,6 +15,8 @@ public sealed partial class MainViewModel
     private MusicIndex? _musicIndex;
     private bool _scanningMusic;
     private bool _scanMusicAgain;
+    private bool _measuringLoudness;
+    private bool _measureLoudnessAgain;
     private int _musicRead;
     private int _musicToRead;
 
@@ -52,6 +54,34 @@ public sealed partial class MainViewModel
     private static bool IsMusicFolderInside(string folder, string parent) =>
         string.Equals(folder, parent, StringComparison.OrdinalIgnoreCase)
         || folder.StartsWith(parent + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Measures how loud the user's new songs are, silently and one at a time among the other background jobs.</summary>
+    private async Task MeasureLoudnessAsync()
+    {
+        if (_measuringLoudness)
+        {
+            _measureLoudnessAgain = true;
+            return;
+        }
+        _measuringLoudness = true;
+        try
+        {
+            do
+            {
+                _measureLoudnessAgain = false;
+                await LoudnessScanner.ScanAsync(MusicIndex, Video.PcmDecoder.DecodeAsync, async () => await BackgroundTurnAsync());
+            }
+            while (_measureLoudnessAgain);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            App.Trace($"music loudness: {ex.Message}");
+        }
+        finally
+        {
+            _measuringLoudness = false;
+        }
+    }
 
     /// <summary>
     /// Brings the music index in line with the chosen folders, quietly and one file at a time among the other
@@ -94,6 +124,7 @@ public sealed partial class MainViewModel
             ShowBackground("music", null);
             _scanningMusic = false;
         }
+        _ = MeasureLoudnessAsync(); // how loud new songs are
         _ = FindBeatsAsync(); // the beats of new songs, once the beat finder is installed
         _ = FindMoodsAsync(); // and their moods, once the mood model is installed
     }
