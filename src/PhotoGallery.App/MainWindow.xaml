@@ -526,6 +526,24 @@
                                           ToolTipService.ToolTip="{x:Bind FullPath}">
                                 <TreeViewItem.ContextFlyout>
                                     <MenuFlyout>
+                                        <MenuFlyoutItem Text="{local:Loc Text='New folder…'}" Tag="{x:Bind}" Click="NewFolder_Click">
+                                            <MenuFlyoutItem.Icon>
+                                                <FontIcon Glyph="&#xE8F4;" />
+                                            </MenuFlyoutItem.Icon>
+                                        </MenuFlyoutItem>
+                                        <MenuFlyoutItem Text="{local:Loc Text='Rename folder…'}" Tag="{x:Bind}" Click="RenameFolder_Click"
+                                                        Visibility="{x:Bind local:Ui.Collapsed(IsRoot)}">
+                                            <MenuFlyoutItem.Icon>
+                                                <FontIcon Glyph="&#xE8AC;" />
+                                            </MenuFlyoutItem.Icon>
+                                        </MenuFlyoutItem>
+                                        <MenuFlyoutItem Text="{local:Loc Text='Delete folder…'}" Tag="{x:Bind}" Click="DeleteFolder_Click"
+                                                        Visibility="{x:Bind local:Ui.Collapsed(IsRoot)}">
+                                            <MenuFlyoutItem.Icon>
+                                                <FontIcon Glyph="&#xE74D;" />
+                                            </MenuFlyoutItem.Icon>
+                                        </MenuFlyoutItem>
+                                        <MenuFlyoutSeparator />
                                         <MenuFlyoutItem Text="{local:Loc Text='Make this an album'}" Tag="{x:Bind}" Click="MakeAlbum_Click"
                                                         Visibility="{x:Bind local:Ui.Collapsed(IsAlbum), Mode=OneWay}" />
                                         <MenuFlyoutItem Text="{local:Loc Text='Rename album…'}" Tag="{x:Bind}" Click="RenameFolderAlbum_Click"
