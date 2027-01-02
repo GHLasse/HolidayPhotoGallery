@@ -99,7 +99,8 @@ public sealed partial class SlideshowPlayer
             if (width < 64 || height < 64)
                 return;
             var screenAspect = width / height;
-            var faces = NamedFacesOf(session, screenAspect);
+            var intro = StoryFaceOf(session, transition, screenAspect);
+            var faces = NamedFacesOf(session, screenAspect, intro);
             if (faces.Count == 0)
                 return;
             // what is really left: the beat the photo changes on decides, not the planned time
@@ -118,7 +119,9 @@ public sealed partial class SlideshowPlayer
             // When the photo really came to rest (the move, loading and the title card over the first photo took their time):
             // the saved video draws the names from then on, not from the end of the move alone.
             var restAt = _recorder.StepCount > 0 ? Math.Max(Math.Max(0, transition.Duration.TotalSeconds), _stepClock.Elapsed.TotalSeconds) : 0;
-            _recorder.Names(new StepNames(labels, restAt, hold, aspect));
+            // a saved video without names gets the caption this name stands in for
+            var instead = intro is not null && _caption is { } caption ? new StepCaption(caption, restAt, hold) : null;
+            _recorder.Names(new StepNames(labels, restAt, hold, aspect, instead));
             DrawNames(labels, width, height, hold);
             App.Trace($"slideshow names: {string.Join(", ", labels.Select(l => l.Name))}");
         }
@@ -149,19 +152,34 @@ public sealed partial class SlideshowPlayer
     }
 
     /// <summary>The faces planned to be named on the photo now on show (not those named by now).</summary>
-    private List<SlideFace> NamedFacesOf(SlideshowSession session, double screenAspect)
+    private List<SlideFace> NamedFacesOf(SlideshowSession session, double screenAspect, SlideFace? intro)
     {
         if (!ShowNames || screenAspect <= 0)
             return new List<SlideFace>();
         _namePlan ??= NameIntros.Plan(session.Slides, screenAspect, session.PhotoTime.TotalSeconds, session.Index, _namedPeople);
-        return _namePlan.TryGetValue(session.Index, out var planned)
+        var faces = _namePlan.TryGetValue(session.Index, out var planned)
             ? planned.Where(f => !_namedPeople.Contains(f.Name)).ToList() // a person named by now (another photo came first) isn't named again
             : new List<SlideFace>();
+        if (intro is null)
+            return faces;
+        // the story's person comes first, named again even if the show named them before
+        faces.RemoveAll(f => string.Equals(f.Name, intro.Name, StringComparison.CurrentCultureIgnoreCase));
+        faces.Insert(0, intro);
+        return faces.Take(NameIntros.MaxPerPhoto).ToList();
     }
 
+    /// <summary>The face ringed in place of a person story's caption (both settings on).</summary>
+    private SlideFace? StoryFaceOf(SlideshowSession session, ISlideTransition transition, double screenAspect) =>
+        ShowNames && ShowCaptions ? NameIntros.StoryFace(session.Current, transition, screenAspect) : null;
+
     /// <summary>Whether names are planned for the photo that comes on show, so its move must leave it time to be read.</summary>
-    private bool NamesPlannedFor(SlideshowSession session) =>
-        Stage.ActualHeight >= 64 && !session.Current.IsVideo && NamedFacesOf(session, Stage.ActualWidth / Stage.ActualHeight).Count > 0;
+    private bool NamesPlannedFor(SlideshowSession session, ISlideTransition transition)
+    {
+        if (Stage.ActualHeight < 64 || session.Current.IsVideo)
+            return false;
+        var screenAspect = Stage.ActualWidth / Stage.ActualHeight;
+        return NamedFacesOf(session, screenAspect, StoryFaceOf(session, transition, screenAspect)).Count > 0;
+    }
 
     /// <summary>When the first ring starts (so that it falls on a beat of the song) and the time between names (a beat), if the song's beats are known.</summary>
     private static (double First, double? Gap) BeatStart(SlideshowSession session)

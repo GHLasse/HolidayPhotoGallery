@@ -200,7 +200,7 @@ public sealed class StoryShow
             Kind.Trip => _tripNames[int.Parse(subject.Name)] is { } name && !string.IsNullOrWhiteSpace(name) ? name : city,
             _ => city ?? (subject.Kind == Kind.Place ? places.Select(p => p?.CountryName).FirstOrDefault(c => !string.IsNullOrWhiteSpace(c)) : null),
         };
-        return new StoryAbout(title, story[0].Taken, story[^1].Taken);
+        return new StoryAbout(title, story[0].Taken, story[^1].Taken, Person: subject.Kind == Kind.Person);
     }
 
     private void Show(int photo, int story, string? opens)
