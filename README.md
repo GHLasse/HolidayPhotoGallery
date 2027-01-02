@@ -121,8 +121,8 @@ Microsoft Store; most Windows 11 PCs already have them. Saving HEIC also needs t
   newest test version, rebuilt from `prep` whenever a change lands there. It may have bugs.
 
 Versions are numbered `0.MINOR.BUILD`: a release ends in `.0`, test versions carry a build number. An
-installed app looks for a new version once a day and offers it in a banner (Settings › App › Updates
-picks Stable or Experimental). Settings › Info shows the version you have.
+installed app looks for a new version once a day and offers it in a banner (Settings › About and updates
+picks Stable or Experimental). Settings › About and updates shows the version you have.
 
 All work goes into `prep` through pull requests; see [CONTRIBUTING.md](CONTRIBUTING.md) for the flow.
 
@@ -162,7 +162,7 @@ The app is a plain `.exe` that carries its own Windows App SDK runtime. The inst
 
 Code created by [Claude Code](https://claude.com/claude-code) from Anthropic.
 
-It builds on the work of others (Settings › Info lists the same):
+It builds on the work of others (Settings › About and updates lists the same):
 
 | Component | Used for | Licence |
 |---|---|---|

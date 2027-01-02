@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using PhotoGallery.Core.Settings;
 using PhotoGallery.App.Imaging;
 using PhotoGallery.App.Native;
 using PhotoGallery.App.ViewModels;
@@ -110,7 +111,7 @@ public sealed partial class MainWindow
                 {
                     if (!await AssocHandlers.OpenAsync(app.Path, path))
                     {
-                        ViewModel.ErrorMessage = Tr("Windows no longer offers {0} for {1} files. Choose the app again in Settings › Editing.", app.Name, Path.GetExtension(path));
+                        ViewModel.ErrorMessage = Tr("Windows no longer offers {0} for {1} files. Choose the app again in Settings › {2}.", app.Name, Path.GetExtension(path), Tr(SettingsCatalog.PageNameOf(SettingId.FavouriteApps)));
                         return;
                     }
                 }
@@ -118,7 +119,7 @@ public sealed partial class MainWindow
         }
         catch (Exception ex)
         {
-            ViewModel.ErrorMessage = Tr("Could not start {0}: {1}. Check the app in Settings › Editing.", app.Name, ex.Message);
+            ViewModel.ErrorMessage = Tr("Could not start {0}: {1}. Check the app in Settings › {2}.", app.Name, ex.Message, Tr(SettingsCatalog.PageNameOf(SettingId.FavouriteApps)));
         }
     }
 

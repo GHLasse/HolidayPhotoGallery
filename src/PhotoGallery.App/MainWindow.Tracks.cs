@@ -9,7 +9,7 @@ using static PhotoGallery.Core.Localization.Strings;
 namespace PhotoGallery.App;
 
 /// <summary>
-/// GPS tracks (G-4): Settings › GPS tracks (also Library › GPS tracks…), where tracks are added, renamed and
+/// GPS tracks (G-4): Settings › Dates and places (also Library › GPS tracks…), where tracks are added, renamed and
 /// deleted, the map's Tracks switch, and the thin line the map draws under the photos around the selected one. Placing photos from a
 /// track goes through the map's estimate: photos without GPS get red dots where the track was at their time,
 /// and nothing is written until they are assigned.
@@ -61,32 +61,13 @@ public sealed partial class MainWindow
     }
 
     /// <summary>
-    /// Settings › GPS tracks: the tracks (added, renamed and deleted at once, as files) and how photos are matched
+    /// Settings › Dates and places: the tracks (added, renamed and deleted at once, as files) and how photos are matched
     /// to them, read back with <paramref name="chosen"/> when Save is clicked. The map shows them with its Tracks
     /// switch (a "Show on the map" button here jumped to the Map behind an open photo, Lasse 2026-11-06).
     /// </summary>
-    private FrameworkElement TracksPage(out Func<(TimeZoneInfo? Zone, int ClockErrorMinutes, int MaxGapMinutes)> chosen)
+    private FrameworkElement TracksSection(out Func<(TimeZoneInfo? Zone, int ClockErrorMinutes, int MaxGapMinutes)> chosen)
     {
         var list = new StackPanel { Spacing = 6 };
-        var hint = new TextBlock
-        {
-            Text = Tr("Tracks from your phone, watch or GPS logger: GPX, KML or KMZ, Google Maps Timeline (on the phone: Settings › Location › Location services › Timeline › Export timeline data) or the older Google Takeout location history, and Garmin FIT. They are copied into the app's data folder and never leave this PC."),
-            TextWrapping = TextWrapping.Wrap,
-        };
-        var how = new TextBlock
-        {
-            Text = Tr("To place photos: select photos without a location and open the map. Where a track covers their time they get red dots on the track; Assign writes them into the files. Photos that already have a location keep it."),
-            TextWrapping = TextWrapping.Wrap,
-            Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
-        };
-
-        var onMap = new TextBlock
-        {
-            Text = Tr("To see them: turn on Tracks with the layers button at the top right of the map. It shows the tracks around the selected photo, or with none selected those between the first and last photo shown."),
-            TextWrapping = TextWrapping.Wrap,
-            Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
-        };
-
         // How the camera's clock relates to the track's (which is always UTC).
         var zones = TimeZoneChoice.List(null);
         var zone = new ComboBox { Header = Tr("Time zone the camera's clock was set to (for photos that don't say)"), ItemsSource = zones, HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -214,20 +195,23 @@ public sealed partial class MainWindow
         chosen = () => (zone.SelectedItem is TimeZoneChoice { Zone: { } picked } ? picked : null,
                         double.IsNaN(clock.Value) ? 0 : (int)Math.Round(clock.Value),
                         double.IsNaN(gap.Value) ? 30 : (int)Math.Round(gap.Value));
-        return new ScrollViewer
+        return new StackPanel
         {
-            MaxHeight = 480,
-            Padding = new Thickness(0, 0, 12, 0),
-            Visibility = Visibility.Collapsed,
-            Content = new StackPanel
+            Spacing = 12,
+            Children =
             {
-                Spacing = 12,
-                Children = { hint, how, onMap, add, problem, list, new Border { Height = 1, Background = ThemeBrush("DividerStrokeColorDefaultBrush") }, zone, clock, gap },
+                add, problem, list,
+                MoreAbout(
+                    Tr("Tracks from your phone, watch or GPS logger: GPX, KML or KMZ, Google Maps Timeline (on the phone: Settings › Location › Location services › Timeline › Export timeline data) or the older Google Takeout location history, and Garmin FIT. They are copied into the app's data folder and never leave this PC."),
+                    Tr("To place photos: select photos without a location and open the map. Where a track covers their time they get red dots on the track; Assign writes them into the files. Photos that already have a location keep it."),
+                    Tr("To see them: turn on Tracks with the layers button at the top right of the map. It shows the tracks around the selected photo, or with none selected those between the first and last photo shown.")),
+                zone,
+                Advanced(clock, gap),
             },
         };
     }
 
-    /// <summary>Saves Settings › GPS tracks; a map that is open places the selected photos again with them.</summary>
+    /// <summary>Saves Settings › Dates and places; a map that is open places the selected photos again with them.</summary>
     private void SaveTrackSettings((TimeZoneInfo? Zone, int ClockErrorMinutes, int MaxGapMinutes) chosen)
     {
         ViewModel.SaveTrackSettings(chosen.Zone, chosen.ClockErrorMinutes, chosen.MaxGapMinutes);

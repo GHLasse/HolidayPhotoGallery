@@ -54,7 +54,7 @@ public sealed partial class MainWindow
         ("Inno Setup by Jordan Russell", Tr("The installer"), "Inno Setup License", "https://jrsoftware.org/isinfo.php"),
     ];
 
-    private FrameworkElement InfoPage()
+    private FrameworkElement InfoSection()
     {
         var version = MainViewModel.CurrentVersion;
         var heading = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"];
@@ -170,7 +170,7 @@ public sealed partial class MainWindow
             Margin = new Thickness(0, 8, 0, 0),
         });
 
-        return new ScrollViewer { Content = page, MaxHeight = 480, Padding = new Thickness(0, 0, 12, 0), Visibility = Visibility.Collapsed };
+        return page;
     }
 
     /// <summary>How much memory the app uses as Settings opens, and what for (Lasse 2027-01-02: 4 GB, and no way to see why).</summary>

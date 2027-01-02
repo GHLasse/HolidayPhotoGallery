@@ -156,7 +156,7 @@
                                     <!-- Quiet work: it pauses while the app does what you asked for. -->
                                     <StackPanel Spacing="4" Visibility="{x:Bind ViewModel.IsWorkingInBackground, Mode=OneWay}">
                                         <TextBlock Text="{x:Bind ViewModel.BackgroundDetails, Mode=OneWay}" TextWrapping="Wrap" />
-                                        <TextBlock Text="{local:Loc Text='Runs quietly in the background and pauses while the app does something you asked for. Settings › App turns it on or off.'}"
+                                        <TextBlock Text="{local:Loc Text='Runs quietly in the background and pauses while the app does something you asked for. Settings › AI and background turns it on or off.'}"
                                                    TextWrapping="Wrap" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                     </StackPanel>
                                     <StackPanel Orientation="Horizontal" Spacing="8" Visibility="{x:Bind ViewModel.IsUploading, Mode=OneWay}">

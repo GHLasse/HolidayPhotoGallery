@@ -106,16 +106,7 @@ public sealed partial class MainWindow
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Children = { packs, reset } },
                 threshold,
                 standardThreshold,
-                new Border { Height = 1, Background = ThemeBrush("DividerStrokeColorDefaultBrush") },
-                automaticTagging,
-                searchByMeaning,
-                taggingProgress,
-                new TextBlock
-                {
-                    Text = Tr("Both run quietly in the background, one photo at a time, and pause while you do something else in the app. New photos are those that arrive in a folder the library already has, for example after an import."),
-                    TextWrapping = TextWrapping.Wrap,
-                    Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
-                },
+            },
             },
         };
 
@@ -303,12 +294,7 @@ public sealed partial class MainWindow
                 homeNow,
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { homeBox, homeFind } },
                 homeAuto,
-                new TextBlock
-                {
-                    Text = Tr("A show of a trip then starts with the globe at home: the plane flies to the first photo’s place. Only when that is 500 km or more from home, and only for shows that start at their first photo in time order. A place typed here replaces the one found from your photos."),
-                    TextWrapping = TextWrapping.Wrap,
-                    Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
-                },
+                MoreAbout(Tr("A show of a trip then starts with the globe at home: the plane flies to the first photo’s place. Only when that is 500 km or more from home, and only for shows that start at their first photo in time order. A place typed here replaces the one found from your photos.")),
             },
         };
         slideLightTable.Toggled += (_, _) => fromHomePanel.Opacity = slideLightTable.IsOn ? 1 : 0.5;
@@ -341,116 +327,6 @@ public sealed partial class MainWindow
             discoverCount.Items.Add(Tr("{0} photos", choice));
         discoverCount.SelectedIndex = Math.Max(0, SlideSampler.CountChoices.ToList().IndexOf(
             SlideSampler.CountChoices.MinBy(choice => Math.Abs(choice - ViewModel.DiscoverPlayCount))));
-        var slideshow = new StackPanel
-        {
-            Spacing = 12,
-            Children =
-            {
-                new TextBlock { Text = Tr("Photos"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] },
-                slideSeconds,
-                slideRating,
-                slideBetween,
-                new TextBlock
-                {
-                    Text = Tr("Videos play to their end. Rejected photos are never shown, and similar shots only once."),
-                    TextWrapping = TextWrapping.Wrap,
-                    Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
-                },
-                new TextBlock { Text = Tr("Animations"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], Margin = new Thickness(0, 8, 0, 0) },
-                slideLightTable,
-                animationOptions,
-                new TextBlock
-                {
-                    Text = Tr("Photos of one day in one place just fade into each other. A new day or a new place always gets its own animation, and in between one of the animations above breaks the run now and then. With Windows animations off, photos just fade."),
-                    TextWrapping = TextWrapping.Wrap,
-                    Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
-                },
-                fromHomePanel,
-                new TextBlock { Text = Tr("Captions"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], Margin = new Thickness(0, 8, 0, 0) },
-                slideCaptions,
-                new TextBlock
-                {
-                    Text = Tr("The place and month appear at the bottom left when a new place or story starts, unless the animation before it already showed them."),
-                    TextWrapping = TextWrapping.Wrap,
-                    Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
-                },
-                new TextBlock { Text = Tr("People"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], Margin = new Thickness(0, 8, 0, 0) },
-                slideNames,
-                new TextBlock
-                {
-                    Text = Tr("A ring is drawn round a person’s face and their name appears beside it, once per person in a show. Only people named in the photos’ files are shown, and not hidden ones."),
-                    TextWrapping = TextWrapping.Wrap,
-                    Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
-                },
-                new TextBlock { Text = Tr("Music"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], Margin = new Thickness(0, 8, 0, 0) },
-                slideMusic,
-                ownMusic,
-                musicSong,
-                endWithMusic,
-                musicVolume,
-                whySong,
-                new TextBlock
-                {
-                    Text = Tr("A small note at the top left of the show tells the song, how the photos’ mood and the song’s mood compare, what each part of the score gave, and the next best songs."),
-                    TextWrapping = TextWrapping.Wrap,
-                    Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
-                },
-                new TextBlock
-                {
-                    Text = Tr("The music is chosen from where the photos were taken and their tags: a wedding, a party, snow, a beach, or the country you travelled in. Pick a song to play it every time. Videos play with their own sound, and the music waits."),
-                    TextWrapping = TextWrapping.Wrap,
-                    Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
-                },
-                new TextBlock
-                {
-                    Text = Tr("Your own music comes from the music folders chosen in Settings › {0}. It is played in a shuffled order, not matched to the photos yet. Special photos (a wedding, a party, a trip abroad) still get the built-in songs made for them, unless you choose “My music only”.", Tr(SettingsCatalog.PageNameOf(SettingId.MusicFolders))),
-                    TextWrapping = TextWrapping.Wrap,
-                    Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
-                },
-                new TextBlock { Text = Tr("Discover"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], Margin = new Thickness(0, 8, 0, 0) },
-                discoverRating,
-                discoverCount,
-                new TextBlock
-                {
-                    Text = Tr("Discover shows these photos as highlights, best rated first and flagged ones ahead of others. Rejected photos never show, and similar shots only once."),
-                    TextWrapping = TextWrapping.Wrap,
-                    Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
-                },
-                MusicSettings(),
-            },
-        };
-
-        var gallery = new StackPanel
-        {
-            Spacing = 12,
-            Visibility = Visibility.Collapsed,
-            Children =
-            {
-                startPage,
-                defaultSort,
-                new TextBlock
-                {
-                    Text = Tr("Each folder opens in this order. The order box in the filter bar changes it for the folder you are looking at."),
-                    TextWrapping = TextWrapping.Wrap,
-                },
-                autoAdvance,
-                findPeople,
-                peopleProgress,
-                findDuplicates,
-                duplicatesProgress,
-                checkQuality,
-                qualityProgress,
-                new TextBlock
-                {
-                    Text = Tr("Photos not looked at yet are searched quietly whenever nothing else is running. Turning this on downloads the face models first if they aren't there yet."),
-                    TextWrapping = TextWrapping.Wrap,
-                    Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
-                },
-                tips,
-                tipsAgain,
-            },
-        };
-
         // Editing tab
         var crop = new ComboBox { Header = Tr("Crop shape to start with"), MinWidth = 320 };
         foreach (var ratio in CropRatios.All)
@@ -496,85 +372,11 @@ public sealed partial class MainWindow
         foreach (var check in beautyChecks)
             beautyPanel.Children.Add(check.Box);
 
-        var croppingPanel = new StackPanel
-        {
-            Spacing = 12,
-            Children =
-            {
-                crop,
-                new TextBlock
-                {
-                    Text = Tr("The crop tool starts with this shape, turned to match each photo. You can still pick another shape while cropping."),
-                    TextWrapping = TextWrapping.Wrap,
-                },
-                favourites,
-                backUp,
-                new TextBlock
-                {
-                    Text = Tr("Undo and Back to original still work after editing a photo in these apps."),
-                    TextWrapping = TextWrapping.Wrap,
-                },
-                processorOnly,
-                new TextBlock
-                {
-                    Text = Tr("Repairing a damaged photo can bring back detail with AI. It runs on the graphics card when there is one; turn this on if it fails there or the result looks wrong."),
-                    TextWrapping = TextWrapping.Wrap,
-                },
-                faceModel,
-                new TextBlock
-                {
-                    Text = Tr("The model is downloaded the next time Scale up needs it. Each face is checked against the person’s other photos, so it keeps looking like them."),
-                    TextWrapping = TextWrapping.Wrap,
-                },
-                beautyPanel,
-            },
-        };
-        var cropping = new ScrollViewer
-        {
-            MaxHeight = 480,
-            Padding = new Thickness(0, 0, 12, 0),
-            Visibility = Visibility.Collapsed,
-            Content = croppingPanel,
-        };
-
         // Appearance tab
         var appearance = AppearanceTab(out var chosenAppearance, out var revertAppearance);
-        appearance.Visibility = Visibility.Collapsed;
 
-        // Linked apps tab: Google Photos and OneDrive
+        // Sharing and privacy: the sign-ins stop waiting when Settings closes.
         using var dialogClosed = new CancellationTokenSource();
-        var linked = new ScrollViewer
-        {
-            MaxHeight = 480,
-            Padding = new Thickness(0, 0, 12, 0),
-            Visibility = Visibility.Collapsed,
-            Content = new StackPanel
-            {
-                Spacing = 24,
-                Children =
-                {
-                    new StackPanel
-                    {
-                        Spacing = 4,
-                        Children =
-                        {
-                            withoutGps,
-                            new TextBlock
-                            {
-                                Text = Tr("A copy without the position is sent; your photo keeps it. Place names, people and tags stay. Photos already in your OneDrive folder are linked as they are."),
-                                TextWrapping = TextWrapping.Wrap,
-                                Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
-                            },
-                        },
-                    },
-                    new Border { Height = 1, Background = ThemeBrush("DividerStrokeColorDefaultBrush") },
-                    GoogleSection(dialogClosed.Token), new Border { Height = 1, Background = ThemeBrush("DividerStrokeColorDefaultBrush") }, OneDriveSection(dialogClosed.Token) },
-            },
-        };
-
-        // Keyboard tab
-        var keyboard = new ScrollViewer { Content = ShortcutList(), MaxHeight = 480, Visibility = Visibility.Collapsed };
-
         // Tags tab (tag management) and Dates and places tab
         string? showTag = null;
         ContentDialog? dialog = null;
@@ -583,12 +385,10 @@ public sealed partial class MainWindow
             showTag = tag;
             dialog?.Hide();
         });
-        tags.Visibility = Visibility.Collapsed;
-        var datesAndPlaces = DatesAndPlacesPage(out var chosenDatesAndPlaces);
-        var tracksPage = TracksPage(out var chosenTracks);
+        var dates = DatesAndPlacesParts(out var chosenDatesAndPlaces);
+        var tracks = TracksSection(out var chosenTracks);
 
-        // Info tab: version and credits
-        var info = InfoPage();
+        var info = InfoSection();
         var languagePage = LanguagePage(out var chosenLanguage);
 
         // Which facts "More details" in the info pane shows, two columns of ticks.
@@ -618,45 +418,84 @@ public sealed partial class MainWindow
 
         var detailHeading = new TextBlock { Text = Tr("More details in the info pane"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] };
 
-        // App tab: how the gallery behaves, the details pane, the language and updates.
-        gallery.Visibility = languagePage.Visibility = Visibility.Visible;
-        var appPage = new ScrollViewer
-        {
-            MaxHeight = 480,
-            Padding = new Thickness(0, 0, 12, 0),
-            Visibility = Visibility.Collapsed,
-            Content = new StackPanel
+        // The pages, in SettingsCatalog's order. Rarely used options sit in a closed "Advanced" part at the end of
+        // the page they belong to, and long explanations open with "More about this".
+        languagePage.Visibility = Visibility.Visible;
+        var general = SettingsPageView(
+            SettingsSection(Tr("Language"), languagePage),
+            SettingsSection(Tr("Start"), startPage),
+            SettingsSection(Tr("Browsing"), defaultSort,
+                SettingsNote(Tr("Each folder opens in this order. The order box in the filter bar changes it for the folder you are looking at.")),
+                autoAdvance),
+            SettingsSection(Tr("Tips"), tips, tipsAgain));
+
+        var infoPane = SettingsSection(Tr("Info pane"), detailHeading, detailGrid);
+        var appearancePage = SettingsPageView(SettingsSection(Tr("Colours"), appearance), infoPane);
+
+        var datesPage = SettingsPageView(
+            SettingsSection(Tr("Dates"), dates.Dates),
+            SettingsSection(Tr("Places"), dates.Places),
+            SettingsSection(Tr("GPS tracks"), tracks));
+
+        var editing = SettingsPageView(
+            SettingsSection(Tr("Editing"), crop,
+                SettingsNote(Tr("The crop tool starts with this shape, turned to match each photo. You can still pick another shape while cropping.")),
+                beautyPanel),
+            SettingsSection(Tr("Other apps"), favourites, backUp,
+                SettingsNote(Tr("Undo and Back to original still work after editing a photo in these apps."))));
+
+        var slideshow = SettingsPageView(
+            SettingsSection(Tr("Show"), slideSeconds, slideRating, slideBetween,
+                SettingsNote(Tr("Videos play to their end. Rejected photos are never shown, and similar shots only once.")),
+                slideLightTable, animationOptions, MoreAbout(Tr("Photos of one day in one place just fade into each other. A new day or a new place always gets its own animation, and in between one of the animations above breaks the run now and then. With Windows animations off, photos just fade.")), fromHomePanel,
+                slideCaptions, MoreAbout(Tr("The place and month appear at the bottom left when a new place or story starts, unless the animation before it already showed them.")),
+                slideNames, MoreAbout(Tr("A ring is drawn round a person’s face and their name appears beside it, once per person in a show. Only people named in the photos’ files are shown, and not hidden ones."))),
+            SettingsSection(Tr("Music"), slideMusic, ownMusic, musicSong, endWithMusic, musicVolume,
+                MoreAbout(Tr("The music is chosen from where the photos were taken and their tags: a wedding, a party, snow, a beach, or the country you travelled in. Pick a song to play it every time. Videos play with their own sound, and the music waits."), Tr("Your own music comes from the music folders chosen in Settings › {0}. It is played in a shuffled order, not matched to the photos yet. Special photos (a wedding, a party, a trip abroad) still get the built-in songs made for them, unless you choose “My music only”.", Tr(SettingsCatalog.PageNameOf(SettingId.MusicFolders)))),
+                MusicSettings(),
+                Advanced(whySong, SettingsNote(Tr("A small note at the top left of the show tells the song, how the photos’ mood and the song’s mood compare, what each part of the score gave, and the next best songs.")))),
+            SettingsSection(Tr("Discover"), discoverRating, discoverCount, MoreAbout(Tr("Discover shows these photos as highlights, best rated first and flagged ones ahead of others. Rejected photos never show, and similar shots only once."))));
+
+        var aiPage = SettingsPageView(
+            SettingsSection(Tr("AI"), searchByMeaning, taggingProgress),
+            SettingsSection(Tr("Done in the background"),
+            [
+                findPeople, peopleProgress,
+                SettingsNote(Tr("Photos not looked at yet are searched quietly whenever nothing else is running. Turning this on downloads the face models first if they aren't there yet.")),
+                automaticTagging,
+                MoreAbout(Tr("Both run quietly in the background, one photo at a time, and pause while you do something else in the app. New photos are those that arrive in a folder the library already has, for example after an import.")),
+                findDuplicates, duplicatesProgress,
+                checkQuality, qualityProgress,
+                .. dates.SyncAll,
+                .. dates.AddPlaces,
+            ]),
+            Advanced(faceModel,
+                SettingsNote(Tr("The model is downloaded the next time Scale up needs it. Each face is checked against the person’s other photos, so it keeps looking like them.")),
+                processorOnly,
+                SettingsNote(Tr("Repairing a damaged photo can bring back detail with AI. It runs on the graphics card when there is one; turn this on if it fails there or the result looks wrong."))));
+
+        var googlePhotos = GoogleSection(dialogClosed.Token);
+        var oneDrive = OneDriveSection(dialogClosed.Token);
+        var sharing = SettingsPageView(
+            SettingsSection(Tr("Private photos"), PrivateModeSettings()),
+            SettingsSection(Tr("Sharing"), withoutGps,
+                SettingsNote(Tr("A copy without the position is sent; your photo keeps it. Place names, people and tags stay. Photos already in your OneDrive folder are linked as they are."))),
+            SettingsSection(Tr("Accounts"), googlePhotos, SettingsDivider(), oneDrive));
+
+        var about = SettingsPageView(
+            updates,
+            SettingsSection(Tr("About"), info),
+            new Expander
             {
-                Spacing = 16,
-                Children =
-                {
-                    gallery,
-                    new Border { Height = 1, Background = ThemeBrush("DividerStrokeColorDefaultBrush") },
-                    detailHeading,
-                    detailGrid,
-                    new Border { Height = 1, Background = ThemeBrush("DividerStrokeColorDefaultBrush") },
-                    new TextBlock { Text = Tr("Language"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] },
-                    languagePage,
-                    new Border { Height = 1, Background = ThemeBrush("DividerStrokeColorDefaultBrush") },
-                    PrivateModeSettings(),
-                    new Border { Height = 1, Background = ThemeBrush("DividerStrokeColorDefaultBrush") },
-                    updates,
-                },
-            },
-        };
+                Header = Tr("Keyboard shortcuts"),
+                Content = ShortcutList(),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            });
 
-        // Slideshow tab: photos, animations, music and Discover.
-        var slideshowPage = new ScrollViewer
-        {
-            MaxHeight = 480,
-            Padding = new Thickness(0, 0, 12, 0),
-            Visibility = Visibility.Collapsed,
-            Content = slideshow,
-        };
-
-        // Tags tab: your tags, and the list auto-tagging picks from, one at a time.
+        // Tags: your tags, and the list auto-tagging picks from, one at a time.
         var ownTagsTab = new SelectorBarItem { Text = Tr("Your tags"), IsSelected = true };
-        var aiTagsTab = new SelectorBarItem { Text = Tr("AI tagging") };
+        var aiTagsTab = new SelectorBarItem { Text = Tr("Auto-tagging list") };
         var tagsBar = new SelectorBar { Items = { ownTagsTab, aiTagsTab }, Margin = new Thickness(-12, -8, 0, 4) };
         tags.Visibility = Visibility.Visible;
         var taggingScroller = new ScrollViewer { Content = tagging, Padding = new Thickness(0, 0, 12, 0), Visibility = Visibility.Collapsed };
@@ -675,22 +514,29 @@ public sealed partial class MainWindow
         tagsPage.Children.Add(tags);
         tagsPage.Children.Add(taggingScroller);
 
-        // The tabs are listed down the left side; the pages share one cell so the dialog keeps its size.
+        // The pages are listed down the left side and share one cell, so the dialog keeps its size.
         var contents = new Dictionary<SettingsPage, FrameworkElement>
         {
-            [SettingsPage.App] = appPage,
-            [SettingsPage.Slideshow] = slideshowPage,
-            [SettingsPage.Appearance] = appearance,
+            [SettingsPage.General] = general,
+            [SettingsPage.Appearance] = appearancePage,
             [SettingsPage.Tags] = tagsPage,
-            [SettingsPage.DatesAndPlaces] = datesAndPlaces,
-            [SettingsPage.GpsTracks] = tracksPage,
-            [SettingsPage.Editing] = cropping,
-            [SettingsPage.LinkedApps] = linked,
-            [SettingsPage.Keyboard] = keyboard,
-            [SettingsPage.Info] = info,
+            [SettingsPage.DatesAndPlaces] = datesPage,
+            [SettingsPage.Editing] = editing,
+            [SettingsPage.SlideshowAndDiscover] = slideshow,
+            [SettingsPage.AiAndBackground] = aiPage,
+            [SettingsPage.SharingAndPrivacy] = sharing,
+            [SettingsPage.AboutAndUpdates] = about,
         };
         var pages = SettingsCatalog.Pages.Select(p => (Text: Tr(p.Name), p.Glyph, Page: contents[p.Page])).ToArray();
-        var tabs = new ListView { SelectionMode = ListViewSelectionMode.Single, Width = 200 };
+        // Links to one setting scroll to it.
+        var anchors = new Dictionary<SettingId, FrameworkElement>
+        {
+            [SettingId.InfoDetails] = infoPane,
+            [SettingId.GpsTracks] = tracks,
+            [SettingId.GooglePhotos] = googlePhotos,
+            [SettingId.OneDrive] = oneDrive,
+        };
+        var tabs = new ListView { SelectionMode = ListViewSelectionMode.Single, Width = 240 };
         foreach (var (text, glyph, _) in pages)
         {
             // Sized by the font, not squeezed into a box, which cut the glyphs off at the right.
@@ -713,7 +559,7 @@ public sealed partial class MainWindow
         var start = setting is { } wanted ? SettingsCatalog.PageOf(wanted) : page ?? SettingsCatalog.Pages[0].Page;
         tabs.SelectedIndex = Math.Max(0, Array.FindIndex(pages, p => p.Page == contents[start]));
 
-        var pageArea = new Grid { MinHeight = 480, Width = 580 };
+        var pageArea = new Grid { MinHeight = 480, Width = 560 };
         foreach (var item in pages)
             pageArea.Children.Add(item.Page);
         var layout = new Grid { ColumnSpacing = 16 };
@@ -737,14 +583,14 @@ public sealed partial class MainWindow
             DefaultButton = ContentDialogButton.Primary,
         };
         // Wide enough for the tab list next to the pages.
-        dialog.Resources["ContentDialogMaxWidth"] = 900.0;
-        if (setting == SettingId.InfoDetails)
+        dialog.Resources["ContentDialogMaxWidth"] = 920.0;
+        if (setting is { } target && anchors.TryGetValue(target, out var anchor))
         {
-            // From the hint under "More details": scroll to the choice and put the keyboard on its first box.
             dialog.Opened += (_, _) =>
             {
-                detailHeading.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0, AnimationDesired = false });
-                if (detailBoxes.Count > 0)
+                anchor.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0, AnimationDesired = false });
+                // From the hint under "More details": the keyboard goes on the first box of the choice.
+                if (target == SettingId.InfoDetails && detailBoxes.Count > 0)
                     detailBoxes[0].Box.Focus(FocusState.Programmatic);
             };
         }
@@ -752,12 +598,12 @@ public sealed partial class MainWindow
         dialogClosed.Cancel();
         if (showTag is not null)
         {
-            // "Show these photos" in Settings › Tags: closes Settings without saving, and filters the grid.
+            // "Show these photos" on the Tags page: closes Settings without saving, and filters the grid.
             revertAppearance();
             ViewModel.FilterByTag(showTag);
             return;
         }
-        // "Update now" in Settings › App keeps what was changed, like Save.
+        // "Update now" on the About page keeps what was changed, like Save.
         if (answer != ContentDialogResult.Primary && updateTo is null)
         {
             revertAppearance();
@@ -832,5 +678,53 @@ public sealed partial class MainWindow
         ViewModel.SaveUpdateSettings(updateChannel, checkForUpdates);
         if (updateTo is not null)
             await UpdateAsync(updateTo);
+    }
+
+    private static StackPanel SettingsSection(string title, params UIElement[] items)
+    {
+        var section = new StackPanel { Spacing = 12 };
+        section.Children.Add(new TextBlock { Text = title, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
+        foreach (var item in items)
+            section.Children.Add(item);
+        return section;
+    }
+
+    private static ScrollViewer SettingsPageView(params UIElement[] sections)
+    {
+        var stack = new StackPanel { Spacing = 24 };
+        foreach (var section in sections)
+            stack.Children.Add(section);
+        return new ScrollViewer { Content = stack, MaxHeight = 480, Padding = new Thickness(0, 0, 12, 0), Visibility = Visibility.Collapsed };
+    }
+
+    private TextBlock SettingsNote(string text) =>
+        new() { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = ThemeBrush("TextFillColorSecondaryBrush") };
+
+    private Border SettingsDivider() => new() { Height = 1, Background = ThemeBrush("DividerStrokeColorDefaultBrush") };
+
+    /// <summary>A link under a setting that opens its longer explanation.</summary>
+    private StackPanel MoreAbout(params string[] paragraphs)
+    {
+        var text = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed };
+        foreach (var paragraph in paragraphs)
+            text.Children.Add(SettingsNote(paragraph));
+        var link = new HyperlinkButton { Content = Tr("More about this"), Padding = new Thickness(0) };
+        link.Click += (_, _) => text.Visibility = text.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        return new StackPanel { Spacing = 4, Children = { link, text } };
+    }
+
+    /// <summary>Rarely used options, closed until opened.</summary>
+    private static Expander Advanced(params UIElement[] items)
+    {
+        var stack = new StackPanel { Spacing = 12 };
+        foreach (var item in items)
+            stack.Children.Add(item);
+        return new Expander
+        {
+            Header = Tr("Advanced"),
+            Content = stack,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        };
     }
 }

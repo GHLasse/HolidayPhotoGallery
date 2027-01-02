@@ -1,3 +1,4 @@
+using PhotoGallery.Core.Settings;
 using PhotoGallery.App.Native;
 using PhotoGallery.Core;
 using PhotoGallery.Core.Cloud;
@@ -132,7 +133,7 @@ public sealed partial class MainViewModel
         }
         if (CreateGooglePhotos() is not { } client)
         {
-            Warn(Tr("Connect to {0} first: Settings › Linked apps.", "Google Photos"));
+            Warn(Tr("Connect to {0} first: Settings › {1}.", "Google Photos", Tr(SettingsCatalog.PageNameOf(SettingId.GooglePhotos))));
             return;
         }
         var state = _clouds[CloudService.GooglePhotos];

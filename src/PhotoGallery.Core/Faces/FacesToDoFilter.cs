@@ -1,3 +1,4 @@
+using PhotoGallery.Core.Settings;
 using PhotoGallery.Core.Library;
 using static PhotoGallery.Core.Localization.Strings;
 
@@ -25,7 +26,7 @@ public static class FacesToDoFilter
     public static string Tip(bool findPeopleAutomatically) =>
         findPeopleAutomatically
             ? Tr("Photos with a face that has no name yet, even when others on them are named. Photos without faces and hidden faces don’t count.")
-            : Tr("Photos nobody has looked at for faces yet, to find the people in them. Looking for people in new photos by itself is off in Settings › App.");
+            : Tr("Photos nobody has looked at for faces yet, to find the people in them. Looking for people in new photos by itself is off in Settings › {0}.", Tr(SettingsCatalog.PageNameOf(SettingId.FindPeople)));
 
     /// <summary>The filter badge's short text.</summary>
     public static string Badge(bool findPeopleAutomatically) =>

@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using PhotoGallery.Core.Settings;
 using PhotoGallery.App.ViewModels;
 using static PhotoGallery.Core.Localization.Strings;
 
@@ -74,7 +75,7 @@ public sealed partial class MainWindow
                 Text = (ViewModel.IsPrivateMode
                            ? Tr("Their photos are kept and still show while private mode is on. Once it is off, they are hidden and {0} leaves the People page. Group photos with {0} are hidden too.", name)
                            : Tr("Their photos are kept, but no longer shown, and {0} leaves the People page. Group photos with {0} are hidden too.", name)) + "\n\n" +
-                       Tr("They show again while private mode is on (Settings › App), where you can make them public again from the same menu. Photos named with {0} later are not made private on their own.", name),
+                       Tr("They show again while private mode is on (Settings › {1}), where you can make them public again from the same menu. Photos named with {0} later are not made private on their own.", name, Tr(SettingsCatalog.PageNameOf(SettingId.PrivateMode))),
             },
             PrimaryButtonText = Tr("Make private"),
             CloseButtonText = Tr("Cancel"),

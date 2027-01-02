@@ -69,7 +69,7 @@
                             <ToggleMenuFlyoutItem x:Name="LabelsItem" Text="{local:Loc Text='Labels'}" Click="MapLayer_Click"
                                                   ToolTipService.ToolTip="{local:Loc Text='Names of places, roads and borders'}" />
                             <ToggleMenuFlyoutItem x:Name="TracksItem" Text="{local:Loc Text='Tracks'}" Click="MapLayer_Click" IsChecked="True"
-                                                  ToolTipService.ToolTip="{local:Loc Text='Show the GPS tracks of the photos’ time, or the route between them. Add tracks in Settings › GPS tracks.'}" />
+                                                  ToolTipService.ToolTip="{local:Loc Text='Show the GPS tracks of the photos’ time, or the route between them. Add tracks in Settings › Dates and places.'}" />
                         </MenuFlyout>
                     </Button.Flyout>
                 </Button>

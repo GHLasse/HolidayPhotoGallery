@@ -1,3 +1,4 @@
+using PhotoGallery.Core.Settings;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -276,7 +277,7 @@ public sealed class OneDriveClient : ICloudPhotos, IDisposable
         }
         return status switch
         {
-            401 => Tr("Microsoft didn't accept the sign-in. Sign in again in Settings › Linked apps."),
+            401 => Tr("Microsoft didn't accept the sign-in. Sign in again in Settings › {0}.", Tr(SettingsCatalog.PageNameOf(SettingId.GooglePhotos))),
             (int)HttpStatusCode.InsufficientStorage => Tr("OneDrive is full."),
             429 => Tr("OneDrive asks to slow down. Try again in a few minutes."),
             _ => microsoft is null ? Tr("OneDrive refused the request ({0}).", status) : Tr("OneDrive refused the request ({0}): {1}", status, microsoft),
