@@ -147,3 +147,39 @@ public class BirdsOfAFeatherPaletteTests
         Assert.Equal(5, shades.Accents.Count);
     }
 }
+
+public class PowderedPastelPaletteTests
+{
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PeachButtonsWithDarkText_LemonWarnings_StandardRedErrors(bool dark)
+    {
+        var shades = ColorPalette.Find("powdered-pastel").ShadesFor(dark)!;
+
+        Assert.Equal("#E5AF97", shades.Button.ToString());
+        Assert.Equal(Rgb.Black, shades.TextOnButton);
+        Assert.Equal("#F5EAC8", shades.Warning.ToString());
+        Assert.True(Rgb.Contrast(shades.WarningInk!.Value, shades.BarBackground) >= 3);
+        Assert.Null(shades.Error);
+        Assert.Equal(4, shades.Accents.Count);
+    }
+}
+
+public class LightAndShadowPaletteTests
+{
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void VioletButtons_GoldenWarnings_StandardRedErrors(bool dark)
+    {
+        var shades = ColorPalette.Find("light-and-shadow").ShadesFor(dark)!;
+
+        Assert.Equal("#A893AB", shades.Button.ToString());
+        Assert.Equal(Rgb.Black, shades.TextOnButton);
+        Assert.Equal("#D6CE93", shades.Warning.ToString());
+        Assert.True(Rgb.Contrast(shades.WarningInk!.Value, shades.BarBackground) >= 3);
+        Assert.Null(shades.Error);
+        Assert.Equal(4, shades.Accents.Count);
+    }
+}
