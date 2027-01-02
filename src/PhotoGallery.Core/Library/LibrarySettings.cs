@@ -260,6 +260,13 @@ public sealed class LibrarySettings
     /// <summary>When the app last asked GitHub for a new version.</summary>
     public DateTimeOffset? LastUpdateCheck { get; set; }
 
+    /// <summary>How much AI runs on this PC; null until chosen (everything). See <see cref="Setup.AiRules"/>.</summary>
+    [System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<Setup.AiLevel>))]
+    public Setup.AiLevel? AiLevel { get; set; }
+
+    /// <summary>The online services in use (keys of <see cref="Setup.OnlineServices"/>); null until asked (all).</summary>
+    public List<string>? Services { get; set; }
+
     public static string DefaultDataFolder =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HolidayPhotoGallery");
 

@@ -20,15 +20,18 @@ public sealed class SlideshowMusic : IDisposable, IBeatClock
     private MusicPlan _plan;
     private readonly ISongSource _source;
     private readonly IBeatLookup _beats;
+    private readonly ILoudnessLookup? _loudness;
+    private double _gain = 1; // brings the song playing to the common loudness
     private readonly double _volume;
     private int _index = -1;
     private double _current;
     private bool _muted, _ducked, _paused, _releasing, _disposed, _animate;
 
-    public SlideshowMusic(MusicPlan plan, ISongSource source, int volumePercent, bool animations, IBeatLookup? beats = null)
+    public SlideshowMusic(MusicPlan plan, ISongSource source, int volumePercent, bool animations, IBeatLookup? beats = null, ILoudnessLookup? loudness = null)
     {
         _plan = plan;
         _beats = beats ?? BeatCatalogue.Empty;
+        _loudness = loudness;
         _source = source;
         _volume = Math.Clamp(volumePercent, 0, 100) / 100.0;
         _animate = animations;
@@ -187,6 +190,8 @@ public sealed class SlideshowMusic : IDisposable, IBeatClock
                 continue;
             Generation++;
             var old = _player.Source as MediaSource;
+            _gain = _loudness is null ? 1 : Loudness.Gain(_loudness.LoudnessOf(_plan.Tracks[_index]));
+            _player.Volume = Math.Min(1, _current * _gain);
             _player.Source = MediaSource.CreateFromUri(new Uri(path));
             old?.Dispose();
             if (!_paused)
@@ -210,7 +215,7 @@ public sealed class SlideshowMusic : IDisposable, IBeatClock
                 return;
             }
             _current = _muted ? 0 : _phraseVolume * Math.Clamp((end - at.TotalSeconds) / Math.Max(end - _phraseFrom, 0.1), 0, 1);
-            _player.Volume = _current;
+            _player.Volume = Math.Min(1, _current * _gain);
             return;
         }
         var target = _releasing || _muted || _paused ? 0 : _ducked ? _volume * DuckShare : _volume;
@@ -222,7 +227,7 @@ public sealed class SlideshowMusic : IDisposable, IBeatClock
             _current = Math.Min(target, _current + FadeStep);
         else if (_current > target)
             _current = Math.Max(target, _current - FadeStep);
-        _player.Volume = _current;
+        _player.Volume = Math.Min(1, _current * _gain);
         if (_releasing && _current <= 0.001)
             Dispose();
     }

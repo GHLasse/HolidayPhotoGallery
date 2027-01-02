@@ -36,7 +36,7 @@ downloaded models). Nothing in that folder is sent anywhere.
 Auto-tagging, face recognition, duplicate finding, quality hints, upscaling (also Scale up in the Edit pane), face restoration, the magic eraser, noise reduction and blur removal run on your PC; no photo is sent
 anywhere for them.
 
-Slideshow music from your own folders (Settings › Slideshow and Discover › Music) is only read on your PC, to list its title, length and genre in a small
+Slideshow music from your own folders (Settings › Slideshow and Discover › Music) is only read on your PC, to list its title, length and genre (and measure how loud it is) in a small
 index (`music.db`) that can be deleted at any time. Music files are never changed and nothing about them is sent anywhere.
 
 ## How the app protects itself
