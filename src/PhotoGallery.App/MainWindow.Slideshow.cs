@@ -68,7 +68,7 @@ public sealed partial class MainWindow
         var departure = ViewModel.SlideshowFromHome && ViewModel.SlideshowLightTable && s_animations
             ? Departure.Plan(ViewModel.SlideshowHome(), slides, startAt, chronological) : null;
         var fit = fitToMusic && startAt == 0 && ViewModel.SlideshowEndWithMusic && plan.Tracks.Count > 0
-            ? MusicFit.Fit(slides, plan, plan.Reason == MusicReason.Picked, wantsCard && !slides[0].IsVideo, Departure.Seconds(departure))
+            ? MusicFit.Fit(slides, plan, plan.Reason == MusicReason.Picked || plan.OpensByName, wantsCard && !slides[0].IsVideo, Departure.Seconds(departure))
             : null;
         var suggested = plan.First; // the length fit may put another song first
         var allSongs = plan.Tracks;

@@ -13,7 +13,7 @@ public sealed record ChoiceFacts(int Photos, IReadOnlyList<(string Tag, float Sh
     IReadOnlyList<(string Tag, float Share)> MatchingTags, float MatchingShare, string? MainCountry, string? RegionCountry, int? Year);
 
 /// <summary>The songs for a show in playing order, and why the first one was chosen.</summary>
-public sealed record MusicPlan(IReadOnlyList<Song> Tracks, MusicReason Reason)
+public sealed record MusicPlan(IReadOnlyList<Song> Tracks, MusicReason Reason, bool OpensByName = false)
 {
     public static MusicPlan None { get; } = new([], MusicReason.Fallback);
 

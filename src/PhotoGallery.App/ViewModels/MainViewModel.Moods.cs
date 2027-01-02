@@ -126,19 +126,15 @@ public sealed partial class MainViewModel
         }
     }
 
-    /// <summary>
-    /// The own songs that suit the mood of these slides: from the pictures' vectors the tagging model made earlier (a
-    /// sample of up to 80 photos). Empty when something is missing (mood model, moods not found yet, no picture
-    /// vectors); the caller then shuffles.
-    /// </summary>
-    private MusicPlan MoodPlan(IReadOnlyList<Slide> slides, int seed, bool withBuiltIn)
+    /// <summary>The mood of the slides' photos, or null (with the reason noted) when it can't be told.</summary>
+    private MoodProfile? PhotoMood(IReadOnlyList<Slide> slides)
     {
         if (slides.Count == 0)
-            return MusicPlan.None;
+            return null;
         if (!IsClapModelInstalled)
         {
             _whyShuffle = Tr("the mood finder is not installed (Settings › Slideshow)");
-            return MusicPlan.None;
+            return null;
         }
         if (_moodPromptVectors is null)
         {
@@ -147,7 +143,7 @@ public sealed partial class MainViewModel
                 ? Tr("matching by mood was still getting ready; the next show can use it")
                 : Tr("the automatic tagging model is not installed");
             _ = WarmMoodPromptsAsync();
-            return MusicPlan.None;
+            return null;
         }
         var moods = s_moods.Value;
         var step = Math.Max(1, slides.Count / 80);
@@ -160,8 +156,21 @@ public sealed partial class MainViewModel
         {
             App.Trace($"slideshow mood: shuffled, no analysed photos among {slides.Count}");
             _whyShuffle = Tr("these photos have not been analysed by automatic tagging yet");
-            return MusicPlan.None;
+            return null;
         }
+        return photos;
+    }
+
+    /// <summary>
+    /// The own songs that suit the mood of these slides: from the pictures' vectors the tagging model made earlier (a
+    /// sample of up to 80 photos). Empty when something is missing (mood model, moods not found yet, no picture
+    /// vectors); the caller then shuffles.
+    /// </summary>
+    private MusicPlan MoodPlan(IReadOnlyList<Slide> slides, int seed, bool withBuiltIn, IReadOnlyDictionary<string, NameMatch> names)
+    {
+        if (PhotoMood(slides) is not { } photos)
+            return MusicPlan.None;
+        var moods = s_moods.Value;
         var embeddings = MusicIndex.GetMoods();
         var songs = MusicIndex.GetUsable().Where(t => embeddings.ContainsKey(t.Path) && File.Exists(t.Path))
             .Select(t => (t, moods.ProfileOf(embeddings[t.Path])));
@@ -169,16 +178,18 @@ public sealed partial class MainViewModel
         var seconds = slides.Count * SlideshowPhotoTime.TotalSeconds;
         var moodIds = moods.Moods.Select(m => m.Id).ToList();
         var scored = MoodChooser.RankScored(photos, songs, moodIds, years.Count > 0 ? years[years.Count / 2] : null,
-                                            seconds, _recentSongs, seed, OwnMusic.Candidates);
-        var ranked = scored.Select(r => (r.Track, r.Fit)).ToList();
+                                            seconds, _recentSongs, seed, int.MaxValue);
+        // The best by score, and every song named after the show however it scores.
+        scored = scored.Where((r, i) => i < OwnMusic.Candidates || names.ContainsKey(OwnMusic.ToSong(r.Track).Id)).ToList();
         // The built-in songs compete on mood too (their vectors ship with the app), so a calm trip may get a built-in song
         // when it suits better than anything in the music folder.
         var built = withBuiltIn
             ? MoodChooser.RankBuiltIn(photos, MusicSource.Tracks.Where(t => MusicSource.PathOf(t) is not null && !t.Pending && moods.BuiltInSongs.ContainsKey(t.Id))
                 .Select(t => (t, moods.ProfileOf(moods.BuiltInSongs[t.Id]))), moodIds, seed, OwnMusic.Candidates)
             : [];
-        var ownFits = ranked.Select(r => (OwnMusic.ToSong(r.Track), r.Fit)).ToList();
+        var ownFits = scored.Select(r => (OwnMusic.ToSong(r.Track), r.Fit)).ToList();
         var best = Math.Max(ownFits.Count > 0 ? ownFits.Max(x => x.Fit) : 0, built.Count > 0 ? built.Max(x => x.Fit) : 0);
+        var named = NamedSongs(MusicIndex.GetUsable().Where(t => !embeddings.ContainsKey(t.Path)), names);
         if (best < MoodChooser.GoodFit * 0.5f)
         {
             App.Trace($"slideshow mood: shuffled, best fit only {best:0.00} of {ownFits.Count} own songs with a mood");
@@ -187,7 +198,8 @@ public sealed partial class MainViewModel
                 : Tr("no song’s mood suits these photos well enough");
             return MusicPlan.None;
         }
-        var merged = SongVariety.Order(MoodChooser.MergeRanked(ownFits, built, OwnMusic.Candidates), new Random(seed), _openers);
+        var ranked = SongNames.Boost(ownFits, built, names);
+        var merged = SongNames.Order(ranked, named, new Random(seed), _openers);
         if (SlideshowWhySong)
         {
             // Best fit first, own songs ahead of built-in ones among equals; the note puts the song that plays on top.
@@ -198,6 +210,6 @@ public sealed partial class MainViewModel
             _whyPhotos = photos;
         }
         var reason = MusicReason.OwnMusic; // "chosen by mood": built-in and own songs mixed
-        return new MusicPlan(merged, reason);
+        return new MusicPlan(merged, reason, SongNames.OpensByName(merged, ranked, named, names));
     }
 }
