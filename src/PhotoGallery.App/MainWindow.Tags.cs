@@ -520,13 +520,19 @@ public sealed partial class MainWindow
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(close, removeTooltip);
         close.Click += (_, _) => remove();
 
+        // A palette with accents gives each tag its own colour, faint enough to keep the text readable.
+        var accent = CurrentShades?.AccentFor(label);
+
         return new Border
         {
             CornerRadius = new CornerRadius(12),
             Padding = new Thickness(10, 2, 2, 2),
             BorderThickness = new Thickness(1),
-            BorderBrush = ThemeBrush(outlined ? "ControlStrokeColorDefaultBrush" : "AccentFillColorDefaultBrush"),
-            Background = outlined ? null : ThemeBrush("SystemFillColorAttentionBackgroundBrush"),
+            BorderBrush = accent is { } edge ? new SolidColorBrush(ToColor(edge))
+                : ThemeBrush(outlined ? "ControlStrokeColorDefaultBrush" : "AccentFillColorDefaultBrush"),
+            Background = outlined ? null
+                : accent is { } tint ? new SolidColorBrush(ToColor(tint)) { Opacity = 0.2 }
+                : ThemeBrush("SystemFillColorAttentionBackgroundBrush"),
             Child = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Children = { body, close } },
         };
     }

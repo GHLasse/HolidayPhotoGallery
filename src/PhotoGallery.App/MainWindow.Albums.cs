@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using PhotoGallery.App.ViewModels;
 using PhotoGallery.Core.Albums;
 using static PhotoGallery.Core.Localization.Strings;
@@ -26,7 +27,30 @@ public sealed partial class MainWindow
     private void AlbumGrid_ContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
         if (!args.InRecycleQueue && args.Item is AlbumViewModel album)
+        {
             _ = album.EnsureCoverAsync();
+            TintAlbumTile(args.ItemContainer, album);
+        }
+    }
+
+    // A palette with accents gives each album a coloured edge along the bottom, the same one every time.
+    private static void TintAlbumTile(ContentControl container, AlbumViewModel album)
+    {
+        if (container.ContentTemplateRoot is not Grid tile)
+            return;
+        var accent = CurrentShades?.AccentFor(album.Name);
+        tile.BorderBrush = accent is { } colour ? new SolidColorBrush(ToColor(colour)) : null;
+        tile.BorderThickness = new Thickness(0, 0, 0, accent is null ? 0 : 4);
+    }
+
+    /// <summary>Re-tints the tiles already on screen after the palette changed.</summary>
+    private void TintAlbumTiles()
+    {
+        foreach (var album in ViewModel.Albums)
+        {
+            if (AlbumGrid.ContainerFromItem(album) is GridViewItem container)
+                TintAlbumTile(container, album);
+        }
     }
 
     private void AlbumGrid_ItemClick(object sender, ItemClickEventArgs e)

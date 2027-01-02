@@ -944,6 +944,15 @@ public sealed partial class MainWindow : Window
             (_, false) => Windows.UI.Color.FromArgb(255, 0xE3, 0xEE, 0xFA),
             (_, true) => Windows.UI.Color.FromArgb(255, 0x1D, 0x30, 0x45),
         };
+        // A palette with its own warning and error colours (Pool Party) shows them at full strength.
+        var own = notice.Severity switch
+        {
+            NoticeSeverity.Error => CurrentShades?.Error,
+            NoticeSeverity.Warning => CurrentShades?.Warning,
+            _ => null,
+        };
+        if (own is { } rgb)
+            back = ToColor(rgb);
         bar.Background = new SolidColorBrush(back);
         bar.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light;
         var text = new SolidColorBrush(Readable(back));

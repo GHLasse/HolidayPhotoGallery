@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using Path = Microsoft.UI.Xaml.Shapes.Path;
+using PhotoGallery.Core.Appearance;
 using PhotoGallery.Core.Discover;
 using Windows.Foundation;
 using static PhotoGallery.Core.Localization.Strings;
@@ -357,6 +358,16 @@ public sealed class PeopleGraphView : Grid
             var (r, g, b) = GraphColours.Group(i, baseHue, dark, saturation);
             return Windows.UI.Color.FromArgb(255, r, g, b);
         }).ToArray();
+        // A palette with accents colours the groups with them instead, then with lighter or darker shades.
+        if (MainWindow.CurrentShades is { Accents.Count: > 0 } shades)
+        {
+            Rgb[] accents = [.. shades.Accents, shades.Button, shades.Accent];
+            for (var i = 0; i < colours.Length; i++)
+            {
+                var c = accents[i % accents.Length].Lighten(i < accents.Length ? 0 : dark ? 0.15 : -0.15);
+                colours[i] = Windows.UI.Color.FromArgb(255, c.R, c.G, c.B);
+            }
+        }
         _ringBrushes = colours.Select(c => new SolidColorBrush(c)).ToArray();
         var grey = MainWindow.ThemeBrush("TextFillColorTertiaryBrush");
 
