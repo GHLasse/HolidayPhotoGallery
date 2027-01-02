@@ -11,6 +11,7 @@ internal static class RecycleBin
     private const ushort FOF_NOCONFIRMATION = 0x10;
     private const ushort FOF_ALLOWUNDO = 0x40;
     private const ushort FOF_NOERRORUI = 0x400;
+    private const ushort FOF_WANTNUKEWARNING = 0x4000;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct ShFileOpStruct
@@ -43,5 +44,49 @@ internal static class RecycleBin
         var result = SHFileOperation(ref operation);
         if (result != 0 || operation.AnyOperationsAborted)
             throw new IOException(Strings.Tr("Windows could not move {0} to the Recycle Bin (error {1}).", Path.GetFileName(path), result));
+    }
+
+    /// <summary><see cref="SendFolder"/> on a thread of its own, as a big folder takes a while and Windows may ask.</summary>
+    public static Task<bool> SendFolderAsync(string path, nint window)
+    {
+        var done = new TaskCompletionSource<bool>();
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                done.SetResult(SendFolder(path, window));
+            }
+            catch (Exception ex)
+            {
+                done.SetException(ex);
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA); // the shell needs it
+        thread.Start();
+        return done.Task;
+    }
+
+    /// <summary>
+    /// Sends a folder with everything in it to the Recycle Bin. Where Windows can't keep it there (a network or
+    /// memory card drive, too big), Windows asks before deleting for good. False when the person said no.
+    /// </summary>
+    public static bool SendFolder(string path, nint window)
+    {
+        if (!Directory.Exists(path))
+            return true;
+        var operation = new ShFileOpStruct
+        {
+            Window = window,
+            Func = FO_DELETE,
+            From = Path.GetFullPath(path) + "\0\0",
+            Flags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING,
+        };
+        var result = SHFileOperation(ref operation);
+        // 0x4C7 and 0x75: cancelled by the person.
+        if (result is 0x4C7 or 0x75 || (result == 0 && operation.AnyOperationsAborted))
+            return false;
+        if (result != 0)
+            throw new IOException(Strings.Tr("Windows could not move {0} to the Recycle Bin (error {1}).", Path.GetFileName(path), result));
+        return true;
     }
 }

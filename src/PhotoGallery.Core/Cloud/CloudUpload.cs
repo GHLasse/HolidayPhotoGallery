@@ -231,6 +231,25 @@ public static class CloudUpload
         return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// A folder got a new path, or went to the Recycle Bin (<paramref name="newFolder"/> null): the list of photos
+    /// uploaded without an album follows.
+    /// </summary>
+    public static void FollowFolder(string file, string oldFolder, string? newFolder)
+    {
+        var items = LoadLooseUploads(file);
+        var under = items.Keys.Where(path => Library.FolderActions.IsSameOrUnder(path, oldFolder)).ToList();
+        if (under.Count == 0)
+            return;
+        foreach (var path in under)
+        {
+            items.Remove(path, out var id);
+            if (newFolder is not null)
+                items[Library.FolderActions.Moved(path, oldFolder, newFolder)] = id!;
+        }
+        SaveLooseUploads(file, items);
+    }
+
     public static void SaveLooseUploads(string file, IReadOnlyDictionary<string, string> items)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);

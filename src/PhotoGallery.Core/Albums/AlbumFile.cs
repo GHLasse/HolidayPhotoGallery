@@ -104,6 +104,42 @@ public static class AlbumFile
         }
     }
 
+    /// <summary>
+    /// A folder was renamed: albums above it keep their cover and their uploaded photos, which they know by the
+    /// path inside the album.
+    /// </summary>
+    public static void FollowFolder(string oldFolder, string newFolder)
+    {
+        for (var folder = Path.GetDirectoryName(oldFolder); folder is not null; folder = Path.GetDirectoryName(folder))
+        {
+            if (Read(folder) is not { } info)
+                continue;
+            var from = Path.GetRelativePath(folder, oldFolder).Replace('\\', '/') + "/";
+            var to = Path.GetRelativePath(folder, newFolder).Replace('\\', '/') + "/";
+            var changed = false;
+            string Follow(string relative)
+            {
+                var path = relative.Replace('\\', '/');
+                if (!path.StartsWith(from, StringComparison.OrdinalIgnoreCase))
+                    return relative;
+                changed = true;
+                return to + path[from.Length..];
+            }
+            CloudAlbumLink? FollowLink(CloudAlbumLink? link) => link is null ? null : link with
+            {
+                Items = link.Items.ToDictionary(i => Follow(i.Key), i => i.Value, StringComparer.OrdinalIgnoreCase),
+            };
+            var updated = info with
+            {
+                Cover = info.Cover is { } cover ? Follow(cover) : null,
+                Google = FollowLink(info.Google),
+                OneDrive = FollowLink(info.OneDrive),
+            };
+            if (changed)
+                Write(folder, updated);
+        }
+    }
+
     /// <summary>The album's settings, or null when the folder is not an album.</summary>
     public static AlbumInfo? Read(string folder)
     {

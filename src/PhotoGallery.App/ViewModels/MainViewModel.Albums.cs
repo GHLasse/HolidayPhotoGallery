@@ -200,15 +200,14 @@ public sealed partial class MainViewModel
                 }
                 try
                 {
-                    MoveFolder(folder, target);
+                    FolderActions.Move(folder, target);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
                     ErrorMessage = Tr("Could not rename the folder {0}: {1}", folder, ex.Message);
                     return;
                 }
-                await Task.Run(() => _index.RenameFolder(folder, target));
-                FolderRenamed(folder, target);
+                await FollowFolderAsync(folder, target);
                 folder = target;
             }
         }
@@ -239,21 +238,6 @@ public sealed partial class MainViewModel
     // The same rules as a new album's folder: no characters Windows refuses, no device names, not too long.
     private static string SafeFolderName(string name) => NewAlbum.FolderName(name);
 
-    // Windows refuses a move to the same name in other letter case, so that goes through a temporary name.
-    private static void MoveFolder(string from, string to)
-    {
-        if (string.Equals(from, to, StringComparison.OrdinalIgnoreCase))
-        {
-            var temp = from + ".renaming-" + Guid.NewGuid().ToString("N")[..8];
-            Directory.Move(from, temp);
-            Directory.Move(temp, to);
-        }
-        else
-        {
-            Directory.Move(from, to);
-        }
-    }
-
     // The folder tree, the folder shown and the start page follow the new path.
     private void FolderRenamed(string from, string to)
     {
@@ -263,7 +247,8 @@ public sealed partial class MainViewModel
             {
                 if (string.Equals(nodes[i].FullPath, from, StringComparison.OrdinalIgnoreCase))
                 {
-                    nodes[i] = new FolderNodeViewModel(to, isRoot: false);
+                    nodes[i] = new FolderNodeViewModel(to, nodes[i].IsRoot);
+                    nodes[i].PrepareToExpand(); // for its arrow
                     return true;
                 }
                 if (Replace(nodes[i].Children, from, to))
