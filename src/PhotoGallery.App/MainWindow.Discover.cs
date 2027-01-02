@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
+using PhotoGallery.Core.Settings;
 using PhotoGallery.App.Controls;
 using PhotoGallery.App.Imaging;
 using PhotoGallery.App.ViewModels;
@@ -172,7 +173,7 @@ public sealed partial class MainWindow
                 {
                     Text = min == Highlights.Automatic
                         ? Tr("Add photos with a date and name some people, and Discover fills itself.")
-                        : Tr("Rate some photos with {0} stars or more and name some people, and Discover fills itself. The fewest stars a highlight needs is set in Settings › App.", min),
+                        : Tr("Rate some photos with {0} stars or more and name some people, and Discover fills itself. The fewest stars a highlight needs is set in Settings › {1}.", min, Tr(SettingsCatalog.PageNameOf(SettingId.HighlightStars))),
                     TextWrapping = TextWrapping.Wrap,
                     Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
                 },
